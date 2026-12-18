@@ -14,6 +14,14 @@
 - Verified: renders at 1280×720 (spawn, close-up, title); flight physics and moon collision checked numerically; production build 176 KB gz.
 - Bugs found and fixed: two GLSL `pow(negative)` NaNs that blacked out the HDR frame via bloom.
 
+## v0.2 (2026-12-18): tilt + weapons
+- [x] Spring-damped visual tilt: bank into turns/strafes (capped ~30°), nose pitch on climb/brake
+- [x] Engine pods gimbal (thrust vectoring) with stick, lift, strafe, roll
+- [x] Twin plasma cannons that rise out of the hull (G), telescoping barrels, recoil, muzzle flash
+- [x] Bolts: instanced, 2.4 km/s, segment-vs-sphere hits on moon + debris; small rocks destructible
+- [x] Impacts: sparks, flash, dynamic light; heat/overheat; HUD weapons panel, aim reticle, hit marker
+- [x] Verified: rock destroyed after 3 hits (29 frames); screenshots of bank + firing
+
 ## Next ideas
 - [ ] Mobile/touch controls (virtual sticks)
 - [ ] Objectives: checkpoint rings through the debris, timer, leaderboard (D1)

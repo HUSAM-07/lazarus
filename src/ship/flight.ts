@@ -23,6 +23,10 @@ export class FlightModel {
   readonly angular = new Vector3();
   throttle = 0;
   boosting = false;
+  /** Raw control inputs this frame (-1..1), read by the cosmetic tilt + engine gimbal. */
+  fwdInput = 0;
+  strafeInput = 0;
+  liftInput = 0;
 
   private tmpQ = new Quaternion();
   private tmpV = new Vector3();
@@ -76,6 +80,9 @@ export class FlightModel {
     const fwdInput = (input.down("KeyW") ? 1 : 0) - (input.down("KeyS") ? 1 : 0);
     const strafe = (input.down("KeyD") ? 1 : 0) - (input.down("KeyA") ? 1 : 0);
     const lift = (input.down("Space", "KeyR") ? 1 : 0) - (input.down("KeyC", "KeyF", "ControlLeft") ? 1 : 0);
+    this.fwdInput = fwdInput;
+    this.strafeInput = strafe;
+    this.liftInput = lift;
 
     // Throttle eases in/out so the engine glow & sound ramp up nicely.
     const throttleTarget = Math.max(0, fwdInput) * (this.boosting ? 1 : 0.7);

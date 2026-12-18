@@ -74,6 +74,11 @@ export interface Collider {
   /** position in the debris group's local space */
   local: Vector3;
   radius: number;
+  /** false once shot to pieces */
+  alive: boolean;
+  /** index into the small-rock list; undefined for the indestructible mega-shards */
+  smallIndex?: number;
+  hp: number;
 }
 
 interface BigChunk {
@@ -158,7 +163,7 @@ export class DebrisField {
         mesh,
         spin: new Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.06),
       });
-      this.colliders.push({ local: p, radius: size * geo.boundingSphere!.radius * 0.78 });
+      this.colliders.push({ local: p, radius: size * geo.boundingSphere!.radius * 0.78, alive: true, hp: Infinity });
     }
 
     // --- Thousands of small rocks: GPU instancing = one draw call per variant.
@@ -182,7 +187,14 @@ export class DebrisField {
           scale,
         };
         this.small.push(rock);
-        if (scale > 8) this.colliders.push({ local: p, radius: scale * 0.85 });
+        if (scale > 8)
+          this.colliders.push({
+            local: p,
+            radius: scale * 0.85,
+            alive: true,
+            smallIndex: this.small.length - 1,
+            hp: Math.ceil(scale / 9), // bigger rocks take more hits
+          });
       }
     }
     this.updateInstances(0);
@@ -204,6 +216,20 @@ export class DebrisField {
       }
       im.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /**
+   * A bolt hit this collider. Small rocks lose HP and shatter at 0 (we just
+   * scale the instance to zero — cheaper than rebuilding the InstancedMesh).
+   * Returns true if the rock was destroyed.
+   */
+  damage(c: Collider, amount: number): boolean {
+    if (!c.alive || c.smallIndex === undefined) return false;
+    c.hp -= amount;
+    if (c.hp > 0) return false;
+    c.alive = false;
+    this.small[c.smallIndex].scale = 0;
+    return true;
   }
 
   update(dt: number, time: number) {

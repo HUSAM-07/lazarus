@@ -31,6 +31,8 @@
           <div><kbd>A</kbd>/<kbd>D</kbd> strafe</div>
           <div><kbd>Space</kbd>/<kbd>C</kbd> up / down</div>
           <div><kbd>Q</kbd>/<kbd>E</kbd> roll</div>
+          <div><kbd>G</kbd> deploy guns</div>
+          <div><kbd>Click</kbd> fire</div>
           <div><kbd>V</kbd> camera</div>
           <div><kbd>M</kbd> mute</div>
         </div>
@@ -38,7 +40,7 @@
     </div>
 
     <div id="hud" class="hidden">
-      <div id="reticle"></div>
+      <div id="reticle"><div id="hitmarker"></div></div>
       <div id="stick"></div>
       <div class="hud-top">
         <span id="sector">SHATTERED MOON</span>
@@ -54,6 +56,12 @@
         <div class="big"><span id="alt">0</span><small> m</small></div>
         <div class="label">EARTH</div>
         <div class="mid"><span id="earth">0</span><small> km</small></div>
+      </div>
+      <div class="hud-weapons panel">
+        <div class="label">WEAPONS <span class="key">[G]</span></div>
+        <div id="wstatus" class="mid">STOWED</div>
+        <div class="bar heat"><div id="heat"></div></div>
+        <div class="label small-label">ROCKS DESTROYED <span id="kills">0</span></div>
       </div>
       <div id="warning" class="hidden">PROXIMITY</div>
       <div id="paused" class="hidden">Click to resume</div>

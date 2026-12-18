@@ -87,9 +87,13 @@ export function createEarth() {
         // Night side: city lights on land, hidden by clouds
         // Cities cluster in regions (low-freq mask) instead of covering every continent.
         float region = smoothstep(0.1, 0.5, fbm(p * 4.0 + 7.0));
-        float cities = smoothstep(0.62, 0.9, snoise(p * 90.0) * 0.5 + snoise(p * 220.0) * 0.5 + 0.25) * region;
-        cities *= land * (1.0 - ice) * (1.0 - cl) * (1.0 - day);
-        lit += vec3(1.0, 0.62, 0.25) * cities * 0.7;
+        float night = land * (1.0 - ice) * (1.0 - cl) * (1.0 - day) * region;
+        // Anti-aliasing: fwidth(p) = how much p changes across one pixel. When
+        // Earth is small on screen, fine city noise would flicker as dots, so
+        // fade it out and keep only a soft regional glow.
+        float detailVis = 1.0 - smoothstep(0.0015, 0.006, length(fwidth(p)));
+        float cities = smoothstep(0.6, 0.9, snoise(p * 45.0) * 0.6 + snoise(p * 110.0) * 0.4 + 0.2);
+        lit += vec3(1.0, 0.62, 0.25) * night * (cities * 0.7 * detailVis + 0.05);
 
         // Atmosphere seen through the edge (Fresnel): blue rim, orange at the terminator.
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);

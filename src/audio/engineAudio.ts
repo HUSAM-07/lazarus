@@ -62,6 +62,44 @@ export class EngineAudio {
     this.hum.frequency.setTargetAtTime(46 + throttle * 30, t, 0.2);
   }
 
+  /** Plasma cannon "pew": a fast downward pitch sweep plus a click of noise. */
+  laser() {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(1300 + Math.random() * 200, t);
+    osc.frequency.exponentialRampToValueAtTime(140, t + 0.14);
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(3000, t);
+    f.frequency.exponentialRampToValueAtTime(400, t + 0.14);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.09, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    osc.connect(f).connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.17);
+  }
+
+  /** Rock shattering: a deep boom. */
+  explosion() {
+    this.impact(160);
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(90, t);
+    osc.frequency.exponentialRampToValueAtTime(30, t + 0.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.35, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.6);
+  }
+
   /** Short filtered noise burst for collisions. */
   impact(strength: number) {
     const ctx = this.ctx;

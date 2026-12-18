@@ -12,6 +12,8 @@ export class Input {
   /** Virtual stick position, each axis in [-1, 1]. */
   stick = { x: 0, y: 0 };
   locked = false;
+  /** Left mouse button held (only counts while the pointer is locked). */
+  fireHeld = false;
 
   constructor(private element: HTMLElement) {
     addEventListener("keydown", (e) => {
@@ -24,7 +26,16 @@ export class Input {
 
     document.addEventListener("pointerlockchange", () => {
       this.locked = document.pointerLockElement === this.element;
-      if (!this.locked) this.stick.x = this.stick.y = 0;
+      if (!this.locked) {
+        this.stick.x = this.stick.y = 0;
+        this.fireHeld = false;
+      }
+    });
+    addEventListener("mousedown", (e) => {
+      if (e.button === 0 && this.locked) this.fireHeld = true;
+    });
+    addEventListener("mouseup", (e) => {
+      if (e.button === 0) this.fireHeld = false;
     });
     addEventListener("mousemove", (e) => {
       if (!this.locked) return;
@@ -37,6 +48,11 @@ export class Input {
         this.stick.y /= len;
       }
     });
+  }
+
+  /** Dev/testing: mark keys as held, as if pressed on the keyboard. */
+  press(...codes: string[]) {
+    for (const c of codes) this.keys.add(c);
   }
 
   requestLock() {

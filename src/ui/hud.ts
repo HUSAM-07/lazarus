@@ -13,6 +13,11 @@ export interface HudState {
   warning: boolean;
   paused: boolean;
   stick: { x: number; y: number };
+  /** Where the guns converge, in screen pixels (null = behind the camera). */
+  aim: { x: number; y: number } | null;
+  weapons: "stowed" | "deploying" | "armed" | "overheat";
+  heat: number;
+  kills: number;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -30,7 +35,14 @@ export class Hud {
     warning: $("warning"),
     paused: $("paused"),
     stick: $("stick"),
+    reticle: $("reticle"),
+    hitmarker: $("hitmarker"),
+    wpanel: document.querySelector(".hud-weapons") as HTMLElement,
+    wstatus: $("wstatus"),
+    heat: $("heat"),
+    kills: $("kills"),
   };
+  private hitTimer = 0;
   private cache = new Map<string, string>();
 
   onLaunch(fn: () => void) {
@@ -57,6 +69,15 @@ export class Hud {
     apply(el, value);
   }
 
+  /** Flash the hit marker on the reticle (orange for a kill). */
+  hit(kill: boolean) {
+    const el = this.els.hitmarker;
+    el.classList.add("on");
+    el.classList.toggle("kill", kill);
+    clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => el.classList.remove("on"), kill ? 260 : 90);
+  }
+
   update(s: HudState) {
     const text = (el: HTMLElement, v: string) => (el.textContent = v);
     const toggle = (cls: string, invert = false) => (el: HTMLElement, v: string) =>
@@ -69,6 +90,18 @@ export class Hud {
     this.set("boost", this.els.boost, s.boosting ? "1" : "0", toggle("on"));
     this.set("warn", this.els.warning, s.warning ? "1" : "0", toggle("hidden", true));
     this.set("paused", this.els.paused, s.paused ? "1" : "0", toggle("hidden", true));
+
+    const aim = s.aim ?? { x: innerWidth / 2, y: innerHeight / 2 };
+    this.set("aim", this.els.reticle, `translate(${(aim.x - 17).toFixed(0)}px, ${(aim.y - 17).toFixed(0)}px)`, (el, v) => (el.style.transform = v));
+    this.set("armed", this.els.reticle, s.weapons === "armed" ? "1" : "0", toggle("armed"));
+    const labels = { stowed: "STOWED", deploying: "DEPLOYING…", armed: "ARMED", overheat: "OVERHEAT" };
+    this.set("wstatus", this.els.wstatus, labels[s.weapons], text);
+    this.set("wpanel", this.els.wpanel, s.weapons, (el, v) => {
+      el.classList.toggle("armed", v === "armed");
+      el.classList.toggle("overheat", v === "overheat");
+    });
+    this.set("heatbar", this.els.heat, `${Math.round(s.heat * 100)}%`, (el, v) => (el.style.width = v));
+    this.set("kills", this.els.kills, s.kills.toString(), text);
 
     const r = Math.min(innerWidth, innerHeight) * 0.3;
     this.set(
