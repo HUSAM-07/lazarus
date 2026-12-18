@@ -11,5 +11,9 @@ export default defineConfig({
   worker: {
     name: "saad-in-space",
     compatibilityDate: "2026-12-18",
+    // Custom domain: Cloudflare creates the DNS record and TLS cert on deploy
+    // (the ihusam.tech zone is on this account). With a custom domain set,
+    // the workers.dev URL is off unless `workersDev: true` is added.
+    domains: ["space.ihusam.tech"],
   },
 });

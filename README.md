@@ -1,4 +1,4 @@
-# Saad in Space
+# Lazarus
 
 A 3D space flight game in the browser. Fly a starship through the shattered remains of the Moon, with Earth glowing in the distance.
 
@@ -71,7 +71,7 @@ npx cf auth login      # once, opens the browser
 npm run deploy         # vite build && cf deploy ./dist
 ```
 
-`cloudflare.config.ts` names the Worker. `public/_headers` makes hashed assets cache forever. You get a `saad-in-space.<you>.workers.dev` URL, and you can attach a custom domain in the dashboard.
+`cloudflare.config.ts` names the Worker. `public/_headers` makes hashed assets cache forever. It's served at **https://space.ihusam.tech** (the `domains` field in `cloudflare.config.ts`; Cloudflare creates the DNS record and TLS certificate on deploy).
 
 ### Do we need other infrastructure?
 

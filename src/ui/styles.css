@@ -91,7 +91,7 @@ kbd {
 .menu-col { max-width: 720px; margin-bottom: 7vh; }
 .wordmark {
   font-family: var(--display); font-weight: 900; text-transform: uppercase;
-  font-size: clamp(56px, 10.5vw, 168px); line-height: 0.84; letter-spacing: -0.035em;
+  font-size: clamp(52px, 8.4vw, 136px); line-height: 0.84; letter-spacing: -0.035em;
 }
 .wordmark em {
   font-weight: 200; font-style: italic; text-transform: lowercase; letter-spacing: -0.02em;

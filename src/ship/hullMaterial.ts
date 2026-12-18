@@ -89,8 +89,8 @@ export function makeHullTexture(): Texture {
   // Stencils
   ctx.fillStyle = "rgba(40,44,50,0.75)";
   ctx.font = "bold 22px sans-serif";
-  ctx.fillText("SAAD-01", 150, 420);
-  ctx.fillText("SAAD-01", 662, 420);
+  ctx.fillText("LAZARUS-01", 150, 420);
+  ctx.fillText("LAZARUS-01", 662, 420);
   ctx.font = "12px sans-serif";
   ctx.fillText("NO STEP", 290, 700);
   ctx.fillText("NO STEP", 802, 700);

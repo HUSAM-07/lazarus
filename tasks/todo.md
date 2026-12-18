@@ -1,4 +1,4 @@
-# Saad in Space — task log
+# Lazarus (formerly Saad in Space) — task log
 
 ## v0.1 (2026-12-18)
 - [x] Research engines/libraries → Three.js + TS + Vite + pmndrs/postprocessing
