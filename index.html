@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Saad in Space</title>
+    <meta name="description" content="Fly a starship through the shattered remains of the Moon, with Earth glowing in the distance." />
+    <meta name="theme-color" content="#02040a" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;600&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="loading" class="overlay">
+      <div class="loading-text">Shattering the moon…</div>
+    </div>
+
+    <div id="title" class="overlay hidden">
+      <div class="title-block">
+        <div class="eyebrow">Sector L-1 · Lunar debris field</div>
+        <h1>SAAD <span>IN</span> SPACE</h1>
+        <p class="tagline">The Moon is broken. Earth is watching. Fly through what's left.</p>
+        <button id="launch">LAUNCH</button>
+        <div class="controls">
+          <div><kbd>Mouse</kbd> steer</div>
+          <div><kbd>W</kbd>/<kbd>S</kbd> thrust / brake</div>
+          <div><kbd>Shift</kbd> boost</div>
+          <div><kbd>A</kbd>/<kbd>D</kbd> strafe</div>
+          <div><kbd>Space</kbd>/<kbd>C</kbd> up / down</div>
+          <div><kbd>Q</kbd>/<kbd>E</kbd> roll</div>
+          <div><kbd>V</kbd> camera</div>
+          <div><kbd>M</kbd> mute</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud" class="hidden">
+      <div id="reticle"></div>
+      <div id="stick"></div>
+      <div class="hud-top">
+        <span id="sector">SHATTERED MOON</span>
+      </div>
+      <div class="hud-left panel">
+        <div class="label">VELOCITY</div>
+        <div class="big"><span id="speed">0</span><small> m/s</small></div>
+        <div class="bar"><div id="throttle"></div></div>
+        <div id="boost" class="tag">BOOST</div>
+      </div>
+      <div class="hud-right panel">
+        <div class="label">ALTITUDE · MOON</div>
+        <div class="big"><span id="alt">0</span><small> m</small></div>
+        <div class="label">EARTH</div>
+        <div class="mid"><span id="earth">0</span><small> km</small></div>
+      </div>
+      <div id="warning" class="hidden">PROXIMITY</div>
+      <div id="paused" class="hidden">Click to resume</div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

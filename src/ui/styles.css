@@ -1,0 +1,162 @@
+:root {
+  --cyan: #59dcff;
+  --cyan-dim: rgba(89, 220, 255, 0.35);
+  --text: #dff6ff;
+  --warn: #ff7a3d;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #02040a;
+  color: var(--text);
+  font-family: "Rajdhani", system-ui, sans-serif;
+  user-select: none;
+}
+
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition: opacity 0.8s ease;
+}
+.hidden { opacity: 0; pointer-events: none; }
+
+#loading { background: #02040a; z-index: 10; }
+.loading-text {
+  font-family: "Orbitron", sans-serif;
+  letter-spacing: 0.3em;
+  font-size: 14px;
+  color: var(--cyan);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+#title {
+  background: radial-gradient(ellipse at center, rgba(2, 4, 10, 0) 30%, rgba(2, 4, 10, 0.75) 100%);
+  z-index: 5;
+}
+.title-block { text-align: center; padding: 24px; }
+.eyebrow {
+  font-family: "Orbitron", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.45em;
+  color: var(--cyan);
+  opacity: 0.8;
+  margin-bottom: 18px;
+  text-transform: uppercase;
+}
+h1 {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: clamp(44px, 9vw, 120px);
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-shadow: 0 0 40px rgba(89, 220, 255, 0.45), 0 0 4px rgba(255, 255, 255, 0.8);
+}
+h1 span { color: var(--cyan); font-weight: 500; font-size: 0.45em; vertical-align: middle; letter-spacing: 0.3em; }
+.tagline { margin-top: 18px; font-size: 20px; opacity: 0.85; }
+
+#launch {
+  margin-top: 36px;
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.4em;
+  padding: 16px 44px 16px 50px;
+  color: #02040a;
+  background: var(--cyan);
+  border: none;
+  clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+  cursor: pointer;
+  box-shadow: 0 0 30px rgba(89, 220, 255, 0.6);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+#launch:hover { transform: scale(1.05); filter: brightness(1.15); }
+#launch:active { transform: scale(0.98); }
+
+.controls {
+  margin: 36px auto 0;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 10px 28px;
+  justify-content: center;
+  font-size: 15px;
+  opacity: 0.75;
+}
+kbd {
+  font-family: "Orbitron", sans-serif;
+  font-size: 11px;
+  padding: 2px 7px;
+  border: 1px solid var(--cyan-dim);
+  border-radius: 3px;
+  color: var(--cyan);
+  margin-right: 2px;
+}
+
+/* ---------- In-flight HUD ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; transition: opacity 0.8s ease; z-index: 4; }
+#reticle {
+  position: absolute; left: 50%; top: 50%;
+  width: 34px; height: 34px; margin: -17px 0 0 -17px;
+  border: 1.5px solid var(--cyan-dim); border-radius: 50%;
+}
+#reticle::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: 4px; height: 4px; margin: -2px 0 0 -2px;
+  background: var(--cyan); border-radius: 50%;
+}
+#stick {
+  position: absolute; left: 50%; top: 50%;
+  width: 10px; height: 10px; margin: -5px 0 0 -5px;
+  border: 2px solid var(--cyan); transform: rotate(45deg);
+  opacity: 0.8;
+}
+.hud-top {
+  position: absolute; top: 22px; left: 0; right: 0; text-align: center;
+  font-family: "Orbitron", sans-serif; font-size: 11px; letter-spacing: 0.5em; color: var(--cyan); opacity: 0.7;
+}
+.panel {
+  position: absolute; bottom: 28px; min-width: 190px; padding: 14px 18px;
+  background: linear-gradient(180deg, rgba(10, 30, 45, 0.35), rgba(5, 12, 20, 0.55));
+  border: 1px solid rgba(89, 220, 255, 0.18);
+  backdrop-filter: blur(6px);
+}
+.hud-left { left: 28px; }
+.hud-right { right: 28px; text-align: right; }
+.label { font-family: "Orbitron", sans-serif; font-size: 10px; letter-spacing: 0.3em; color: var(--cyan); opacity: 0.75; }
+.big { font-family: "Orbitron", sans-serif; font-size: 34px; font-weight: 700; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+.mid { font-family: "Orbitron", sans-serif; font-size: 18px; font-variant-numeric: tabular-nums; }
+small { font-size: 12px; opacity: 0.6; font-weight: 500; }
+.bar { height: 4px; background: rgba(89, 220, 255, 0.15); }
+#throttle { height: 100%; width: 0%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+.tag {
+  margin-top: 8px; display: inline-block; font-family: "Orbitron", sans-serif; font-size: 10px; letter-spacing: 0.3em;
+  padding: 2px 8px; border: 1px solid var(--cyan); color: var(--cyan); opacity: 0.15; transition: opacity 0.2s;
+}
+.tag.on { opacity: 1; box-shadow: 0 0 12px var(--cyan-dim); }
+#warning.hidden, #paused.hidden { display: none; }
+#warning {
+  position: absolute; top: 34%; left: 0; right: 0; text-align: center;
+  font-family: "Orbitron", sans-serif; font-weight: 700; letter-spacing: 0.6em; color: var(--warn);
+  text-shadow: 0 0 18px rgba(255, 122, 61, 0.8);
+  animation: pulse 0.5s ease-in-out infinite;
+}
+#paused {
+  position: absolute; top: 24%; left: 0; right: 0; text-align: center;
+  font-family: "Orbitron", sans-serif; letter-spacing: 0.35em; font-size: 13px; color: var(--cyan);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+@media (max-width: 700px) {
+  .controls { grid-template-columns: repeat(2, auto); }
+  .panel { min-width: 140px; padding: 10px 12px; }
+  .big { font-size: 24px; }
+}
