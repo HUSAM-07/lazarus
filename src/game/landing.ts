@@ -1,0 +1,371 @@
+import {
+  CanvasTexture,
+  Color,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Quaternion,
+  SphereGeometry,
+  SRGBColorSpace,
+  Vector3,
+} from "three";
+import { weathered } from "../ship/hullMaterial";
+import type { RangerModel } from "../ship/rangerModel";
+import type { RcsFlight } from "../ship/rcsFlight";
+import type { MoonShape } from "../world/moon";
+import type { Stage, StageContext, StageEvents } from "./objectives";
+import type { LandReadout } from "./readouts";
+
+/**
+ * Landing on the broken Moon. Gravity is inverse-square toward the centre
+ * (2.4 m/s² at the surface: a bit more than the real Moon's 1.62, so the
+ * hover jets have work to do). The Ranger's belly jets give ~5.6 m/s², so
+ * you can hover — but fuel is finite.
+ *
+ * Touchdown is judged on the four gear feet, not the hull's bounding sphere:
+ * the first foot to reach the ground decides the contact. A good landing is
+ * gear down, slow vertically and sideways, and nearly level.
+ */
+export const LUNAR_G = 2.4;
+export const TOUCHDOWN = { vs: 2.0, hs: 1.2, tilt: 10 };
+const CRASH = { vs: 5, tilt: 25 };
+export const PAD_RADIUS = 30;
+const DEG = 180 / Math.PI;
+
+function padTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#a9adb2"; // light concrete: reads against the grey regolith
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = `rgba(${Math.random() < 0.5 ? "0,0,0" : "255,255,255"},${Math.random() * 0.05})`;
+    g.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 12, 2 + Math.random() * 12);
+  }
+  g.strokeStyle = "#e2b23a";
+  g.lineWidth = 14;
+  g.beginPath();
+  g.arc(256, 256, 236, 0, Math.PI * 2);
+  g.stroke();
+  g.strokeStyle = "rgba(30,32,36,0.85)";
+  g.lineWidth = 10;
+  g.beginPath();
+  g.arc(256, 256, 120, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = "rgba(30,32,36,0.9)";
+  g.font = "bold 150px sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText("H", 256, 262);
+  for (let k = 0; k < 8; k++) {
+    g.save();
+    g.translate(256, 256);
+    g.rotate((k * Math.PI) / 4);
+    g.fillStyle = k % 2 ? "#e2b23a" : "#1b1d21";
+    g.fillRect(-10, -232, 20, 40);
+    g.restore();
+  }
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** A landing platform on stilts, levelled on uneven ground, with edge lights and a beacon. */
+export class LandingPad {
+  readonly root = new Group();
+  /** World centre of the deck surface and its normal (local vertical). */
+  readonly center = new Vector3();
+  readonly up = new Vector3();
+  private lights: Mesh[] = [];
+  private beacon: Mesh;
+  private beaconMat: MeshBasicMaterial;
+
+  constructor(moon: MoonShape, dir: Vector3) {
+    this.up.copy(dir).normalize();
+    // Find the highest ground under the deck so no stilt pokes through it.
+    const tangent = new Vector3(0, 1, 0).cross(this.up).normalize();
+    const bitangent = new Vector3().crossVectors(this.up, tangent);
+    let top = -Infinity;
+    let low = Infinity;
+    const p = new Vector3();
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      for (const r of [0, PAD_RADIUS * 0.6, PAD_RADIUS * 1.1]) {
+        p.copy(this.up).multiplyScalar(moon.radius).addScaledVector(tangent, Math.cos(a) * r).addScaledVector(bitangent, Math.sin(a) * r).normalize();
+        const h = moon.surfaceRadius(p);
+        top = Math.max(top, h);
+        low = Math.min(low, h);
+      }
+    }
+    const deckR = top + 4;
+    this.center.copy(this.up).multiplyScalar(deckR);
+    this.root.position.copy(this.center);
+    this.root.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), this.up);
+
+    const rt = { skipShip: false };
+    const steel = weathered({ color: 0x8d939a, roughness: 0.5, metalness: 0.6 }, 0.6, "pad-steel", rt);
+    const deck = new Mesh(
+      new CylinderGeometry(PAD_RADIUS, PAD_RADIUS, 1.6, 48),
+      // weathered() already applies the ray-traced shadow patch; wrapping again would break the shader.
+      [steel, weathered({ color: 0xffffff, map: padTexture(), roughness: 0.75, metalness: 0.1 }, 0.4, "pad-deck", rt), steel],
+    );
+    deck.position.y = -0.8;
+    this.root.add(deck);
+    const legLen = deckR - low + 6;
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const leg = new Mesh(new CylinderGeometry(0.9, 1.3, legLen, 10), steel);
+      leg.position.set(Math.cos(a) * PAD_RADIUS * 0.8, -legLen / 2, Math.sin(a) * PAD_RADIUS * 0.8);
+      this.root.add(leg);
+    }
+    const lampGeo = new SphereGeometry(0.45, 8, 6);
+    const lampMat = new MeshBasicMaterial({ color: new Color(4, 2.4, 0.4), toneMapped: false });
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const m = new Mesh(lampGeo, lampMat);
+      m.position.set(Math.cos(a) * (PAD_RADIUS - 0.6), 0.3, Math.sin(a) * (PAD_RADIUS - 0.6));
+      this.root.add(m);
+      this.lights.push(m);
+    }
+    // Beacon mast beside the deck, visible from kilometres away.
+    const mast = new Mesh(new CylinderGeometry(0.35, 0.5, 30, 8), steel);
+    mast.position.set(PAD_RADIUS + 3, 15 - 0.8, 0);
+    this.root.add(mast);
+    this.beaconMat = new MeshBasicMaterial({ color: new Color(8, 0.5, 0.3), toneMapped: false });
+    this.beacon = new Mesh(new SphereGeometry(1.4, 12, 10), this.beaconMat);
+    this.beacon.position.set(PAD_RADIUS + 3, 30, 0);
+    this.root.add(this.beacon);
+  }
+
+  update(time: number, landed: boolean) {
+    // Chasing lights spiral inward; all steady green once landed.
+    const step = Math.floor(time * 12);
+    this.lights.forEach((m, i) => (m.visible = landed || (i + step) % 4 === 0));
+    if (landed) for (const m of this.lights) (m.material as MeshBasicMaterial).color.setRGB(0.4, 4, 0.8);
+    this.beacon.visible = time % 1.5 < 0.5;
+  }
+
+  /** Is the world point over the deck (horizontal distance, metres)? */
+  horizontalDistance(p: Vector3) {
+    const v = p.clone().sub(this.center);
+    v.addScaledVector(this.up, -v.dot(this.up));
+    return v.length();
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+  }
+}
+
+/**
+ * Per-frame landing physics and judging: gravity, ground contact on the four
+ * feet (deck or raw terrain), touchdown/crash rules, and the HUD readout.
+ */
+export class LandingSim {
+  landed = false;
+  settle = 0;
+  readonly read: LandReadout = {
+    kind: "land",
+    alt: 0,
+    vs: 0,
+    hs: 0,
+    tilt: 0,
+    gear: false,
+    dist: 0,
+    relVelocity: new Vector3(),
+    checks: { vs: false, hs: false, tilt: false, gear: false, pad: false },
+    landed: false,
+  };
+  private lastTime = -1;
+  private cooldown = 0;
+  private foot = new Vector3();
+  private up = new Vector3();
+  private tmp = new Vector3();
+  private uprightQ = new Quaternion();
+
+  constructor(
+    readonly moon: MoonShape,
+    readonly pad: LandingPad,
+    readonly craft: RcsFlight,
+    readonly model: RangerModel,
+    readonly events: StageEvents,
+  ) {
+    craft.gravity = (pos, out) => {
+      const r = pos.length();
+      const g = LUNAR_G * (moon.radius / r) ** 2;
+      return out.copy(pos).multiplyScalar(-g / r);
+    };
+    // B brakes to a hover (zero velocity relative to the ground).
+    craft.reference = (out) => out.set(0, 0, 0);
+  }
+
+  /** Ground radius under a world point: the deck if over it, else terrain. */
+  private groundAt(p: Vector3, up: Vector3) {
+    const overPad = this.pad.horizontalDistance(p) <= PAD_RADIUS;
+    const terrain = this.moon.surfaceRadius(this.tmp.copy(p).normalize());
+    if (overPad) {
+      // Distance along the local vertical from the deck plane.
+      const deckH = this.pad.center.dot(up);
+      return { height: p.dot(up) - deckH, pad: true };
+    }
+    return { height: p.length() - terrain, pad: false };
+  }
+
+  update(ctx: StageContext) {
+    if (ctx.time === this.lastTime) return;
+    this.lastTime = ctx.time;
+    const { craft, model, read } = this;
+    const dt = ctx.dt;
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.pad.update(ctx.time, this.landed);
+
+    const up = this.up.copy(craft.position).normalize();
+    // Lowest foot (gear down) or the belly (gear up).
+    const feet = model.gear > 0.5 ? model.feet : [new Vector3(0, -1.6, 0)];
+    let minH = Infinity;
+    let onPad = false;
+    for (const f of feet) {
+      this.foot.copy(f).applyQuaternion(craft.quaternion).add(craft.position);
+      const g = this.groundAt(this.foot, up);
+      if (g.height < minH) {
+        minH = g.height;
+        onPad = g.pad;
+      }
+    }
+    const v = craft.velocity;
+    read.alt = Math.max(0, minH);
+    read.vs = -v.dot(up);
+    read.hs = this.tmp.copy(v).addScaledVector(up, read.vs).length();
+    const craftUp = this.tmp.set(0, 1, 0).applyQuaternion(craft.quaternion);
+    read.tilt = Math.acos(Math.max(-1, Math.min(1, craftUp.dot(up)))) * DEG;
+    read.gear = model.gearTarget > 0.5;
+    read.dist = this.pad.horizontalDistance(craft.position);
+    read.relVelocity.copy(v);
+    read.checks = {
+      vs: read.vs <= TOUCHDOWN.vs,
+      hs: read.hs <= TOUCHDOWN.hs,
+      tilt: read.tilt <= TOUCHDOWN.tilt,
+      gear: model.gear > 0.95,
+      pad: read.dist <= PAD_RADIUS - 4,
+    };
+
+    if (this.landed) {
+      this.settle += dt;
+      // Settle upright onto the deck: keep the heading, level the hull.
+      const fwd = craft.forward(this.tmp).addScaledVector(up, -craft.forward(new Vector3()).dot(up)).normalize();
+      const save = craft.quaternion.clone();
+      craft.setOrientation(fwd, up);
+      this.uprightQ.copy(craft.quaternion);
+      craft.quaternion.copy(save).slerp(this.uprightQ, 1 - Math.exp(-3 * dt));
+      craft.position.addScaledVector(up, -minH);
+      craft.velocity.set(0, 0, 0);
+      craft.angular.set(0, 0, 0);
+      return;
+    }
+
+    if (minH > 0) return;
+    // ---- contact
+    const vs = read.vs;
+    if (model.gear < 0.5) {
+      this.events.crash?.(vs > 1.5 ? "Hit the ground with the gear up." : "Landed on the belly — the hover jets are underneath it.");
+      return;
+    }
+    if (vs > CRASH.vs || read.tilt > CRASH.tilt) {
+      this.events.crash?.(vs > CRASH.vs ? `Hit the ground at ${vs.toFixed(1)} m/s. The gear collapsed.` : `Touched down ${read.tilt.toFixed(0)}° off level and tipped over.`);
+      return;
+    }
+    craft.position.addScaledVector(up, -minH);
+    const ok = read.checks.vs && read.checks.hs && read.checks.tilt && onPad && read.checks.gear;
+    if (ok) {
+      this.landed = true;
+      read.landed = true;
+      craft.locked = true;
+      craft.velocity.set(0, 0, 0);
+      this.events.sound?.("touchdown");
+      this.events.shake?.(0.3);
+      this.events.toast?.("Touchdown", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°`, true);
+      return;
+    }
+    // Hard or off-pad contact: the struts absorb most of it, the ship skips.
+    if (vs > 0.3) {
+      craft.velocity.addScaledVector(up, vs * 1.25); // restitution 0.25
+      craft.velocity.multiplyScalar(0.7);
+      craft.angular.multiplyScalar(0.5);
+      if (this.cooldown <= 0) {
+        this.cooldown = 0.8;
+        this.events.sound?.("contact");
+        this.events.shake?.(Math.min(0.8, vs / 6));
+        this.events.damage?.(4 + vs * 5);
+        const why = !onPad ? "missed the pad" : !read.checks.vs ? "too fast" : !read.checks.hs ? "sliding sideways" : !read.checks.tilt ? "not level" : "gear not locked";
+        this.events.toast?.("Bounced", why);
+      }
+    } else {
+      // Resting on terrain off the pad: stop sinking, scrub sideways speed.
+      craft.velocity.addScaledVector(up, Math.max(0, vs));
+      craft.velocity.multiplyScalar(Math.exp(-3 * dt));
+    }
+  }
+
+  dispose() {
+    this.craft.gravity = null;
+    this.craft.reference = null;
+    this.pad.dispose();
+  }
+}
+
+abstract class LandStage implements Stage {
+  done = false;
+  failure?: string;
+  constructor(
+    readonly objective: string,
+    protected sim: LandingSim,
+  ) {}
+  abstract progress(): { value: number; total: number; text: string };
+  start() {}
+  update(ctx: StageContext) {
+    this.sim.update(ctx);
+    this.check();
+  }
+  protected abstract check(): void;
+  waypoint(out: Vector3) {
+    out.copy(this.sim.pad.center);
+    return true;
+  }
+  readout() {
+    return this.sim.read;
+  }
+  dispose() {}
+}
+
+/** 1 — Fly to the pad and get low. */
+export class Descent extends LandStage {
+  progress() {
+    return { value: 0, total: 2, text: `${Math.round(this.sim.read.dist)} m · alt ${Math.round(this.sim.read.alt)} m` };
+  }
+  protected check() {
+    if (this.sim.read.dist < 260 && this.sim.read.alt < 420) {
+      this.done = true;
+      this.sim.events.step("Over the pad", 1);
+    }
+    if (this.sim.landed) this.done = true;
+  }
+}
+
+/** 2 — Put it down gently, gear first. */
+export class Touchdown extends LandStage {
+  progress() {
+    const r = this.sim.read;
+    return { value: 1, total: 2, text: r.landed ? "Engines safe…" : `${r.alt.toFixed(1)} m · ${r.vs.toFixed(1)} m/s` };
+  }
+  protected check() {
+    if (this.sim.landed && this.sim.settle > 2) {
+      this.done = true;
+      this.sim.events.step("The Ranger is down", 2);
+    }
+  }
+  dispose() {
+    this.sim.dispose();
+  }
+}

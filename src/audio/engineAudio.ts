@@ -120,6 +120,54 @@ export class EngineAudio {
     src.start();
   }
 
+  private hiss?: GainNode;
+
+  /**
+   * RCS thrusters: a hiss of white noise through a band-pass, faded with how
+   * hard the jets are firing (0..1). Real RCS is silent in vacuum, but every
+   * film (Interstellar included) lets you hear it through the hull.
+   */
+  rcs(level: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    if (!this.hiss) {
+      const len = ctx.sampleRate;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 2400;
+      bp.Q.value = 0.7;
+      this.hiss = ctx.createGain();
+      this.hiss.gain.value = 0;
+      src.connect(bp).connect(this.hiss).connect(this.master);
+      src.start();
+    }
+    this.hiss.gain.setTargetAtTime(Math.min(1, level) * 0.16, ctx.currentTime, 0.03);
+  }
+
+  /** Docking/landing one-shots, built from the same noise + tone parts. */
+  event(kind: "contact" | "capture" | "latch" | "touchdown" | "warn") {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime;
+    if (kind === "contact") this.impact(14);
+    else if (kind === "touchdown") {
+      this.impact(10);
+      this.tone(70, t, 0.5, 0.25, "sine");
+    } else if (kind === "capture") {
+      // Metal-on-metal clunk, then the latches ratchet shut.
+      this.impact(22);
+      this.tone(55, t, 0.7, 0.35, "triangle");
+      for (let i = 0; i < 4; i++) this.tone(900 - i * 60, t + 0.35 + i * 0.12, 0.05, 0.12, "square");
+    } else if (kind === "latch") this.tone(1200, t, 0.04, 0.1, "square");
+    else this.tone(880, t, 0.12, 0.12, "square");
+  }
+
   setVolume(v: number) {
     this.volume = v;
     if (this.master && this.ctx && !this.muted) this.master.gain.setTargetAtTime(0.75 * v, this.ctx.currentTime, 0.05);

@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from "three";
 import { SHIP } from "../config";
 import type { Input } from "../engine/input";
+import type { Craft } from "./craft";
 
 /**
  * Arcade-Newtonian flight model.
@@ -15,7 +16,7 @@ import type { Input } from "../engine/input";
  * lock (pitch 90° and yaw/roll become the same axis); quaternions don't, which
  * matters in space where there's no "up".
  */
-export class FlightModel {
+export class FlightModel implements Craft {
   readonly position = SHIP.spawn.clone();
   readonly quaternion = new Quaternion();
   readonly velocity = new Vector3();
@@ -29,6 +30,7 @@ export class FlightModel {
   liftInput = 0;
   /** Cruise configuration (wings folded) streamlines the boost: ×1.0–1.25. */
   speedScale = 1;
+  readonly radius = SHIP.radius;
 
   private tmpQ = new Quaternion();
   private tmpV = new Vector3();
@@ -41,10 +43,11 @@ export class FlightModel {
   }
 
   /** Put the ship at `position`, pointing at `lookAt`, at rest. */
-  reset(position: Vector3, lookAt: Vector3) {
+  reset(position: Vector3, lookAt: Vector3, velocity?: Vector3) {
     this.position.copy(position);
     this.quaternion.setFromUnitVectors(this.tmpV.set(0, 0, -1), this.axis.subVectors(lookAt, position).normalize());
-    this.velocity.set(0, 0, 0);
+    if (velocity) this.velocity.copy(velocity);
+    else this.velocity.set(0, 0, 0);
     this.angular.set(0, 0, 0);
     this.throttle = 0;
     this.boosting = false;

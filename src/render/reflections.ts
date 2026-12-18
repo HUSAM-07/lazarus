@@ -48,6 +48,11 @@ export class LiveReflections {
     this.texture = this.rt.texture;
   }
 
+  /** Swap what the reflection camera must not photograph (on a vehicle change). */
+  setHidden(objects: Object3D[]) {
+    this.hide = objects;
+  }
+
   update(at: Vector3) {
     if (!this.enabled && this.primed) return;
     this.cam.position.copy(at);

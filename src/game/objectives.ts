@@ -14,6 +14,7 @@ import {
 } from "three";
 import type { Collider, DebrisField } from "../world/debris";
 import type { MoonShape } from "../world/moon";
+import type { Readout } from "./readouts";
 
 /**
  * Mission objectives ("stages"). Each stage owns its 3D markers, tests the
@@ -25,6 +26,15 @@ import type { MoonShape } from "../world/moon";
 export interface StageEvents {
   /** A step of progress (gate passed, core recovered…): message + rising chime. */
   step(message: string, n: number): void;
+  /** Hull damage from a contact (impact speed, m/s). */
+  damage?(impact: number): void;
+  /** A banner without a chime. */
+  toast?(title: string, sub?: string, big?: boolean): void;
+  /** One-shot sounds for docking/landing. */
+  sound?(kind: "contact" | "capture" | "latch" | "touchdown" | "warn"): void;
+  shake?(amount: number): void;
+  /** Destroy the player's craft (mission failure with this reason). */
+  crash?(reason: string): void;
 }
 
 export interface StageContext {
@@ -47,6 +57,10 @@ export interface Stage {
   /** Extra world positions to bracket on the HUD (e.g. marked rocks). */
   targets?(): Vector3[];
   onRockDestroyed?(c: Collider): void;
+  /** Live instrument data for the HUD (docking / landing displays). */
+  readout?(): Readout | null;
+  /** Set to a reason to fail the mission (e.g. the station's orbit decayed). */
+  failure?: string;
   dispose(): void;
 }
 

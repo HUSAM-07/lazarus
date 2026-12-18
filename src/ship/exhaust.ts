@@ -17,7 +17,7 @@ import { AdditiveBlending, BackSide, BoxGeometry, Color, Mesh, ShaderMaterial, V
  * is inside the plume, and jitter each pixel's first sample so 32 samples
  * look like smooth gas instead of 32 visible slices.
  */
-export function createExhaust(nozzleRadius: number) {
+export function createExhaust(nozzleRadius: number, opts: { core?: Color; sheath?: Color; lengthScale?: number } = {}) {
   const geo = new BoxGeometry(2, 2, 1);
   geo.translate(0, 0, 0.5); // z ∈ [0, 1]: 0 at the nozzle, 1 at the tail
 
@@ -28,8 +28,8 @@ export function createExhaust(nozzleRadius: number) {
     uPower: { value: 0 },
     uBoost: { value: 0 },
     uNozzle: { value: nozzleRadius },
-    uCore: { value: new Color(0.75, 0.9, 1.0) },
-    uSheath: { value: new Color(0.16, 0.42, 1.0) },
+    uCore: { value: opts.core ?? new Color(0.75, 0.9, 1.0) },
+    uSheath: { value: opts.sheath ?? new Color(0.16, 0.42, 1.0) },
   };
 
   const mat = new ShaderMaterial({
@@ -109,7 +109,7 @@ export function createExhaust(nozzleRadius: number) {
     mesh,
     /** power ≈ 0..1.6; boost lengthens and whitens the plume. */
     update(time: number, power: number, boosting: boolean) {
-      const len = 10 + power * (boosting ? 70 : 34);
+      const len = (10 + power * (boosting ? 70 : 34)) * (opts.lengthScale ?? 1);
       const width = nozzleRadius * (2.2 + power * 0.5);
       mesh.scale.set(width, width, len);
       uniforms.uScale.value.copy(mesh.scale);

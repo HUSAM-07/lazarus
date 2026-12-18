@@ -99,7 +99,8 @@ export class Menus {
 
   /** A mission is unlocked once the one before it has been completed. */
   isUnlocked(i: number) {
-    return i === 0 || !!save.record(MISSIONS[i - 1].id);
+    // The Ranger missions are a separate chapter (docking, landing): always open.
+    return i === 0 || MISSIONS[i].vehicle === "ranger" || !!save.record(MISSIONS[i - 1].id);
   }
 
   private renderMissions() {
@@ -128,6 +129,7 @@ export class Menus {
     $("b-code").textContent = def.code;
     $("b-title").textContent = def.title;
     $("b-brief").textContent = def.brief;
+    $("b-keys").hidden = def.vehicle !== "ranger";
     $("b-objectives").replaceChildren(
       ...def.objectives.map((o) => {
         const li = document.createElement("li");
@@ -152,6 +154,8 @@ export class Menus {
     $("r-par").textContent = formatTime(r.def.par);
     $("r-acc").textContent = r.accuracy === null ? "—" : `${Math.round(r.accuracy * 100)}%`;
     $("r-kills").textContent = `${r.kills}`;
+    // Docking/landing runs have no guns: hide the combat stats.
+    for (const id of ["r-acc", "r-kills"]) ($(id).parentElement as HTMLElement).hidden = r.def.vehicle === "ranger";
     const next = $("results").querySelector<HTMLElement>('[data-action="next"]')!;
     next.hidden = !(r.ok && r.hasNext);
     this.show("results");

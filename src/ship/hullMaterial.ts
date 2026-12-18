@@ -177,7 +177,12 @@ function finish(c: HTMLCanvasElement, rx: number, ry: number): Texture {
  * dust at speed) plus patchy grime. Computed in OBJECT space so it sticks to
  * the ship as it moves; raises roughness where dirty so grime isn't shiny.
  */
-function weathered(params: MeshPhysicalMaterialParameters, amount: number, key: string) {
+export function weathered(
+  params: MeshPhysicalMaterialParameters,
+  amount: number,
+  key: string,
+  rt: { skipShip?: boolean; skipMoon?: boolean } = { skipShip: true },
+) {
   const mat = new MeshPhysicalMaterial(params);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrime = { value: amount };
@@ -203,7 +208,7 @@ function weathered(params: MeshPhysicalMaterialParameters, amount: number, key: 
       );
   };
   mat.customProgramCacheKey = () => `weathered-${key}`;
-  return withRayTracedShadows(mat, { skipShip: true });
+  return withRayTracedShadows(mat, rt);
 }
 
 export function createShipMaterials() {

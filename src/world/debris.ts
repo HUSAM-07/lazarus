@@ -269,6 +269,29 @@ export class DebrisField {
     }
   }
 
+  /**
+   * Clear a corridor: remove every small rock whose ORBIT passes within
+   * `clearance` of any of the given world points. The field spins about Y,
+   * so a rock at local (x, y, z) sweeps a circle of radius √(x²+z²) at height
+   * y — comparing in those cylindrical coordinates covers all future times.
+   * Returns the closest approach of any mega-shard's orbit (they can't move).
+   */
+  clearOrbitsNear(points: Vector3[], clearance: number): number {
+    let worstBig = Infinity;
+    for (const c of this.colliders) {
+      const rho = Math.hypot(c.local.x, c.local.z);
+      for (const p of points) {
+        const d = Math.hypot(Math.hypot(p.x, p.z) - rho, p.y - c.local.y) - c.radius;
+        if (c.smallIndex === undefined) worstBig = Math.min(worstBig, d);
+        else if (d < clearance && c.alive) {
+          c.alive = false;
+          this.small[c.smallIndex].scale = 0;
+        }
+      }
+    }
+    return worstBig;
+  }
+
   /** Bring every rock back (new mission). */
   restoreAll() {
     for (const c of this.colliders) {

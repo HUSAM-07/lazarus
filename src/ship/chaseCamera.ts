@@ -1,5 +1,5 @@
 import { Matrix4, PerspectiveCamera, Quaternion, Vector3 } from "three";
-import type { FlightModel } from "./flight";
+import type { Craft } from "./craft";
 
 /**
  * Third-person chase camera. It doesn't snap to the ship; it *springs*
@@ -9,16 +9,42 @@ import type { FlightModel } from "./flight";
  * Press V to cycle between close chase and a wide "cinematic" view that shows
  * off the ship's size against the moon.
  */
-const VIEWS = [
+interface View {
+  offset: Vector3;
+  look: Vector3;
+  /** Rigidly attached (no spring, no roll lag): for the docking camera. */
+  rigid?: boolean;
+  label: string;
+}
+
+const RIGS: Record<"lazarus" | "ranger" | "lander", View[]> = {
   // Looking at a point well above the ship's nose puts the ship in the lower
   // third of the screen, leaving the view ahead clear.
-  { offset: new Vector3(0, 21, 92), look: new Vector3(0, 22, -150) },
-  { offset: new Vector3(-60, 34, 160), look: new Vector3(0, 14, -60) },
-  { offset: new Vector3(0, 10, 56), look: new Vector3(0, 11, -160) },
-];
+  lazarus: [
+    { offset: new Vector3(0, 21, 92), look: new Vector3(0, 22, -150), label: "Chase" },
+    { offset: new Vector3(-60, 34, 160), look: new Vector3(0, 14, -60), label: "Wide" },
+    { offset: new Vector3(0, 10, 56), look: new Vector3(0, 11, -160), label: "Close" },
+  ],
+  // The Ranger is a third the size. Its third view is the docking camera:
+  // bolted to the collar, looking straight down the probe — the view you
+  // line the port's cross up in, like the cockpit shots in the film.
+  ranger: [
+    { offset: new Vector3(0, 9, 44), look: new Vector3(0, 7, -90), label: "Chase" },
+    { offset: new Vector3(-36, 16, 74), look: new Vector3(0, 2, -30), label: "Wide" },
+    { offset: new Vector3(0, 0.2, -27.5), look: new Vector3(0, 0.2, -400), rigid: true, label: "Docking camera" },
+  ],
+  // Landing: you need to see the ground under you, so the default view sits
+  // high and looks down past the ship; the third is a belly camera.
+  lander: [
+    { offset: new Vector3(0, 34, 46), look: new Vector3(0, -22, -34), label: "Descent" },
+    { offset: new Vector3(-44, 20, 58), look: new Vector3(0, -8, -6), label: "Wide" },
+    { offset: new Vector3(0, -1.2, -10), look: new Vector3(0, -60, -34), rigid: true, label: "Belly camera" },
+  ],
+};
 
 export class ChaseCamera {
   private view = 0;
+  private views = RIGS.lazarus;
   private shake = 0;
   private desired = new Vector3();
   private lookAt = new Vector3();
@@ -30,7 +56,19 @@ export class ChaseCamera {
   constructor(readonly camera: PerspectiveCamera) {}
 
   cycleView() {
-    this.view = (this.view + 1) % VIEWS.length;
+    this.view = (this.view + 1) % this.views.length;
+    return this.views[this.view].label;
+  }
+
+  /** Swap the set of views for another vehicle (keeps the view index if it exists). */
+  setRig(rig: keyof typeof RIGS) {
+    this.views = RIGS[rig];
+    this.view = Math.min(this.view, this.views.length - 1);
+  }
+
+  /** True when the camera is in the rigid docking view. */
+  get docking() {
+    return !!this.views[this.view].rigid;
   }
 
   addShake(amount: number) {
@@ -42,7 +80,7 @@ export class ChaseCamera {
    * down on the ship, its nose pointing up and to the right across the frame.
    * We frame it a little right of centre so the menu text has room.
    */
-  updateAttract(dt: number, ship: FlightModel) {
+  updateAttract(dt: number, ship: Craft) {
     this.orbitAngle += dt;
     const drift = Math.sin(this.orbitAngle * 0.12);
     const q = ship.quaternion;
@@ -68,21 +106,23 @@ export class ChaseCamera {
     }
   }
 
-  update(dt: number, ship: FlightModel) {
-    const v = VIEWS[this.view];
+  update(dt: number, ship: Craft) {
+    const v = this.views[this.view];
     this.desired.copy(v.offset).applyQuaternion(ship.quaternion).add(ship.position);
     this.lookAt.copy(v.look).applyQuaternion(ship.quaternion).add(ship.position);
 
     // Position spring. Stiffer at speed so the ship never leaves the frame.
     const stiffness = 7 + ship.speed * 0.01;
-    this.camera.position.lerp(this.desired, 1 - Math.exp(-stiffness * dt));
+    if (v.rigid) this.camera.position.copy(this.desired);
+    else this.camera.position.lerp(this.desired, 1 - Math.exp(-stiffness * dt));
 
     // Orientation: look at the target with the ship's "up", smoothed with slerp
     // so rolls feel weighty instead of glued on.
     this.up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     this.m.lookAt(this.camera.position, this.lookAt, this.up);
     this.q.setFromRotationMatrix(this.m);
-    this.camera.quaternion.slerp(this.q, 1 - Math.exp(-9 * dt));
+    if (v.rigid) this.camera.quaternion.copy(this.q);
+    else this.camera.quaternion.slerp(this.q, 1 - Math.exp(-9 * dt));
 
     // Impact shake decays quickly.
     if (this.shake > 0.001) {
@@ -93,7 +133,7 @@ export class ChaseCamera {
     }
 
     // FOV kick when boosting = cheap, powerful sense of speed.
-    const fovTarget = 62 + Math.min(1, ship.speed / 900) * 18;
+    const fovTarget = v.rigid ? 46 : 62 + Math.min(1, ship.speed / 900) * 18;
     this.camera.fov += (fovTarget - this.camera.fov) * (1 - Math.exp(-3 * dt));
     this.camera.updateProjectionMatrix();
   }

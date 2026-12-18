@@ -4,6 +4,8 @@
  * only touch the DOM when a value actually changes (`set` caches the last
  * string), and move things with `transform`, which skips layout entirely.
  */
+import type { Readout } from "../game/readouts";
+
 export interface ScreenPoint {
   x: number;
   y: number;
@@ -30,6 +32,14 @@ export interface HudState {
   waypoint: { x: number; y: number; edge: boolean; angle: number; dist: number } | null;
   /** Up to 12 bracketed targets, in screen pixels. */
   brackets: ScreenPoint[];
+  vehicle: "lazarus" | "ranger";
+  /** Ranger flight computer state. */
+  aids: { sas: "rate" | "free"; precision: boolean; braking: boolean; gear: boolean; rcsFuel: number; mainFuel: number; rollHold: number } | null;
+  /** Docking / landing instruments from the current stage. */
+  readout: Readout | null;
+  /** Relative-velocity markers (screen px), null when off screen or ~stationary. */
+  pro: ScreenPoint | null;
+  retro: ScreenPoint | null;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -74,6 +84,21 @@ export class Hud {
     waypoint: $("waypoint"),
     wpDist: $("wp-dist"),
     damage: $("damage"),
+    pro: $("pro"),
+    retro: $("retro"),
+    scopeDot: $("scope-dot"),
+    scopeClock: $("scope-clock"),
+    scopeSpin: $("scope-spin"),
+    aSas: $("a-sas"),
+    aPrec: $("a-prec"),
+    aBrake: $("a-brake"),
+    aGear: $("a-gear"),
+    aRoll: $("a-roll"),
+    aRcs: $("a-rcs"),
+    aMain: $("a-main"),
+    dRange: $("d-range"),
+    dDecay: $("d-decay"),
+    lAlt: $("l-alt"),
   };
   private brackets: HTMLElement[] = [];
   private hitTimer = 0;
@@ -134,11 +159,105 @@ export class Hud {
     el.addEventListener("animationend", () => el.remove());
   }
 
+  /** A check row: value text + ok/not-ok colour. */
+  private check(id: string, value: string, ok: boolean) {
+    this.set(id, `${value}|${ok}`, () => {
+      const li = $(id);
+      li.classList.toggle("ok", ok);
+      li.querySelector("span")!.textContent = value;
+    });
+  }
+
+  private mark(key: string, el: HTMLElement, p: ScreenPoint | null) {
+    this.set(key, p ? `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px)` : "off", (v) => {
+      el.classList.toggle("on", v !== "off");
+      if (v !== "off") el.style.transform = v;
+    });
+  }
+
+  private updateRanger(s: HudState) {
+    const e = this.els;
+    const r = s.readout;
+    this.set("mode", `${s.vehicle}|${r?.kind ?? ""}`, () => {
+      e.hud.classList.toggle("ranger", s.vehicle === "ranger");
+      e.hud.classList.toggle("dock", r?.kind === "dock");
+      e.hud.classList.toggle("land", r?.kind === "land");
+    });
+    if (s.vehicle !== "ranger") return;
+    this.mark("pro", e.pro, s.pro);
+    this.mark("retro", e.retro, s.retro);
+
+    const a = s.aids;
+    if (a) {
+      const tag = (key: string, el: HTMLElement, on: boolean, label?: string) =>
+        this.set(key, `${on}|${label ?? ""}`, () => {
+          el.classList.toggle("on", on);
+          if (label) el.firstChild!.textContent = label + " ";
+        });
+      tag("a-sas", e.aSas, a.sas === "rate", a.sas === "rate" ? "Rate" : "Free");
+      tag("a-prec", e.aPrec, a.precision);
+      tag("a-brake", e.aBrake, a.braking);
+      tag("a-gear", e.aGear, a.gear);
+      this.set("a-roll", `${((a.rollHold * 180) / Math.PI).toFixed(1)}°/s`, (v) => (e.aRoll.textContent = v));
+      const fuel = (key: string, el: HTMLElement, f: number) =>
+        this.set(key, `${Math.round(f * 100)}`, (v) => {
+          el.style.width = `${v}%`;
+          el.parentElement!.parentElement!.classList.toggle("low", f < 0.2);
+        });
+      fuel("a-rcs", e.aRcs, a.rcsFuel);
+      fuel("a-main", e.aMain, a.mainFuel);
+    }
+
+    if (r?.kind === "dock") {
+      this.set("d-range", r.docked ? "0.0" : r.range < 100 ? r.range.toFixed(1) : Math.round(r.range).toString(), (v) => (e.dRange.textContent = v));
+      const lat = Math.hypot(r.lateralX, r.lateralY);
+      this.check("d-closing", `${r.closing.toFixed(2)} m/s`, r.checks.closing || r.docked);
+      this.check("d-lateral", `${lat.toFixed(1)} m`, r.checks.lateral || r.docked);
+      this.check("d-angle", `${r.angle.toFixed(1)}°`, r.checks.angle || r.docked);
+      this.check("d-spin", r.docked ? `${r.stationSpin.toFixed(1)}°/s` : `${r.spinDelta >= 0 ? "+" : ""}${r.spinDelta.toFixed(1)}°/s`, r.docked ? Math.abs(r.stationSpin) < 0.5 : r.checks.spin);
+      this.check("d-clock", `${r.clock >= 0 ? "+" : ""}${r.clock.toFixed(0)}°`, r.checks.clock || r.docked);
+      const decay = Number.isFinite(r.decay) ? `${Math.floor(r.decay / 60)}:${String(Math.floor(r.decay % 60)).padStart(2, "0")}` : "Stable";
+      this.set("d-decay", decay, (v) => {
+        e.dDecay.textContent = v;
+        e.dDecay.parentElement!.classList.toggle("low", r.decay < 60);
+      });
+      // Scope: the dot is the probe, seen down the port axis (22 px per metre, clamped to the ring).
+      let x = r.lateralX * 22;
+      let y = -r.lateralY * 22;
+      const m = Math.hypot(x, y);
+      if (m > 112) {
+        x *= 112 / m;
+        y *= 112 / m;
+      }
+      this.set("scope-dot", `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)|${r.checks.lateral}`, () => {
+        e.scopeDot.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        e.scopeDot.classList.toggle("ok", r.checks.lateral);
+      });
+      this.set("scope-clock", `${r.clock.toFixed(1)}|${r.checks.clock}`, () => {
+        e.scopeClock.style.transform = `rotate(${r.clock.toFixed(1)}deg)`;
+        e.scopeClock.classList.toggle("ok", r.checks.clock);
+      });
+      const sd = r.docked ? r.stationSpin : r.spinDelta;
+      this.set("scope-spin", `${sd.toFixed(1)}|${r.checks.spin}`, () => {
+        e.scopeSpin.textContent = `${sd >= 0 ? "+" : ""}${sd.toFixed(1)}`;
+        e.scopeSpin.parentElement!.classList.toggle("ok", r.docked ? Math.abs(sd) < 0.5 : r.checks.spin);
+      });
+    } else if (r?.kind === "land") {
+      this.set("l-alt", r.alt < 100 ? r.alt.toFixed(1) : Math.round(r.alt).toString(), (v) => (e.lAlt.textContent = v));
+      this.check("l-vs", `${r.vs.toFixed(1)} m/s`, r.checks.vs);
+      this.check("l-hs", `${r.hs.toFixed(1)} m/s`, r.checks.hs);
+      this.check("l-tilt", `${r.tilt.toFixed(0)}°`, r.checks.tilt);
+      this.check("l-gear", r.checks.gear ? "Down" : r.gear ? "Moving" : "Up", r.checks.gear);
+      this.check("l-pad", r.dist < 1000 ? `${Math.round(r.dist)} m` : `${(r.dist / 1000).toFixed(1)} km`, r.checks.pad);
+    }
+  }
+
   update(s: HudState) {
     const e = this.els;
     const text = (el: HTMLElement) => (v: string) => (el.textContent = v);
 
-    this.set("speed", Math.round(s.speed).toString(), text(e.speed));
+    this.set("speed", s.speed < 20 ? s.speed.toFixed(1) : Math.round(s.speed).toString(), text(e.speed));
+    this.updateRanger(s);
     this.set("alt", Math.max(0, Math.round(s.altitude)).toLocaleString("en-US"), text(e.alt));
     this.set("earth", s.earthKm.toFixed(1), text(e.earth));
     this.set("thr", `${Math.round(Math.min(1, s.throttle) * 100)}%`, (v) => (e.throttle.style.width = v));

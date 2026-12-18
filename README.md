@@ -13,6 +13,32 @@ npm run deploy    # build + deploy to Cloudflare (needs `npx cf auth login` once
 
 Cannons overheat if you hold the trigger too long. Small rocks shatter after a few hits; the huge moon shards are indestructible.
 
+### Docking and landing (M-05, M-06): the Ranger
+
+Two missions put you in the **Ranger**, a small arrowhead lander, with **true Newtonian physics**: no drag. Nothing slows you down except your own jets.
+
+- **M-05 "No Time for Caution".** The Endurance hub is spinning at 24°/s and its orbit is decaying. Reach the approach corridor, line up on the spin axis, then dial your roll rate to match the station's. Once matched, the station appears to stop turning in your view. Close in at a walking pace and touch.
+  - Capture needs all of: under 0.9 m/s, within 1.2 m of the axis, within 3° of nose alignment, spin matched within 3°/s, and latches clocked within 8°.
+  - Then press `Z` (or hold `Q`/`E`) to de-spin the whole stack.
+- **M-06 "Touchdown".** Descend to a pad on the far side under 2.4 m/s² of gravity. You need the gear down, under 2 m/s, and less than 10° of tilt.
+
+**Ranger controls:**
+
+| Key | Action |
+| --- | --- |
+| Mouse | Pitch and yaw rate |
+| `Q`/`E` | Dial a held roll rate |
+| `Z` | Zero the roll rate |
+| `W`/`S`, `A`/`D`, `Space`/`C` | Translate on 6 axes |
+| `Shift`+`W` | Main engine |
+| `B` | Brake to the target's velocity |
+| `P` | Fine control (25 %) |
+| `T` | SAS mode: RATE or FREE |
+| `G` | Landing gear |
+| `V` | Cameras, including the docking camera on the probe |
+
+The HUD shows range, closing rate, off-axis distance, nose angle, spin Δ, and clocking. Each reads orange until it is in tolerance. The centre scope plots your probe against the port.
+
 ---
 
 ## Why this stack
@@ -57,9 +83,16 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/fx/spaceDust.ts` | Wrapping particles that make speed visible |
 | `src/fx/post.ts` | HDR rendering, bloom, god rays, AgX tone mapping |
 | `src/audio/engineAudio.ts` | Procedural engine sound with the Web Audio API |
+| `src/ship/rcsFlight.ts` | **6-DOF Newtonian RCS flight**: rate-command SAS, a held roll rate, a velocity-matching brake, propellant, gravity |
+| `src/world/station.ts` | The Endurance hub: instanced trusses and ring segments, plus spin, nutation and drift as one rigid body, and the port pose |
+| `src/game/docking.ts` | Docking in the port's rotating frame: lateral offset, spin match, clocking (4-fold symmetric), and capture into a rigid stack |
+| `src/game/landing.ts` | Inverse-square gravity, gear-foot contact, touchdown and crash rules, and a pad levelled on uneven terrain |
+| `src/ship/rangerModel.ts` | The Ranger: an extruded plan shape, a folded skirt, and RCS plumes chosen per nozzle from the commanded force and torque |
+| `src/dev/autopilot.ts` | Dev only (`?mission=m5&autopilot&warp=4`): flies both missions with the player's controls, to prove they can be completed |
 
 Two lessons from building it:
 - **`pow(x, y)` with a negative `x` is undefined in GLSL** and returns NaN. In an HDR pipeline, bloom blurs one NaN pixel across the entire screen, so the frame goes black. Square by hand (`x * x`) or `clamp` the base first.
+- **Measure relative velocity where it matters.** On a spinning station, a point co-rotating at your position moves at ω·r. Docking must measure against the port itself, which sits on the axis and only drifts and wobbles. The first version used the wrong point and reported 60 m/s of phantom sideways speed when the craft was 140 m off-axis.
 - **Depth precision**: with near = 1 and far = 450 km, two surfaces 90 m apart at Earth's distance will z-fight. That's why Earth's clouds are in the same shader as the ground rather than on a second sphere.
 
 ## Deploying on Cloudflare

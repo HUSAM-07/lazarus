@@ -56,6 +56,10 @@ export class MissionRunner {
     const s = this.stage;
     if (!s) return;
     s.update(ctx);
+    if (s.failure) {
+      this.fail(s.failure);
+      return;
+    }
     if (!s.done) return;
     this.index++;
     const next = this.stage;

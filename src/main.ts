@@ -16,8 +16,13 @@ import { MoonShape, createMoon } from "./world/moon";
 import { DebrisField } from "./world/debris";
 import { createEarth } from "./world/earth";
 import { createSky } from "./world/sky";
-import { createShipModel } from "./ship/shipModel";
+import { createShipModel, type ShipModel } from "./ship/shipModel";
 import { FlightModel } from "./ship/flight";
+import { RcsFlight } from "./ship/rcsFlight";
+import { createRangerModel } from "./ship/rangerModel";
+import type { Craft } from "./ship/craft";
+import type { Input as InputT } from "./engine/input";
+import type { createAutopilot } from "./dev/autopilot";
 import { ChaseCamera } from "./ship/chaseCamera";
 import { ShipTilt } from "./ship/tilt";
 import { CONVERGENCE, Weapons } from "./ship/weapons";
@@ -94,10 +99,30 @@ function boot() {
   const chase = new ChaseCamera(camera);
   camera.position.copy(flight.position).add(new Vector3(0, 60, 140));
 
+  // The Ranger: docking/landing craft. Its own Newtonian RCS physics and model.
+  const ranger = new RcsFlight();
+  const rangerModel = createRangerModel();
+  rangerModel.root.visible = false;
+  scene.add(rangerModel.root);
+  /** Whatever the player is flying right now. */
+  let craft: Craft = flight;
+  let model: ShipModel = ship;
+  let vehicle: "lazarus" | "ranger" = "lazarus";
+
   const input = new Input(canvas);
   const audio = new EngineAudio();
   const composer = createPostFX(renderer, scene, camera, sky.sun);
   const reflections = new LiveReflections(renderer, scene, [...ship.hideFromReflections, dust.object]);
+
+  function setVehicle(v: "lazarus" | "ranger") {
+    vehicle = v;
+    craft = v === "ranger" ? ranger : flight;
+    model = v === "ranger" ? rangerModel : ship;
+    ship.root.visible = v === "lazarus";
+    rangerModel.root.visible = v === "ranger";
+    chase.setRig(v);
+    reflections.setHidden([...model.hideFromReflections, dust.object]);
+  }
 
   // --- Combat
   const impacts = new ImpactFX(scene);
@@ -126,7 +151,24 @@ function boot() {
         hud.toast(message);
         audio.chime(n);
       },
+      damage: (impact) => damage(impact),
+      toast: (title, sub, big) => hud.toast(title, sub ?? "", big),
+      sound: (kind) => {
+        audio.event(kind);
+        // Sparks / regolith dust where the craft touched: the probe tip when docking, under the gear when landing.
+        if (kind === "contact" || kind === "touchdown" || kind === "capture") {
+          const landing = runner.stage?.readout?.()?.kind === "land";
+          const at = landing
+            ? craft.position.clone().addScaledVector(craft.position.clone().normalize(), -4)
+            : rangerModel.probe.clone().applyQuaternion(ranger.quaternion).add(ranger.position);
+          const n = landing ? craft.position.clone().normalize() : craft.forward(new Vector3()).negate();
+          impacts.spawn(at, n, kind === "touchdown");
+        }
+      },
+      shake: (amount) => chase.addShake(amount),
+      crash: (reason) => crash(reason),
     },
+    ranger: { craft: ranger, model: rangerModel },
   };
   runner.onStage = (next) => {
     hud.toast("New objective", next.objective);
@@ -143,6 +185,8 @@ function boot() {
   let lockGrace = 0; // seconds to wait for pointer lock before showing pause
   let devActive = false; // dev: fly without pointer lock
   let demo: (() => void) | null = null;
+  let autopilot: ReturnType<typeof createAutopilot> | null = null;
+  let warp = 1;
   const shipPrev = new Vector3();
 
   function applySettings(s: Settings) {
@@ -153,15 +197,22 @@ function boot() {
     rtUniforms.rtEnabled.value = high ? 1 : 0;
     reflections.enabled = high;
     ship.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
+    rangerModel.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
   }
 
   function launch(id: string) {
     const def = missionById(id);
     if (!def) return;
     currentId = id;
+    setVehicle(def.vehicle ?? "lazarus");
     const spawn = runner.start(def, missionEnv);
-    flight.reset(spawn.position, spawn.lookAt);
-    shipPrev.copy(flight.position);
+    if (runner.stage?.readout?.()?.kind === "land") chase.setRig("lander");
+    craft.reset(spawn.position, spawn.lookAt, spawn.velocity);
+    if (vehicle === "ranger") {
+      ranger.setOrientation(spawn.lookAt.clone().sub(spawn.position), spawn.up ?? new Vector3(0, 1, 0));
+      rangerModel.gear = rangerModel.gearTarget = spawn.gear ? 1 : 0;
+    }
+    shipPrev.copy(craft.position);
     weapons.deployed = def.combat;
     weapons.deployT = def.combat ? 1 : 0;
     weapons.heat = 0;
@@ -171,8 +222,8 @@ function boot() {
     hull = 100;
     dead = false;
     endTimer = -1;
-    ship.root.visible = true;
-    camera.position.copy(new Vector3(0, 30, 140).applyQuaternion(flight.quaternion).add(flight.position));
+    model.root.visible = true;
+    camera.position.copy(new Vector3(0, vehicle === "ranger" ? 10 : 30, vehicle === "ranger" ? 50 : 140).applyQuaternion(craft.quaternion).add(craft.position));
     menus.show(null);
     hud.show(true);
     mode = "flying";
@@ -188,7 +239,7 @@ function boot() {
     input.releaseLock();
     hud.show(false);
     mode = "menu";
-    ship.root.visible = true;
+    setVehicle("lazarus");
     menus.show("menu");
   }
 
@@ -255,24 +306,30 @@ function boot() {
     chase.addShake(impact / 60);
     audio.impact(impact);
     if (hull > 0) return;
+    crash("Hull breach. The ship broke apart.");
+  }
+
+  /** Lose the craft: explosion, then fail the mission (or respawn in free flight). */
+  function crash(reason: string) {
+    if (dead) return;
     hull = 0;
     dead = true;
-    ship.root.visible = false;
-    const up = flight.position.clone().normalize();
-    for (let i = 0; i < 3; i++) impacts.spawn(flight.position, up, true);
+    model.root.visible = false;
+    const up = craft.position.clone().normalize();
+    for (let i = 0; i < 3; i++) impacts.spawn(craft.position, up, true);
     audio.explosion();
     chase.addShake(1.2);
     if (runner.isFreeFlight) {
       hud.toast("Hull breach", "Respawning");
       setTimeout(() => mode === "flying" && launch("free"), 2200);
     } else {
-      runner.fail("Hull breach. The ship broke apart.");
+      runner.fail(reason);
     }
   }
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship },
+      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -298,6 +355,8 @@ function boot() {
         else menus.show(screen as "missions" | "settings");
       });
     }
+    warp = Math.max(1, Math.min(20, Number(params.get("warp") ?? 1)));
+    if (params.has("autopilot")) import("./dev/autopilot").then((m) => (autopilot = m.createAutopilot(ranger, rangerModel, runner)));
     if (params.has("cruise")) requestAnimationFrame(() => ((weapons.deployed = false), (weapons.deployT = 0)));
     if (params.has("demo")) {
       const straight = params.get("demo") === "fire";
@@ -332,6 +391,13 @@ function boot() {
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
     last = now;
+    // Dev ?warp=N: N fixed physics steps per drawn frame, for scripted verification.
+    for (let i = 1; i < warp; i++) tick(1 / 60, false);
+    tick(dt, true);
+    requestAnimationFrame(frame);
+  }
+
+  function tick(dt: number, draw: boolean) {
     time += dt;
 
     debris.update(dt, time);
@@ -348,40 +414,55 @@ function boot() {
     if (demo) demo();
     const active = mode === "flying" && (input.locked || devActive) && !dead;
     if (mode === "flying") {
-      if (input.justPressed("KeyV")) chase.cycleView();
+      if (input.justPressed("KeyV")) {
+        const label = chase.cycleView();
+        if (vehicle === "ranger") hud.toast(label);
+      }
       if (input.justPressed("KeyM")) audio.toggleMute();
-      if (active && input.justPressed("KeyG")) weapons.toggle();
+      if (active && input.justPressed("KeyG")) {
+        if (vehicle === "lazarus") weapons.toggle();
+        else if (!ranger.locked) rangerModel.gearTarget = rangerModel.gearTarget > 0.5 ? 0 : 1;
+      }
     }
 
     let altitude = 0;
     let nearest = Infinity;
     if (active) {
       flight.speedScale = 1 + 0.25 * (1 - weapons.deployT); // folded wings: faster boost
-      flight.update(dt, input);
+      let controls: InputT = input;
+      if (autopilot && vehicle === "ranger") {
+        autopilot.step();
+        controls = autopilot.input;
+      }
+      craft.update(dt, controls);
 
       // Collide with the moon's real surface (same height function as the mesh).
-      const d = flight.position.length();
-      tmp.copy(flight.position).divideScalar(d);
+      const d = craft.position.length();
+      tmp.copy(craft.position).divideScalar(d);
       const surface = moonShape.surfaceRadius(tmp);
       altitude = d - surface;
-      if (d < surface + SHIP.radius) {
+      if (vehicle === "ranger") {
+        // The Ranger touches down on its gear (game/landing.ts judges that);
+        // its hull reaching the ground means it flew in.
+        if (d < surface + 1.5) crash("Flew into the Moon.");
+      } else if (d < surface + SHIP.radius) {
         worldCenter.set(0, 0, 0);
-        damage(flight.resolveSphere(worldCenter, surface));
+        damage(craft.resolveSphere(worldCenter, surface));
       }
-      nearest = altitude - SHIP.radius;
+      nearest = altitude - craft.radius;
 
       // Debris: test in the debris group's local space (it only rotates).
-      const local = debris.group.worldToLocal(tmp.copy(flight.position));
+      const local = debris.group.worldToLocal(tmp.copy(craft.position));
       for (const c of debris.colliders) {
         if (!c.alive) continue;
-        const gap = local.distanceTo(c.local) - c.radius - SHIP.radius;
+        const gap = local.distanceTo(c.local) - c.radius - craft.radius;
         if (gap < nearest) nearest = gap;
         if (gap < 0) {
           debris.group.localToWorld(worldCenter.copy(c.local));
-          damage(flight.resolveSphere(worldCenter, c.radius));
+          damage(craft.resolveSphere(worldCenter, c.radius));
         }
       }
-      flight.resolveSphere(earth.center, earth.radius * 1.01);
+      craft.resolveSphere(earth.center, earth.radius * 1.01);
 
       // Hull: slow repair after 5 s without damage; alarm when critical.
       if (time - lastDamage > 5) hull = Math.min(100, hull + 4 * dt);
@@ -390,27 +471,38 @@ function boot() {
         audio.alarm();
       }
     } else {
-      altitude = flight.position.length() - moonShape.surfaceRadius(tmp.copy(flight.position).normalize());
+      altitude = craft.position.length() - moonShape.surfaceRadius(tmp.copy(craft.position).normalize());
     }
 
-    // Ship visuals: physics pose × spring-driven tilt (purely cosmetic).
-    ship.root.position.copy(flight.position);
-    tilt.update(active ? dt : 0, flight, ship.root.quaternion);
+    // Ship visuals.
     const idle = mode !== "flying";
-    ship.update(time, dt, idle ? 0.45 : flight.throttle, flight.boosting, {
-      pitch: flight.angular.x / SHIP.pitchRate,
-      yaw: flight.angular.y / SHIP.yawRate,
-      roll: flight.angular.z / SHIP.rollRate,
-      lift: flight.liftInput,
-      strafe: flight.strafeInput,
-    });
-    weapons.update(active ? dt : 0, active && (input.fireHeld || input.down("KeyX")), flight);
+    model.root.position.copy(craft.position);
+    if (vehicle === "lazarus") {
+      // Physics pose × spring-driven tilt (purely cosmetic).
+      tilt.update(active ? dt : 0, flight, ship.root.quaternion);
+      ship.update(time, dt, idle ? 0.45 : flight.throttle, flight.boosting, {
+        pitch: flight.angular.x / SHIP.pitchRate,
+        yaw: flight.angular.y / SHIP.yawRate,
+        roll: flight.angular.z / SHIP.rollRate,
+        lift: flight.liftInput,
+        strafe: flight.strafeInput,
+      });
+    } else {
+      // The Ranger is drawn exactly where the physics says: precision flying needs no lag.
+      rangerModel.root.quaternion.copy(ranger.quaternion);
+      const fire = active && !ranger.locked;
+      rangerModel.setThrusters(fire ? ranger.rcsLinear : tmp.set(0, 0, 0), fire ? ranger.rcsAngular : tmp2.set(0, 0, 0));
+      rangerModel.update(time, dt, ranger.throttle, ranger.boosting && fire, { pitch: 0, yaw: 0, roll: 0, lift: 0, strafe: 0 });
+      audio.rcs(fire ? ranger.rcsLinear.length() + ranger.rcsAngular.length() * 0.5 : 0);
+    }
+    const guns = vehicle === "lazarus" && active;
+    weapons.update(guns ? dt : 0, guns && (input.fireHeld || input.down("KeyX")), flight);
     impacts.update(mode === "paused" ? 0 : dt);
 
     // Missions
     if (mode === "flying") {
-      runner.update({ dt: active ? dt : 0, time, shipPrev, shipPos: flight.position });
-      shipPrev.copy(flight.position);
+      runner.update({ dt: active ? dt : 0, time, shipPrev, shipPos: craft.position });
+      shipPrev.copy(craft.position);
       if (endTimer < 0 && runner.state !== "active") {
         if (runner.state === "complete") {
           audio.success();
@@ -421,33 +513,52 @@ function boot() {
       if (endTimer >= 0 && (endTimer -= dt) <= 0) finishMission();
     }
 
-    if (mode === "flying" || mode === "paused") chase.update(mode === "paused" ? 0 : dt, flight);
+    if (mode === "flying" || mode === "paused") chase.update(mode === "paused" ? 0 : dt, craft);
     else chase.updateAttract(dt, flight);
 
     sky.update(camera, time);
     earth.update(time, dt);
     moon.material.userData.uniforms.uTime.value = time;
-    dust.update(camera, flight.velocity);
-    audio.update(mode === "flying" ? flight.throttle : 0, flight.boosting);
+    dust.update(camera, relativeVelocity(relVel));
+    audio.update(mode === "flying" ? craft.throttle : 0, craft.boosting);
 
     // Ray-traced shadow casters and live reflections for this frame.
-    setOccluders({ position: flight.position, radius: ship.shadowRadius }, debris.bigOccluders());
-    reflections.update(flight.position);
-
-    if (mode === "flying") hud.update(hudState(altitude, nearest));
-
-    composer.render(dt);
     input.endFrame(dt);
-    requestAnimationFrame(frame);
+    if (!draw) return;
+    setOccluders({ position: craft.position, radius: model.shadowRadius }, debris.bigOccluders());
+    reflections.update(craft.position);
+    if (mode === "flying") hud.update(hudState(altitude, nearest));
+    composer.render(dt);
+  }
+
+  /** Velocity relative to what you're flying against (the station / the ground) — what the pilot cares about. */
+  const relVel = new Vector3();
+  const relRef = new Vector3();
+  function relativeVelocity(out: Vector3) {
+    out.copy(craft.velocity);
+    if (vehicle === "ranger" && ranger.reference) out.sub(ranger.reference(relRef));
+    return out;
   }
 
   const wpOut = { x: 0, y: 0, edge: false, angle: 0, dist: 0 };
+  const proPt: ScreenPoint = { x: 0, y: 0 };
+  const retroPt: ScreenPoint = { x: 0, y: 0 };
   const bracketPts: ScreenPoint[] = Array.from({ length: 12 }, () => ({ x: 0, y: 0 }));
 
   function hudState(altitude: number, nearest: number): HudState {
     // Reticle: where the two gun streams converge.
-    const aimPoint = tmp.copy(flight.position).addScaledVector(flight.forward(tmp2), CONVERGENCE);
+    const aimPoint = tmp.copy(craft.position).addScaledVector(craft.forward(tmp2), CONVERGENCE);
     const aim = toScreen(aimPoint, aimScreen);
+
+    // Prograde / retrograde markers: where you're drifting, relative to the target.
+    const rv = relativeVelocity(relVel);
+    const rs = rv.length();
+    let pro: ScreenPoint | null = null;
+    let retro: ScreenPoint | null = null;
+    if (vehicle === "ranger" && rs > 0.05) {
+      pro = toScreen(tmp.copy(camera.position).addScaledVector(rv, 1000 / rs), proPt);
+      retro = toScreen(tmp.copy(camera.position).addScaledVector(rv, -1000 / rs), retroPt);
+    }
 
     // Waypoint: on screen → diamond; off screen or behind → arrow on an ellipse.
     let waypoint: HudState["waypoint"] = null;
@@ -456,7 +567,7 @@ function boot() {
       const behind = v.z > 1;
       const x = behind ? -v.x : v.x;
       let y = behind ? -v.y : v.y;
-      wpOut.dist = wpWorld.distanceTo(flight.position);
+      wpOut.dist = wpWorld.distanceTo(craft.position);
       if (!behind && Math.abs(x) < 0.9 && Math.abs(y) < 0.85) {
         wpOut.edge = false;
         wpOut.x = (x * 0.5 + 0.5) * innerWidth;
@@ -496,12 +607,12 @@ function boot() {
     }
 
     return {
-      speed: flight.speed,
-      throttle: flight.throttle,
-      boosting: flight.boosting,
+      speed: vehicle === "ranger" ? rs : craft.speed,
+      throttle: craft.throttle,
+      boosting: craft.boosting,
       altitude,
-      earthKm: (flight.position.distanceTo(earth.center) - earth.radius) / 1000,
-      warning: nearest < 140 && flight.speed > 40 && !dead,
+      earthKm: (craft.position.distanceTo(earth.center) - earth.radius) / 1000,
+      warning: nearest < 140 && craft.speed > 40 && !dead,
       stick: input.stick,
       aim,
       weapons: weapons.overheated
@@ -518,6 +629,22 @@ function boot() {
       objective,
       waypoint,
       brackets,
+      vehicle,
+      aids:
+        vehicle === "ranger"
+          ? {
+              sas: ranger.sas,
+              precision: ranger.precision,
+              braking: ranger.braking,
+              gear: rangerModel.gearTarget > 0.5,
+              rcsFuel: ranger.rcsFuel,
+              mainFuel: ranger.mainFuel,
+              rollHold: ranger.rollHold,
+            }
+          : null,
+      readout: runner.stage?.readout?.() ?? null,
+      pro,
+      retro,
     };
   }
 

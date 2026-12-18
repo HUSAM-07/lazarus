@@ -4,6 +4,11 @@ import { mulberry32 } from "../engine/noise";
 import type { Collider, DebrisField } from "../world/debris";
 import type { MoonShape } from "../world/moon";
 import { CoreHunt, CoreScan, GateCourse, RockHunt, type Stage, type StageEvents } from "./objectives";
+import type { RcsFlight } from "../ship/rcsFlight";
+import type { RangerModel } from "../ship/rangerModel";
+import { getStation } from "../world/station";
+import { AlignSpin, Capture, DockingSim, Despin, Rendezvous } from "./docking";
+import { Descent, LandingPad, LandingSim, Touchdown } from "./landing";
 
 /**
  * The campaign, as data. Each mission is a briefing plus a `build` function
@@ -16,11 +21,19 @@ export interface MissionEnv {
   debris: DebrisField;
   moon: MoonShape;
   events: StageEvents;
+  /** The docking/landing craft (physics + model), for missions flown in it. */
+  ranger: { craft: RcsFlight; model: RangerModel };
 }
 
 export interface Spawn {
   position: Vector3;
   lookAt: Vector3;
+  /** Initial velocity (default: at rest). */
+  velocity?: Vector3;
+  /** Which way is "up" for the craft at spawn (default: world +Y). */
+  up?: Vector3;
+  /** Start with the landing gear down. */
+  gear?: boolean;
 }
 
 export interface MissionDef {
@@ -33,6 +46,8 @@ export interface MissionDef {
   par: number;
   /** Start with wings fanned and guns live (true) or folded for cruise. */
   combat: boolean;
+  /** Which ship flies it: the Lazarus (default) or the Ranger lander. */
+  vehicle?: "lazarus" | "ranger";
   build(env: MissionEnv): { stages: Stage[]; spawn: Spawn };
 }
 
@@ -180,6 +195,90 @@ export const MISSIONS: MissionDef[] = [
           new GateCourse("Escape through the gates", env.scene, gates, env.events),
         ],
         spawn: { position, lookAt: bite.clone().multiplyScalar(floor) },
+      };
+    },
+  },
+  {
+    id: "m5",
+    code: "M-05",
+    title: "No Time for Caution",
+    vehicle: "ranger",
+    brief:
+      "The Endurance hub is spinning out of control and its orbit is decaying into the debris. Take the Ranger in, match the spin and dock. Then use your roll jets to bring the whole station back under control.",
+    objectives: [
+      "Reach the approach corridor",
+      "Line up on the axis and match the spin",
+      "Dock: under 0.9 m/s, within 1.2 m and 3°",
+      "De-spin the stack before the orbit decays",
+    ],
+    par: 240,
+    combat: false,
+    build(env) {
+      const st = getStation();
+      env.scene.add(st.root);
+      const e = WORLD.earthPosition.clone().normalize();
+      const perp0 = new Vector3().crossVectors(e, new Vector3(0, 1, 0)).normalize();
+      const DRIFT = 7;
+      const S_DIST = 3600;
+      const APPROACH = 1100;
+      // Try a ring of axis directions around the Earth line. Keep the one whose
+      // corridor stays furthest from the big shards' orbits.
+      let best = { clearance: -Infinity, S: new Vector3(), N: new Vector3(), spawn: new Vector3(), points: [] as Vector3[] };
+      for (let k = 0; k < 8; k++) {
+        const perp = perp0.clone().applyAxisAngle(e, (k / 8) * Math.PI * 2);
+        const S = e.clone().multiplyScalar(S_DIST);
+        const N = e.clone().multiplyScalar(-0.75).addScaledVector(perp, 0.66).normalize();
+        const spawn = S.clone().addScaledVector(N, 212 + APPROACH).addScaledVector(perp.clone().cross(N).normalize(), 90);
+        const points: Vector3[] = [];
+        for (let t = 0; t <= 300; t += 20) points.push(S.clone().addScaledVector(e, -DRIFT * t));
+        for (let f = 0; f <= 1; f += 0.125) points.push(spawn.clone().lerp(S, f));
+        const clearance = env.debris.clearOrbitsNear(points, 0);
+        if (clearance > best.clearance) best = { clearance, S, N, spawn, points };
+      }
+      env.debris.clearOrbitsNear(best.points, 320); // sweep the small rocks out of the way
+      st.velocity.copy(e).multiplyScalar(-DRIFT);
+      st.place(best.S, best.N, 0.42);
+      const sim = new DockingSim(st, env.ranger.craft, env.ranger.model, env.events, WORLD.moonRadius);
+      return {
+        stages: [
+          new Rendezvous("Reach the approach corridor", sim),
+          new AlignSpin("Line up on the axis and match the spin", sim),
+          new Capture("Dock with the Endurance", sim),
+          new Despin("De-spin the stack", sim),
+        ],
+        spawn: { position: best.spawn, lookAt: best.S.clone().addScaledVector(best.N, 212), velocity: st.velocity.clone(), up: e.clone() },
+      };
+    },
+  },
+  {
+    id: "m6",
+    code: "M-06",
+    title: "Touchdown",
+    vehicle: "ranger",
+    brief:
+      "A relay pad survived on the far side, facing Earth. Bring the Ranger down onto it: gear down, under 2 m/s, level. The hover jets hold you up, but they drink fuel.",
+    objectives: ["Fly to the landing pad", "Touch down: gear down, < 2 m/s, < 10° tilt"],
+    par: 150,
+    combat: false,
+    build(env) {
+      const e = WORLD.earthPosition.clone().normalize();
+      const perp = new Vector3().crossVectors(e, new Vector3(0, 1, 0)).normalize();
+      // Earth hangs ~20° above the horizon here: 70° from the zenith.
+      const dir = e.clone().multiplyScalar(0.34).addScaledVector(perp, 0.94).normalize();
+      const pad = new LandingPad(env.moon, dir);
+      env.scene.add(pad.root);
+      const up = pad.up.clone();
+      // Start 2.6 km downrange, 1.1 km up, drifting toward the pad.
+      const across = new Vector3().crossVectors(up, e).normalize();
+      const ground = pad.center.clone().addScaledVector(across, -2600);
+      const position = ground.clone().normalize().multiplyScalar(pad.center.length() + 1100);
+      env.debris.clearOrbitsNear([position, pad.center, position.clone().lerp(pad.center, 0.5)], 260);
+      const toPad = pad.center.clone().sub(position);
+      toPad.addScaledVector(up, -toPad.dot(up)).normalize();
+      const sim = new LandingSim(env.moon, pad, env.ranger.craft, env.ranger.model, env.events);
+      return {
+        stages: [new Descent("Fly to the landing pad", sim), new Touchdown("Touch down on the pad", sim)],
+        spawn: { position, lookAt: position.clone().addScaledVector(toPad, 100), velocity: toPad.clone().multiplyScalar(22), up },
       };
     },
   },

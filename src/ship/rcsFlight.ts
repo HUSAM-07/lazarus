@@ -1,0 +1,246 @@
+import { Matrix4, Quaternion, Vector3 } from "three";
+import type { Input } from "../engine/input";
+import type { Craft } from "./craft";
+
+/**
+ * Newtonian 6-DOF flight for the Ranger — the docking/landing craft.
+ *
+ * Unlike the arcade model there is NO drag: a 0.3 m/s nudge drifts forever.
+ * Everything you do is an acceleration from a thruster:
+ *
+ *  - RCS (reaction control system): small jets on every face. W/S/A/D/Space/C
+ *    translate, the mouse and Q/E rotate. Each jet has a fixed thrust, so a
+ *    longer press = more Δv. Strong ventral "hover" jets make powered landings
+ *    possible against gravity.
+ *  - Main engine: Shift + W, a big forward shove for crossing distance.
+ *  - SAS (stability assist), T to toggle:
+ *      RATE: the flight computer fires the rotation jets for you so the ship
+ *            turns at the rate the stick asks for and stops when you let go.
+ *            Roll is special: Q/E *dial in* a roll rate that the SAS then
+ *            HOLDS — that's how you match a spinning station (Z zeroes it).
+ *      FREE: no help. Inputs are raw angular accelerations; spins persist.
+ *  - Precision (P): every thruster at 25 % for the last few metres.
+ *  - Brake (hold B): the computer nulls your velocity relative to the
+ *    current target (the station's port, or the ground).
+ *
+ * Fuel is a Δv budget: RCS and main engine each drain their own tank.
+ */
+
+export interface RcsSpec {
+  radius: number;
+  /** Translational RCS acceleration per local axis (m/s²): +x right, +y up, -y down, z fore/aft. */
+  rcsLateral: number;
+  rcsUp: number;
+  rcsDown: number;
+  rcsAxial: number;
+  /** Main engine acceleration (m/s²). */
+  main: number;
+  /** Angular acceleration (rad/s²): pitch, yaw, roll. */
+  angAccel: Vector3;
+  /** Rate-mode stick authority (rad/s): pitch, yaw. */
+  maxRate: Vector3;
+  /** How fast Q/E change the held roll rate (rad/s per second). */
+  rollDial: number;
+  /** Seconds of continuous single-axis RCS / main burn in a full tank. */
+  rcsBudget: number;
+  mainBudget: number;
+}
+
+export const RANGER_SPEC: RcsSpec = {
+  radius: 13,
+  rcsLateral: 2.4,
+  rcsUp: 5.6, // hover jets: ~2.3× lunar gravity in this world
+  rcsDown: 2.4,
+  rcsAxial: 3.0,
+  main: 22,
+  angAccel: new Vector3(1.1, 1.0, 1.5),
+  maxRate: new Vector3(0.7, 0.6, 0),
+  rollDial: 0.35,
+  rcsBudget: 420,
+  mainBudget: 90,
+};
+
+export type SasMode = "rate" | "free";
+
+const clamp = (v: number, a: number) => Math.max(-a, Math.min(a, v));
+const dz = (v: number) => (Math.abs(v) < 0.05 ? 0 : (v - Math.sign(v) * 0.05) / 0.95);
+
+export class RcsFlight implements Craft {
+  readonly position = new Vector3();
+  readonly quaternion = new Quaternion();
+  readonly velocity = new Vector3();
+  readonly angular = new Vector3();
+  throttle = 0;
+  boosting = false;
+  fwdInput = 0;
+  strafeInput = 0;
+  liftInput = 0;
+  speedScale = 1;
+
+  sas: SasMode = "rate";
+  precision = false;
+  /** Roll rate the SAS holds in RATE mode (rad/s about local +Z). */
+  rollHold = 0;
+  /** Tank levels, 0..1. */
+  rcsFuel = 1;
+  mainFuel = 1;
+  /** Docked: physics paused, the pose is driven by whatever we're latched to. */
+  locked = false;
+  braking = false;
+
+  /** This frame's thruster commands, -1..1 per local axis — for jet FX, sound and the docked stack. */
+  readonly rcsLinear = new Vector3();
+  readonly rcsAngular = new Vector3();
+
+  /** Optional gravity field (world accel at a point). */
+  gravity: ((pos: Vector3, out: Vector3) => Vector3) | null = null;
+  /** Optional reference velocity for the brake (station drift, or zero for the ground). */
+  reference: ((out: Vector3) => Vector3) | null = null;
+
+  private tmpV = new Vector3();
+  private tmpV2 = new Vector3();
+  private tmpQ = new Quaternion();
+  private invQ = new Quaternion();
+  private axis = new Vector3();
+
+  constructor(readonly spec: RcsSpec = RANGER_SPEC) {}
+
+  get radius() {
+    return this.spec.radius;
+  }
+
+  get speed() {
+    return this.velocity.length();
+  }
+
+  forward(out = new Vector3()) {
+    return out.set(0, 0, -1).applyQuaternion(this.quaternion);
+  }
+
+  reset(position: Vector3, lookAt: Vector3, velocity?: Vector3) {
+    this.position.copy(position);
+    this.quaternion.setFromUnitVectors(this.tmpV.set(0, 0, -1), this.axis.subVectors(lookAt, position).normalize());
+    if (velocity) this.velocity.copy(velocity);
+    else this.velocity.set(0, 0, 0);
+    this.angular.set(0, 0, 0);
+    this.rollHold = 0;
+    this.throttle = 0;
+    this.boosting = false;
+    this.rcsFuel = this.mainFuel = 1;
+    this.locked = false;
+    this.rcsLinear.set(0, 0, 0);
+    this.rcsAngular.set(0, 0, 0);
+  }
+
+  /** Orient with the nose along `fwd` and the belly-up axis as close to `up` as possible. */
+  setOrientation(fwd: Vector3, up: Vector3) {
+    const z = this.tmpV.copy(fwd).normalize().negate();
+    const x = this.tmpV2.crossVectors(up, z).normalize();
+    const y = this.axis.crossVectors(z, x);
+    this.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, y, z));
+  }
+
+  update(dt: number, input: Input) {
+    const s = this.spec;
+    const fine = this.precision ? 0.25 : 1;
+    if (input.justPressed("KeyT")) this.sas = this.sas === "rate" ? "free" : "rate";
+    if (input.justPressed("KeyP")) this.precision = !this.precision;
+    if (input.justPressed("KeyZ")) this.rollHold = 0;
+
+    // ---------------------------------------------------------- rotation
+    let pitch = -dz(input.stick.y);
+    let yaw = -dz(input.stick.x);
+    if (input.down("ArrowUp")) pitch += 1;
+    if (input.down("ArrowDown")) pitch -= 1;
+    if (input.down("ArrowLeft")) yaw += 1;
+    if (input.down("ArrowRight")) yaw -= 1;
+    pitch = clamp(pitch, 1);
+    yaw = clamp(yaw, 1);
+    const roll = (input.down("KeyQ") ? 1 : 0) - (input.down("KeyE") ? 1 : 0);
+    const haveRcs = this.rcsFuel > 0;
+
+    const cmd = this.rcsAngular; // -1..1 per axis = fraction of jet authority
+    if (this.sas === "rate") {
+      this.rollHold += roll * s.rollDial * fine * dt;
+      // Rate controller: accelerate toward the target rate, saturating at the jets' authority.
+      const k = 5;
+      cmd.set(
+        clamp((pitch * s.maxRate.x * fine - this.angular.x) * k / s.angAccel.x, 1),
+        clamp((yaw * s.maxRate.y * fine - this.angular.y) * k / s.angAccel.y, 1),
+        clamp((this.rollHold - this.angular.z) * k / s.angAccel.z, 1),
+      );
+    } else {
+      cmd.set(pitch * fine, yaw * fine, roll * fine);
+      this.rollHold = this.angular.z; // so switching back to RATE holds the current spin
+    }
+    if (!haveRcs) cmd.set(0, 0, 0);
+
+    // ---------------------------------------------------------- translation
+    const fwd = (input.down("KeyW") ? 1 : 0) - (input.down("KeyS") ? 1 : 0);
+    const strafe = (input.down("KeyD") ? 1 : 0) - (input.down("KeyA") ? 1 : 0);
+    const lift = (input.down("Space", "KeyR") ? 1 : 0) - (input.down("KeyC", "KeyF", "ControlLeft") ? 1 : 0);
+    this.fwdInput = fwd;
+    this.strafeInput = strafe;
+    this.liftInput = lift;
+    const lin = this.rcsLinear.set(strafe, lift, -fwd).multiplyScalar(fine);
+
+    // Brake: fire RCS against velocity relative to the reference frame, on axes you aren't flying.
+    this.braking = input.down("KeyB") && !this.locked;
+    if (this.braking) {
+      const ref = this.reference ? this.reference(this.tmpV2) : this.tmpV2.set(0, 0, 0);
+      this.invQ.copy(this.quaternion).invert();
+      const rel = this.tmpV.subVectors(this.velocity, ref).applyQuaternion(this.invQ);
+      const want = (v: number, a: number) => clamp((-v * 2.5) / a, 1);
+      if (strafe === 0) lin.x = want(rel.x, s.rcsLateral);
+      if (lift === 0) lin.y = want(rel.y, rel.y > 0 ? s.rcsDown : s.rcsUp);
+      if (fwd === 0) lin.z = want(rel.z, s.rcsAxial);
+    }
+    if (!haveRcs) lin.set(0, 0, 0);
+
+    const mainOn = input.down("ShiftLeft", "ShiftRight") && fwd > 0 && this.mainFuel > 0 && !this.locked;
+    this.boosting = mainOn;
+    this.throttle += ((mainOn ? 1 : lin.lengthSq() > 0 ? 0.12 : 0) - this.throttle) * (1 - Math.exp(-6 * dt));
+
+    // ---------------------------------------------------------- fuel
+    const rcsUse = Math.abs(lin.x) + Math.abs(lin.y) + Math.abs(lin.z) + 0.35 * (Math.abs(cmd.x) + Math.abs(cmd.y) + Math.abs(cmd.z));
+    this.rcsFuel = Math.max(0, this.rcsFuel - (rcsUse * dt) / s.rcsBudget);
+    if (mainOn) this.mainFuel = Math.max(0, this.mainFuel - dt / s.mainBudget);
+
+    if (this.locked) return; // latched: the docking code owns our pose
+
+    // ---------------------------------------------------------- integrate
+    this.angular.x += cmd.x * s.angAccel.x * dt;
+    this.angular.y += cmd.y * s.angAccel.y * dt;
+    this.angular.z += cmd.z * s.angAccel.z * dt;
+    const angle = this.angular.length() * dt;
+    if (angle > 1e-7) {
+      this.axis.copy(this.angular).normalize();
+      this.tmpQ.setFromAxisAngle(this.axis, angle);
+      this.quaternion.multiply(this.tmpQ).normalize();
+    }
+
+    const a = this.tmpV.set(
+      lin.x * s.rcsLateral,
+      lin.y * (lin.y > 0 ? s.rcsUp : s.rcsDown),
+      lin.z * s.rcsAxial - (mainOn ? s.main : 0),
+    ).applyQuaternion(this.quaternion);
+    if (this.gravity) a.add(this.gravity(this.position, this.tmpV2));
+    // Semi-implicit Euler: update velocity first, then position (stable for orbits/springs).
+    this.velocity.addScaledVector(a, dt);
+    this.position.addScaledVector(this.velocity, dt);
+  }
+
+  resolveSphere(center: Vector3, radius: number): number {
+    const n = this.tmpV.subVectors(this.position, center);
+    const dist = n.length();
+    const minDist = radius + this.radius;
+    if (dist >= minDist || dist === 0) return 0;
+    n.divideScalar(dist);
+    this.position.addScaledVector(n, minDist - dist);
+    const vn = this.velocity.dot(n);
+    if (vn >= 0) return 0;
+    this.velocity.addScaledVector(n, -vn * 1.35);
+    this.velocity.multiplyScalar(0.9);
+    return -vn;
+  }
+}

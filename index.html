@@ -75,6 +75,15 @@
           <div><dt>Par time</dt><dd id="b-par">&mdash;</dd></div>
           <div><dt>Best</dt><dd id="b-best">&mdash;</dd></div>
         </dl>
+        <div id="b-keys" hidden>
+          <h3 class="label">Ranger controls &middot; Newtonian: nothing slows you down but your own jets</h3>
+          <div class="keys briefing-keys">
+            <span><kbd>Mouse</kbd>pitch / yaw</span><span><kbd>Q</kbd><kbd>E</kbd>dial roll rate</span><span><kbd>Z</kbd>zero roll</span>
+            <span><kbd>W</kbd><kbd>S</kbd>forward / back</span><span><kbd>A</kbd><kbd>D</kbd>left / right</span><span><kbd>Space</kbd><kbd>C</kbd>up / down</span>
+            <span><kbd>Shift</kbd><kbd>W</kbd>main engine</span><span><kbd>B</kbd>brake to target</span><span><kbd>P</kbd>fine control</span>
+            <span><kbd>T</kbd>SAS rate / free</span><span><kbd>G</kbd>landing gear</span><span><kbd>V</kbd>docking camera</span>
+          </div>
+        </div>
         <div class="actions">
           <button class="primary" data-action="launch">Launch</button>
           <button class="text-btn" data-action="back">Back</button>
@@ -174,6 +183,57 @@
         <div class="label small-label">Rocks destroyed <span id="kills">0</span></div>
       </div>
       <div id="warning" class="hidden">Proximity</div>
+
+      <!-- Ranger: velocity markers relative to the target (station / ground) -->
+      <div id="pro" class="vmark"></div>
+      <div id="retro" class="vmark"></div>
+
+      <!-- Ranger: docking scope. The ring is the port; the dot is where your probe is. -->
+      <div id="scope">
+        <div class="scope-ring"></div>
+        <div class="scope-cross"></div>
+        <div class="scope-clock" id="scope-clock"></div>
+        <div class="scope-dot" id="scope-dot"></div>
+        <div class="scope-spin"><span id="scope-spin">0.0</span><small>°/s Δ spin</small></div>
+      </div>
+
+      <div class="hud-aids hud-panel">
+        <div class="label">Flight computer</div>
+        <div class="row aids">
+          <span id="a-sas" class="tag on">Rate <b>T</b></span>
+          <span id="a-prec" class="tag">Fine <b>P</b></span>
+          <span id="a-brake" class="tag">Brake <b>B</b></span>
+          <span id="a-gear" class="tag">Gear <b>G</b></span>
+        </div>
+        <div class="label small-label">Roll hold <span id="a-roll">0.0°/s</span></div>
+        <div class="fuel"><span class="label">RCS</span><div class="bar"><div id="a-rcs"></div></div></div>
+        <div class="fuel"><span class="label">Main</span><div class="bar"><div id="a-main"></div></div></div>
+      </div>
+
+      <div class="hud-dock hud-panel">
+        <div class="label">Range &middot; port</div>
+        <div class="big"><span id="d-range">0</span><small>m</small></div>
+        <ul class="checks">
+          <li id="d-closing">Closing <span>0.00 m/s</span></li>
+          <li id="d-lateral">Off axis <span>0.0 m</span></li>
+          <li id="d-angle">Nose <span>0.0°</span></li>
+          <li id="d-spin">Spin &Delta; <span>0.0°/s</span></li>
+          <li id="d-clock">Clocking <span>0°</span></li>
+        </ul>
+        <div class="label decay">Orbit decay <span id="d-decay">--</span></div>
+      </div>
+
+      <div class="hud-land hud-panel">
+        <div class="label">Altitude &middot; gear</div>
+        <div class="big"><span id="l-alt">0</span><small>m</small></div>
+        <ul class="checks">
+          <li id="l-vs">Descent <span>0.0 m/s</span></li>
+          <li id="l-hs">Drift <span>0.0 m/s</span></li>
+          <li id="l-tilt">Tilt <span>0°</span></li>
+          <li id="l-gear">Gear <span>Up</span></li>
+          <li id="l-pad">Pad <span>0 m</span></li>
+        </ul>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
