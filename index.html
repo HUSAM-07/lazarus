@@ -7,64 +7,155 @@
     <meta name="description" content="Fly a starship through the shattered remains of the Moon, with Earth glowing in the distance." />
     <meta name="theme-color" content="#02040a" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;600&display=swap" rel="stylesheet" />
+    <!-- Self-hosted PP Frama: preload the faces the first screen needs. -->
+    <link rel="preload" href="/fonts/PPFrama-Black.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/PPFramaText-Regular.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <canvas id="game"></canvas>
+    <canvas id="game" aria-label="Game view"></canvas>
 
     <div id="loading" class="overlay">
-      <div class="loading-text">Shattering the moon…</div>
+      <div class="loading-text">Shattering the moon</div>
     </div>
 
-    <div id="title" class="overlay hidden">
-      <div class="title-block">
-        <div class="eyebrow">Sector L-1 · Lunar debris field</div>
-        <h1>SAAD <span>IN</span> SPACE</h1>
-        <p class="tagline">The Moon is broken. Earth is watching. Fly through what's left.</p>
-        <button id="launch">LAUNCH</button>
-        <div class="controls">
-          <div><kbd>Mouse</kbd> steer</div>
-          <div><kbd>W</kbd>/<kbd>S</kbd> thrust / brake</div>
-          <div><kbd>Shift</kbd> boost</div>
-          <div><kbd>A</kbd>/<kbd>D</kbd> strafe</div>
-          <div><kbd>Space</kbd>/<kbd>C</kbd> up / down</div>
-          <div><kbd>Q</kbd>/<kbd>E</kbd> roll</div>
-          <div><kbd>G</kbd> deploy guns</div>
-          <div><kbd>Click</kbd> fire</div>
-          <div><kbd>V</kbd> camera</div>
-          <div><kbd>M</kbd> mute</div>
+    <!-- ===== Menus ===== -->
+    <main id="menu" class="overlay screen hidden" aria-label="Main menu">
+      <div class="menu-col">
+        <p class="eyebrow">Sector L-1 &mdash; Lunar debris field</p>
+        <h1 class="wordmark">Saad <em>in</em> Space</h1>
+        <p class="lede">The Moon is broken. Earth is watching. Fly through what&rsquo;s left.</p>
+        <nav class="menu-list">
+          <button class="menu-item" data-action="missions"><span class="idx">01</span>Missions</button>
+          <button class="menu-item" data-action="free"><span class="idx">02</span>Free flight</button>
+          <button class="menu-item" data-action="settings"><span class="idx">03</span>Settings</button>
+        </nav>
+      </div>
+      <footer class="keys">
+        <span><kbd>Mouse</kbd>steer</span><span><kbd>W</kbd><kbd>S</kbd>thrust</span><span><kbd>Shift</kbd>boost</span>
+        <span><kbd>A</kbd><kbd>D</kbd>strafe</span><span><kbd>Space</kbd><kbd>C</kbd>rise / sink</span><span><kbd>Q</kbd><kbd>E</kbd>roll</span>
+        <span><kbd>G</kbd>wings &amp; guns</span><span><kbd>Click</kbd>fire</span><span><kbd>V</kbd>camera</span><span><kbd>M</kbd>mute</span>
+      </footer>
+    </main>
+
+    <section id="missions" class="overlay screen hidden" aria-label="Missions">
+      <div class="sheet">
+        <p class="eyebrow">Campaign</p>
+        <h2>Missions</h2>
+        <ol id="mission-list" class="mission-list"></ol>
+        <div class="actions"><button class="text-btn" data-action="back">&larr; Back</button></div>
+      </div>
+    </section>
+
+    <section id="briefing" class="overlay screen hidden" aria-label="Mission briefing">
+      <div class="sheet narrow">
+        <p class="eyebrow" id="b-code">M-01</p>
+        <h2 id="b-title">First Light</h2>
+        <p class="body" id="b-brief"></p>
+        <h3 class="label">Objectives</h3>
+        <ul id="b-objectives" class="objectives"></ul>
+        <dl class="facts">
+          <div><dt>Par time</dt><dd id="b-par">&mdash;</dd></div>
+          <div><dt>Best</dt><dd id="b-best">&mdash;</dd></div>
+        </dl>
+        <div class="actions">
+          <button class="primary" data-action="launch">Launch</button>
+          <button class="text-btn" data-action="back">Back</button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div id="hud" class="hidden">
+    <section id="settings" class="overlay screen hidden" aria-label="Settings">
+      <div class="sheet narrow">
+        <p class="eyebrow">Ship systems</p>
+        <h2>Settings</h2>
+        <label class="field"><span>Mouse sensitivity</span><input id="s-sens" type="range" min="0.4" max="2" step="0.05" /><output id="s-sens-out"></output></label>
+        <label class="field"><span>Invert pitch</span><input id="s-invert" type="checkbox" /><output></output></label>
+        <label class="field"><span>Volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" /><output id="s-vol-out"></output></label>
+        <label class="field"><span>Graphics</span>
+          <select id="s-quality">
+            <option value="high">High &middot; live reflections, ray-traced shadows</option>
+            <option value="low">Low &middot; faster</option>
+          </select><output></output>
+        </label>
+        <div class="actions"><button class="text-btn" data-action="back">&larr; Done</button></div>
+      </div>
+    </section>
+
+    <section id="pause" class="overlay screen hidden" aria-label="Paused">
+      <div class="sheet narrow center">
+        <p class="eyebrow">Systems on hold</p>
+        <h2>Paused</h2>
+        <div class="stack">
+          <button class="primary" data-action="resume">Resume</button>
+          <button class="text-btn" data-action="restart">Restart mission</button>
+          <button class="text-btn" data-action="settings">Settings</button>
+          <button class="text-btn" data-action="abort">Abort to menu</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="results" class="overlay screen hidden" aria-label="Mission results">
+      <div class="sheet narrow center">
+        <p class="eyebrow" id="r-code">M-01</p>
+        <h2 id="r-title">Mission complete</h2>
+        <p class="body" id="r-reason"></p>
+        <div id="r-stars" class="stars" role="img" aria-label="Rating"></div>
+        <dl class="facts wide">
+          <div><dt>Time</dt><dd id="r-time">&mdash;</dd></div>
+          <div><dt>Par</dt><dd id="r-par">&mdash;</dd></div>
+          <div><dt>Accuracy</dt><dd id="r-acc">&mdash;</dd></div>
+          <div><dt>Rocks</dt><dd id="r-kills">&mdash;</dd></div>
+        </dl>
+        <div class="actions">
+          <button class="primary" data-action="next">Next mission</button>
+          <button class="text-btn" data-action="retry">Retry</button>
+          <button class="text-btn" data-action="menu">Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== In-flight HUD ===== -->
+    <div id="hud" class="hidden" aria-hidden="true">
+      <div id="damage"></div>
+      <div id="brackets"></div>
+      <div id="waypoint"><div class="wp-mark"></div><div class="wp-dist" id="wp-dist"></div></div>
       <div id="reticle"><div id="hitmarker"></div></div>
       <div id="stick"></div>
-      <div class="hud-top">
-        <span id="sector">SHATTERED MOON</span>
+
+      <div class="hud-objective">
+        <div class="hud-code" id="h-code">FREE</div>
+        <div class="hud-objtext" id="h-obj">Free flight</div>
+        <div class="hud-progress" id="h-prog"></div>
+        <div class="hud-steps" id="h-steps"></div>
       </div>
-      <div class="hud-left panel">
-        <div class="label">VELOCITY</div>
-        <div class="big"><span id="speed">0</span><small> m/s</small></div>
+      <div class="hud-timer"><span class="label">Mission time</span><span id="h-time">0:00.0</span></div>
+
+      <div id="toasts" aria-live="polite"></div>
+
+      <div class="hud-left hud-panel">
+        <div class="label">Velocity</div>
+        <div class="big"><span id="speed">0</span><small>m/s</small></div>
         <div class="bar"><div id="throttle"></div></div>
-        <div id="boost" class="tag">BOOST</div>
+        <div class="row">
+          <span id="boost" class="tag">Boost</span>
+          <span id="config" class="tag on">Combat</span>
+        </div>
+        <div class="label hull-label">Hull <span id="hull-pct">100%</span></div>
+        <div class="bar hull"><div id="hull"></div></div>
       </div>
-      <div class="hud-right panel">
-        <div class="label">ALTITUDE · MOON</div>
-        <div class="big"><span id="alt">0</span><small> m</small></div>
-        <div class="label">EARTH</div>
-        <div class="mid"><span id="earth">0</span><small> km</small></div>
+      <div class="hud-right hud-panel">
+        <div class="label">Altitude &middot; Moon</div>
+        <div class="big"><span id="alt">0</span><small>m</small></div>
+        <div class="label">Earth</div>
+        <div class="mid"><span id="earth">0</span><small>km</small></div>
       </div>
-      <div class="hud-weapons panel">
-        <div class="label">WEAPONS <span class="key">[G]</span></div>
-        <div id="wstatus" class="mid">STOWED</div>
+      <div class="hud-weapons hud-panel">
+        <div class="label">Weapons <span class="key">G</span></div>
+        <div id="wstatus" class="mid">Armed</div>
         <div class="bar heat"><div id="heat"></div></div>
-        <div class="label small-label">ROCKS DESTROYED <span id="kills">0</span></div>
+        <div class="label small-label">Rocks destroyed <span id="kills">0</span></div>
       </div>
-      <div id="warning" class="hidden">PROXIMITY</div>
-      <div id="paused" class="hidden">Click to resume</div>
+      <div id="warning" class="hidden">Proximity</div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

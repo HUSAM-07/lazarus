@@ -11,12 +11,13 @@ export class EngineAudio {
   private hum?: OscillatorNode;
   private master?: GainNode;
   muted = false;
+  private volume = 0.8;
 
   start() {
     if (this.ctx) return;
     const ctx = (this.ctx = new AudioContext());
     this.master = ctx.createGain();
-    this.master.gain.value = 0.6;
+    this.master.gain.value = 0.75 * this.volume;
     this.master.connect(ctx.destination);
 
     // 2 seconds of looping brown noise
@@ -51,7 +52,7 @@ export class EngineAudio {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.05);
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.75 * this.volume, this.ctx.currentTime, 0.05);
   }
 
   update(throttle: number, boosting: boolean) {
@@ -117,5 +118,53 @@ export class EngineAudio {
     g.gain.value = Math.min(1, strength / 120);
     src.connect(f).connect(g).connect(this.master);
     src.start();
+  }
+
+  setVolume(v: number) {
+    this.volume = v;
+    if (this.master && this.ctx && !this.muted) this.master.gain.setTargetAtTime(0.75 * v, this.ctx.currentTime, 0.05);
+  }
+
+  /** A soft sine "ping" with a quick decay; the building block of UI sounds. */
+  private tone(freq: number, at: number, dur: number, vol: number, type: OscillatorType = "sine") {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime + at;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
+  }
+
+  /** Objective progress: each step climbs a pentatonic scale. */
+  chime(step: number) {
+    const scale = [0, 2, 4, 7, 9];
+    const semis = scale[step % 5] + 12 * Math.floor(step / 5);
+    const f = 523.25 * Math.pow(2, semis / 12);
+    this.tone(f, 0, 0.5, 0.12);
+    this.tone(f * 2, 0.04, 0.35, 0.04);
+  }
+
+  /** Mission complete: a rising major arpeggio. */
+  success() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, i * 0.11, 0.9, 0.1));
+  }
+
+  /** Mission failed: two falling tones. */
+  failure() {
+    this.tone(220, 0, 0.6, 0.12, "triangle");
+    this.tone(155, 0.25, 0.9, 0.12, "triangle");
+  }
+
+  /** Low hull warning blip. */
+  alarm() {
+    this.tone(880, 0, 0.12, 0.06, "square");
+    this.tone(660, 0.14, 0.12, 0.06, "square");
   }
 }

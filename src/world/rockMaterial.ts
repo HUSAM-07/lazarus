@@ -1,5 +1,6 @@
 import { Color, MeshStandardMaterial } from "three";
 import { GLSL_NOISE } from "../engine/noise";
+import { withRayTracedShadows } from "../render/raytrace";
 
 /**
  * A MeshStandardMaterial (so we keep three.js's physically based lighting,
@@ -20,6 +21,8 @@ export interface RockMaterialOptions {
   detailFrequency: number;
   bumpStrength: number;
   glowColor?: Color;
+  /** The moon's own surface skips the moon's shadow sphere. */
+  isMoon?: boolean;
 }
 
 export interface RockMaterial extends MeshStandardMaterial {
@@ -105,5 +108,6 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
   };
   // Keep a stable program cache key per variant.
   mat.customProgramCacheKey = () => `rock-${opts.detailFrequency}-${opts.bumpStrength}`;
-  return mat;
+  // Sun shadows from the moon, the mega-shards and the ship (see render/raytrace).
+  return withRayTracedShadows(mat, { skipMoon: opts.isMoon });
 }

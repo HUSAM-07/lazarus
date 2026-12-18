@@ -27,6 +27,8 @@ export class FlightModel {
   fwdInput = 0;
   strafeInput = 0;
   liftInput = 0;
+  /** Cruise configuration (wings folded) streamlines the boost: ×1.0–1.25. */
+  speedScale = 1;
 
   private tmpQ = new Quaternion();
   private tmpV = new Vector3();
@@ -36,6 +38,16 @@ export class FlightModel {
     // Face the moon (at the origin) on spawn.
     const forward = this.position.clone().negate().normalize();
     this.quaternion.setFromUnitVectors(new Vector3(0, 0, -1), forward);
+  }
+
+  /** Put the ship at `position`, pointing at `lookAt`, at rest. */
+  reset(position: Vector3, lookAt: Vector3) {
+    this.position.copy(position);
+    this.quaternion.setFromUnitVectors(this.tmpV.set(0, 0, -1), this.axis.subVectors(lookAt, position).normalize());
+    this.velocity.set(0, 0, 0);
+    this.angular.set(0, 0, 0);
+    this.throttle = 0;
+    this.boosting = false;
   }
 
   get speed() {
@@ -100,7 +112,7 @@ export class FlightModel {
     const damping = SHIP.linearDamping * (idle ? 1.3 : this.boosting ? 0.25 : 1);
     this.velocity.multiplyScalar(Math.exp(-damping * dt));
 
-    const max = this.boosting ? SHIP.maxBoostSpeed : SHIP.maxSpeed;
+    const max = (this.boosting ? SHIP.maxBoostSpeed : SHIP.maxSpeed) * this.speedScale;
     // Soft speed cap: ease back down instead of a hard clamp when boost ends.
     const sp = this.velocity.length();
     if (sp > max) this.velocity.multiplyScalar(Math.max(max / sp, Math.exp(-1.5 * dt)));

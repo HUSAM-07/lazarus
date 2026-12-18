@@ -9,7 +9,7 @@ npm run build     # type-check + production build → dist/
 npm run deploy    # build + deploy to Cloudflare (needs `npx cf auth login` once)
 ```
 
-**Controls:** click LAUNCH (locks the mouse). Mouse steers (virtual joystick), `W`/`S` thrust/brake, `Shift` boost, `A`/`D` strafe, `Space`/`C` up/down, `Q`/`E` roll, `G` deploy/stow cannons, left click (or `X`) fire, `V` camera, `M` mute, `Esc` releases the mouse.
+**Controls:** click LAUNCH (locks the mouse). Mouse steers (virtual joystick), `W`/`S` thrust/brake, `Shift` boost, `A`/`D` strafe, `Space`/`C` up/down, `Q`/`E` roll, `G` fan the wings + arm cannons / fold for cruise (faster boost), left click (or `X`) fire, `V` camera, `M` mute, `Esc` releases the mouse.
 
 Cannons overheat if you hold the trigger too long. Small rocks shatter after a few hits; the huge moon shards are indestructible.
 
@@ -44,6 +44,12 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/world/sky.ts` | Skybox that follows the camera (infinitely far away), star points, sun |
 | `src/ship/shipModel.ts` | Modelling from primitives (extruded outlines, cylinders, tori), canvas textures, exhaust shader |
 | `src/ship/flight.ts` | Arcade-Newtonian flight model, **quaternions** (no gimbal lock), frame-rate-independent smoothing |
+| `src/render/raytrace.ts` | **Analytic ray-traced soft shadows**: one ray per pixel toward the sun vs sphere proxies, patched into three's light loop |
+| `src/render/reflections.ts` | Live cube-map reflections, one face per frame, PMREM-filtered |
+| `src/ship/exhaust.ts` | **Ray-marched volumetric exhaust** with shock diamonds |
+| `src/ship/hullMaterial.ts` | Weathered paint: canvas textures + procedural grime in object space |
+| `src/game/*` | Missions as data: stages (gates, cores, marked rocks, core scan), runner state machine, saves |
+| `src/ui/menus.ts` | Menu router: mission select, briefing, settings, pause, results |
 | `src/ship/tilt.ts` | Damped springs for cosmetic banking/pitching: why springs feel heavier than lerps |
 | `src/ship/weapons.ts` | Projectile pooling, **segment-vs-sphere** hit tests (no tunnelling at 2.4 km/s), heat/overheat |
 | `src/fx/impacts.ts` | Pooled sparks and flashes; zero allocations while firing |

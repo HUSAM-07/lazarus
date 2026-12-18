@@ -21,7 +21,7 @@ export const WORLD = {
 };
 
 export const SHIP = {
-  radius: 26, // collision sphere
+  radius: 22, // collision sphere
   spawn: new Vector3(260, 240, 4300),
   thrust: 90, // m/s² forward
   boostMultiplier: 3.2,

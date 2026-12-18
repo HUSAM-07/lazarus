@@ -11,7 +11,7 @@ import {
 } from "three";
 import type { ShipGuns } from "./shipModel";
 import type { FlightModel } from "./flight";
-import type { DebrisField } from "../world/debris";
+import type { Collider, DebrisField } from "../world/debris";
 import type { MoonShape } from "../world/moon";
 import type { ImpactFX } from "../fx/impacts";
 
@@ -33,7 +33,7 @@ interface Bolt {
 
 export interface WeaponEvents {
   onFire(): void;
-  onHit(destroyed: boolean): void;
+  onHit(destroyed: boolean, target: Collider | null): void;
 }
 
 /**
@@ -46,8 +46,11 @@ export interface WeaponEvents {
  * straight through things. Segment-vs-sphere is the classic fix.
  */
 export class Weapons {
-  deployed = false;
-  deployT = 0;
+  /** Starts in combat configuration: wings fanned, like the concept art. */
+  deployed = true;
+  deployT = 1;
+  shots = 0;
+  hits = 0;
   heat = 0;
   overheated = false;
 
@@ -138,6 +141,7 @@ export class Weapons {
     b.prev.copy(muzzle);
     b.vel.copy(dir).multiplyScalar(BOLT_SPEED).add(flight.velocity);
     b.life = BOLT_LIFE;
+    this.shots++;
     this.guns.fire(i);
     this.events.onFire();
   }
@@ -173,7 +177,7 @@ export class Weapons {
       if (r < surface) {
         this.hit.copy(this.normal).multiplyScalar(surface);
         this.fx.spawn(this.hit, this.normal, false);
-        this.events.onHit(false);
+        this.events.onHit(false, null);
         return true;
       }
     }
@@ -214,7 +218,8 @@ export class Weapons {
     } else {
       this.fx.spawn(this.hit, this.normal, false);
     }
-    this.events.onHit(destroyed);
+    this.hits++;
+    this.events.onHit(destroyed, best);
     return true;
   }
 }

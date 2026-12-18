@@ -14,6 +14,9 @@ export class Input {
   locked = false;
   /** Left mouse button held (only counts while the pointer is locked). */
   fireHeld = false;
+  /** Settings: mouse sensitivity multiplier and pitch inversion. */
+  sensitivity = 1;
+  invertY = false;
 
   constructor(private element: HTMLElement) {
     addEventListener("keydown", (e) => {
@@ -39,9 +42,9 @@ export class Input {
     });
     addEventListener("mousemove", (e) => {
       if (!this.locked) return;
-      const scale = 1 / (Math.min(innerWidth, innerHeight) * 0.3);
+      const scale = this.sensitivity / (Math.min(innerWidth, innerHeight) * 0.3);
       this.stick.x += e.movementX * scale;
-      this.stick.y += e.movementY * scale;
+      this.stick.y += e.movementY * scale * (this.invertY ? -1 : 1);
       const len = Math.hypot(this.stick.x, this.stick.y);
       if (len > 1) {
         this.stick.x /= len;
@@ -56,7 +59,14 @@ export class Input {
   }
 
   requestLock() {
-    this.element.requestPointerLock?.();
+    // requestPointerLock returns a promise in modern browsers; a rejection
+    // (e.g. clicking too soon after Esc) just means "click again".
+    const p = this.element.requestPointerLock?.() as unknown as Promise<void> | undefined;
+    p?.catch?.(() => {});
+  }
+
+  releaseLock() {
+    if (document.pointerLockElement) document.exitPointerLock();
   }
 
   down(...codes: string[]) {

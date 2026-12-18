@@ -12,7 +12,7 @@ import type { FlightModel } from "./flight";
 const VIEWS = [
   // Looking at a point well above the ship's nose puts the ship in the lower
   // third of the screen, leaving the view ahead clear.
-  { offset: new Vector3(0, 18, 82), look: new Vector3(0, 20, -140) },
+  { offset: new Vector3(0, 21, 92), look: new Vector3(0, 22, -150) },
   { offset: new Vector3(-60, 34, 160), look: new Vector3(0, 14, -60) },
   { offset: new Vector3(0, 10, 56), look: new Vector3(0, 11, -160) },
 ];
@@ -37,17 +37,35 @@ export class ChaseCamera {
     this.shake = Math.min(1.5, this.shake + amount);
   }
 
-  /** Slow orbit around the ship for the title screen. */
+  /**
+   * Title-screen camera: the concept art's view — looking almost straight
+   * down on the ship, its nose pointing up and to the right across the frame.
+   * We frame it a little right of centre so the menu text has room.
+   */
   updateAttract(dt: number, ship: FlightModel) {
-    this.orbitAngle += dt * 0.08;
-    const r = 130;
-    this.desired
-      .set(Math.sin(this.orbitAngle) * r, 30 + Math.sin(this.orbitAngle * 0.7) * 20, Math.cos(this.orbitAngle) * r)
-      .applyQuaternion(ship.quaternion)
-      .add(ship.position);
-    this.camera.position.lerp(this.desired, 1 - Math.exp(-2 * dt));
-    this.camera.up.set(0, 1, 0).applyQuaternion(ship.quaternion);
-    this.camera.lookAt(ship.position);
+    this.orbitAngle += dt;
+    const drift = Math.sin(this.orbitAngle * 0.12);
+    const q = ship.quaternion;
+    const up = this.up.set(0, 1, 0).applyQuaternion(q);
+    const fwd = this.lookAt.set(0, 0, -1).applyQuaternion(q);
+    const right = this.desired.crossVectors(fwd, up); // reuse temp
+    // Above, slightly behind and to starboard; drifts gently so the scene breathes.
+    const pos = ship.position.clone()
+      .addScaledVector(up, 135)
+      .addScaledVector(fwd, -28 + drift * 10)
+      .addScaledVector(right, 22 + drift * 14);
+    this.camera.position.lerp(pos, 1 - Math.exp(-2 * dt));
+    // Screen-up = between the nose and the LEFT wing, so the nose points up
+    // and to the right of the frame, like the concept art.
+    this.camera.up.copy(fwd).addScaledVector(right, -0.62).normalize();
+    // Aim left of the ship (in screen terms) so it sits in the right half.
+    const screenLeft = this.desired.copy(right).multiplyScalar(-1).addScaledVector(fwd, -0.62).normalize();
+    const target = ship.position.clone().addScaledVector(screenLeft, 30);
+    this.camera.lookAt(target);
+    if (Math.abs(this.camera.fov - 50) > 0.01) {
+      this.camera.fov = 50;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   update(dt: number, ship: FlightModel) {

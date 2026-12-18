@@ -1,5 +1,6 @@
 import {
   BufferAttribute,
+  Color,
   BufferGeometry,
   Euler,
   Group,
@@ -105,8 +106,11 @@ export class DebrisField {
   readonly materials: RockMaterial[] = [];
   private bigChunks: BigChunk[] = [];
   private small: SmallRock[] = [];
+  private baseScale: number[] = [];
   private instanced: InstancedMesh[] = [];
   private orbitSpeed = 0.006;
+  private occ: { center: Vector3; radius: number }[] = [];
+  private white = new Color(1, 1, 1);
 
   constructor() {
     const rand = mulberry32(WORLD.seed + 3);
@@ -176,6 +180,7 @@ export class DebrisField {
       this.instanced.push(im);
       this.group.add(im);
       for (let i = 0; i < perVariant; i++) {
+        im.setColorAt(i, this.white); // per-instance tint, used to mark mission targets
         const scale = 2 + Math.pow(rand(), 3) * 38;
         let p = sampleDebrisPoint(rand() < 0.55);
         for (let k = 0; k < 10 && !placeOk(p, scale); k++) p = sampleDebrisPoint(rand() < 0.55);
@@ -187,6 +192,7 @@ export class DebrisField {
           scale,
         };
         this.small.push(rock);
+        this.baseScale.push(scale);
         if (scale > 8)
           this.colliders.push({
             local: p,
@@ -230,6 +236,48 @@ export class DebrisField {
     c.alive = false;
     this.small[c.smallIndex].scale = 0;
     return true;
+  }
+
+  /** World-space sphere proxies of the mega-shards, for ray-traced shadows. */
+  bigOccluders() {
+    let n = 0;
+    for (const c of this.colliders) {
+      if (c.smallIndex !== undefined) continue;
+      const o = (this.occ[n++] ??= { center: new Vector3(), radius: 0 });
+      o.center.copy(c.local).applyMatrix4(this.group.matrixWorld);
+      o.radius = c.radius * 0.92;
+    }
+    this.occ.length = n;
+    return this.occ;
+  }
+
+  worldPosition(c: Collider, out: Vector3) {
+    return out.copy(c.local).applyMatrix4(this.group.matrixWorld);
+  }
+
+  /** Tint a small rock (mission targets glow ember-orange); null restores it. */
+  tint(c: Collider, color: Color | null) {
+    if (c.smallIndex === undefined) return;
+    let idx = c.smallIndex;
+    for (const im of this.instanced) {
+      if (idx < im.count) {
+        im.setColorAt(idx, color ?? this.white);
+        im.instanceColor!.needsUpdate = true;
+        return;
+      }
+      idx -= im.count;
+    }
+  }
+
+  /** Bring every rock back (new mission). */
+  restoreAll() {
+    for (const c of this.colliders) {
+      if (c.smallIndex === undefined) continue;
+      c.alive = true;
+      c.hp = Math.ceil(this.baseScale[c.smallIndex] / 9);
+      this.small[c.smallIndex].scale = this.baseScale[c.smallIndex];
+      this.tint(c, null);
+    }
   }
 
   update(dt: number, time: number) {

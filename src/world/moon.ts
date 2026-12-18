@@ -147,7 +147,7 @@ export function createMoon(shape: MoonShape): { mesh: Mesh; material: RockMateri
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
 
-  const material = createRockMaterial({ detailFrequency: 0.05, bumpStrength: 1.6 });
+  const material = createRockMaterial({ detailFrequency: 0.05, bumpStrength: 1.6, isMoon: true });
   const mesh = new Mesh(geo, material);
   mesh.name = "moon";
   return { mesh, material };

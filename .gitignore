@@ -4,3 +4,6 @@ dist
 .wrangler
 .DS_Store
 .cloudflare
+
+# Source font files (licensed); the web build uses public/fonts/*.woff2
+PP Frama/
