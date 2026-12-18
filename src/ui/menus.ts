@@ -171,25 +171,33 @@ export class Menus {
     const sens = $("s-sens") as HTMLInputElement;
     const inv = $("s-invert") as HTMLInputElement;
     const vol = $("s-vol") as HTMLInputElement;
+    const sfx = $("s-sfx") as HTMLInputElement;
+    const music = $("s-music") as HTMLInputElement;
     const q = $("s-quality") as HTMLSelectElement;
     const sync = () => {
       $("s-sens-out").textContent = `${Number(sens.value).toFixed(2)}×`;
       $("s-vol-out").textContent = `${Math.round(Number(vol.value) * 100)}`;
+      $("s-sfx-out").textContent = `${Math.round(Number(sfx.value) * 100)}`;
+      $("s-music-out").textContent = `${Math.round(Number(music.value) * 100)}`;
     };
     sens.value = String(s.sensitivity);
     inv.checked = s.invertY;
     vol.value = String(s.volume);
+    sfx.value = String(s.sfxVolume);
+    music.value = String(s.musicVolume);
     q.value = s.quality;
     sync();
     const changed = () => {
       s.sensitivity = Number(sens.value);
       s.invertY = inv.checked;
       s.volume = Number(vol.value);
+      s.sfxVolume = Number(sfx.value);
+      s.musicVolume = Number(music.value);
       s.quality = q.value === "low" ? "low" : "high";
       sync();
       save.write();
       this.h.settingsChanged(s);
     };
-    for (const el of [sens, inv, vol, q]) el.addEventListener("input", changed);
+    for (const el of [sens, inv, vol, sfx, music, q]) el.addEventListener("input", changed);
   }
 }

@@ -67,11 +67,12 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/world/rockMaterial.ts` | Patching a built-in PBR material with `onBeforeCompile`: lava glow + procedural bump mapping |
 | `src/world/debris.ts` | Slicing noisy spheres with planes to make fracture shards; **GPU instancing** for 1,300 rocks in 5 draw calls |
 | `src/world/earth.ts` | A whole planet in a fragment shader: oceans, clouds, city lights, atmosphere ray math |
-| `src/world/sky.ts` | Skybox that follows the camera (infinitely far away), star points, sun |
+| `src/world/sky.ts` | Skybox that follows the camera (infinitely far away), star points, sun; the fBm nebula is **baked once into a cube map** instead of recomputed per pixel per frame |
 | `src/ship/shipModel.ts` | Modelling from primitives (extruded outlines, cylinders, tori), canvas textures, exhaust shader |
 | `src/ship/flight.ts` | Arcade-Newtonian flight model, **quaternions** (no gimbal lock), frame-rate-independent smoothing |
 | `src/render/raytrace.ts` | **Analytic ray-traced soft shadows**: one ray per pixel toward the sun vs sphere proxies, patched into three's light loop |
-| `src/render/reflections.ts` | Live cube-map reflections, one face per frame, PMREM-filtered |
+| `src/render/reflections.ts` | Live cube-map reflections: one face per frame, and the PMREM pre-filter spread one mip level per frame |
+| `src/render/adaptive.ts` | Adaptive resolution with hysteresis: lowers the pixel ratio only when frames are really being dropped |
 | `src/ship/exhaust.ts` | **Ray-marched volumetric exhaust** with shock diamonds |
 | `src/ship/hullMaterial.ts` | Weathered paint: canvas textures + procedural grime in object space |
 | `src/game/*` | Missions as data: stages (gates, cores, marked rocks, core scan), runner state machine, saves |
@@ -81,14 +82,21 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/fx/impacts.ts` | Pooled sparks and flashes; zero allocations while firing |
 | `src/ship/chaseCamera.ts` | Spring camera, FOV kick, screen shake |
 | `src/fx/spaceDust.ts` | Wrapping particles that make speed visible |
-| `src/fx/post.ts` | HDR rendering, bloom, god rays, AgX tone mapping |
-| `src/audio/engineAudio.ts` | Procedural engine sound with the Web Audio API |
+| `src/fx/post.ts` | HDR rendering, bloom, god rays (skipped while the sun is off-screen), AgX tone mapping |
+| `src/audio/sound.ts` | Sound design, "heard through the hull": one game snapshot per frame in, edge-detected events (gear locked, guns overheated) out. No audio files |
+| `src/audio/mixer.ts` | The mixing desk: buses, a procedural hull reverb, side-chain ducking, a pause "muffle" and a master limiter |
+| `src/audio/synth.ts` | The synth kit: cached noise colours, envelopes, **modal synthesis** of struck metal (inharmonic partials = "metal") |
+| `src/audio/engines.ts` | Engine voices: layered Lazarus roar and whine; Ranger RCS that puffs on each jet onset, panned by side |
+| `src/audio/score.ts` | An original procedural organ score whose intensity follows the mission; cockpit ambience and stick-slip creaks |
+| `src/dev/audioCheck.ts` | Dev only (`?audiocheck`): renders every sound offline through the real mixer and reports peak/RMS/clipping plus spectrograms |
 | `src/ship/rcsFlight.ts` | **6-DOF Newtonian RCS flight**: rate-command SAS, a held roll rate, a velocity-matching brake, propellant, gravity |
 | `src/world/station.ts` | The Endurance hub: instanced trusses and ring segments, plus spin, nutation and drift as one rigid body, and the port pose |
 | `src/game/docking.ts` | Docking in the port's rotating frame: lateral offset, spin match, clocking (4-fold symmetric), and capture into a rigid stack |
 | `src/game/landing.ts` | Inverse-square gravity, gear-foot contact, touchdown and crash rules, and a pad levelled on uneven terrain |
 | `src/ship/rangerModel.ts` | The Ranger: an extruded plan shape, a folded skirt, and RCS plumes chosen per nozzle from the commanded force and torque |
 | `src/dev/autopilot.ts` | Dev only (`?mission=m5&autopilot&warp=4`): flies both missions with the player's controls, to prove they can be completed |
+
+Performance (v0.6). The game is GPU-bound: the CPU spends under 1 ms per frame. Dev tools, all behind `?bench`: `__bench(n)` times n frames (GPU included), `__ablate(name, on)` switches one cost off, and `__compare(apply, revert)` diffs the same frame before and after a change. On a Retina (2×) screen, frames went from 35–40 ms to 12–20 ms with no visible change, mostly by deleting invisible work (a static nebula recomputed every frame, god rays rendering a black mask). Shaders compile in parallel before a mission's first frame (`compileAsync`), so launches don't stutter.
 
 Two lessons from building it:
 - **`pow(x, y)` with a negative `x` is undefined in GLSL** and returns NaN. In an HDR pipeline, bloom blurs one NaN pixel across the entire screen, so the frame goes black. Square by hand (`x * x`) or `clamp` the base first.

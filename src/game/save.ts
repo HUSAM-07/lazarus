@@ -8,6 +8,9 @@ export interface Settings {
   invertY: boolean;
   /** Master volume 0–1. */
   volume: number;
+  /** Effects (engines, impacts, UI) and music volumes, 0–1, under the master. */
+  sfxVolume: number;
+  musicVolume: number;
   /** "high" = live reflections + ray-traced shadows. */
   quality: "high" | "low";
 }
@@ -24,7 +27,7 @@ interface SaveData {
 
 const KEY = "saad-in-space.v1";
 const DEFAULTS: SaveData = {
-  settings: { sensitivity: 1, invertY: false, volume: 0.8, quality: "high" },
+  settings: { sensitivity: 1, invertY: false, volume: 0.8, sfxVolume: 0.9, musicVolume: 0.6, quality: "high" },
   records: {},
 };
 

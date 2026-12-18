@@ -1,4 +1,4 @@
-import { HalfFloatType, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer } from "three";
+import { Color, Frustum, HalfFloatType, Matrix4, Sphere, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import {
   BloomEffect,
   EffectComposer,
@@ -39,6 +39,7 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     resolutionScale: 0.5,
     blur: true,
   });
+  skipWhenOffscreen(godRays, sun, camera);
   const bloom = new BloomEffect({
     intensity: 1.3,
     luminanceThreshold: 0.75,
@@ -49,6 +50,45 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
   const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
   const vignette = new VignetteEffect({ offset: 0.32, darkness: 0.62 });
 
-  composer.addPass(new EffectPass(camera, godRays, bloom, tone, vignette));
-  return composer;
+  const pass = new EffectPass(camera, godRays, bloom, tone, vignette);
+  composer.addPass(pass);
+  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette } });
+}
+
+/**
+ * God rays start from a mask of the sun drawn over the scene's depth. When
+ * the sun is outside the view frustum that mask is entirely black, so the
+ * 60-sample radial blur produces exactly nothing, yet the effect still runs
+ * it every frame: about 11 ms on a Retina screen. Here the effect is skipped
+ * while the sun is off-screen (its output is cleared once, so nothing stale
+ * lingers). The picture is identical; the work is not done.
+ */
+function skipWhenOffscreen(godRays: GodRaysEffect, sun: Mesh, camera: PerspectiveCamera) {
+  const frustum = new Frustum();
+  const viewProj = new Matrix4();
+  const sphere = new Sphere();
+  const black = new Color(0, 0, 0);
+  const prevColor = new Color();
+  const update = godRays.update.bind(godRays);
+  let cleared = false;
+  if (!sun.geometry.boundingSphere) sun.geometry.computeBoundingSphere();
+  godRays.update = (renderer, inputBuffer, deltaTime) => {
+    sun.updateWorldMatrix(true, false);
+    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(viewProj);
+    sphere.copy(sun.geometry.boundingSphere!).applyMatrix4(sun.matrixWorld);
+    if (frustum.intersectsSphere(sphere) || (godRays as unknown as { alwaysUpdate?: boolean }).alwaysUpdate) {
+      cleared = false;
+      update(renderer, inputBuffer, deltaTime);
+    } else if (!cleared) {
+      const target = (godRays as unknown as { renderTargetB: WebGLRenderTarget }).renderTargetB;
+      const alpha = renderer.getClearAlpha();
+      renderer.getClearColor(prevColor);
+      renderer.setClearColor(black, 0);
+      renderer.setRenderTarget(target);
+      renderer.clear(true, false, false);
+      renderer.setClearColor(prevColor, alpha);
+      cleared = true;
+    }
+  };
 }

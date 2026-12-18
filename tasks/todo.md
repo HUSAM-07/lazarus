@@ -79,3 +79,70 @@ spokes, solar arrays, tank cluster, lattice cage (image 5).
 - [ ] Objectives: checkpoint rings through the debris, timer, leaderboard (D1)
 - [ ] Code-split three.js chunk; LOD for the moon mesh on low-end GPUs
 - [ ] Real GLTF ship model (hosted on R2) when art is ready
+
+## v0.5 (2026-12-19): sound design
+Concept: **"Heard through the hull."** Space is silent, so everything you hear is either conducted
+through the ship's frame (engines, jets, clangs: low-passed, resonant, with a short metal-room reverb)
+or produced by the cockpit itself (air recycler, telemetry, alarms). Distant events are muffled and
+panned. A slow, original organ-like score swells with the mission's tension.
+
+- [ ] Mixer: buses (engine, sfx, ui, ambience, music), hull reverb send (procedural impulse response),
+      master limiter, ducking under big hits, "muffle" lowpass when paused / in menus, suspend when tab hidden
+- [ ] Shared synth kit: cached white/pink/brown noise, envelopes, modal metal (inharmonic partials), panning
+      and distance from the camera
+- [ ] Lazarus engine: sub rumble + thrust roar + turbine whine + boost afterburner crackle
+- [ ] Ranger: main engine, hover jets, RCS that puffs on each jet onset and pans left/right by cluster
+- [ ] Weapons: layered shot (click + sweep + thump), deploy servo, overheat alarm and vent hiss, cool-ready ping
+- [ ] Impacts: modal hull clang scaled by strength; rock explosions panned and muffled by distance; near-miss whoosh
+- [ ] Docking: range pings (rate rises as you close, pitch says in/out of tolerance), contact clang,
+      capture clunk + 4 panned latches + hydraulic hiss, stack groan while de-spinning, orbit-decay klaxon
+- [ ] Landing: gear servo + lock thunk, regolith hiss near the ground, touchdown thud + strut creak
+- [ ] Ambience: cockpit room tone, telemetry blips, random hull creaks
+- [ ] Score: procedural organ pad (original progression), intensity follows the mission state; stingers
+- [ ] UI: hover ticks, clicks, back, launch swell
+- [ ] Settings: Master / Effects / Music sliders (saved)
+- [ ] Verify: offline-render every sound in headless Chrome → peak/RMS table + spectrograms; live meter during
+      both autopilot missions (no clipping, no silence, no NaN); tsc + build
+
+## v0.6 (2026-12-19): performance ("fastest app on the planet, best graphics")
+Rule: no visual downgrade. Every change is measured with `?bench` (`__bench`: n frames back to back, GPU
+included via a blocking readPixels) and checked with `__compare` (same frame rendered A/B, pixel diff).
+
+Baseline (headless Chrome, Apple GPU, 1440×900): CPU < 1 ms/frame everywhere. GPU-bound.
+1× DPR 11–15 ms; **2× DPR (Retina) 35–40 ms ≈ 25 fps**. Ablation at 2×: sky nebula 17–23 ms (!),
+god rays ~7, MSAA 4–8, bloom 2–6, RT shadows ~2, everything else noise.
+
+- [x] Bake the procedural nebula into a 1024² sRGB cube map once (pixel diff ≤ 3/255) → 2×: 16–22 ms
+- [x] God rays: skip the whole effect while the sun is outside the view frustum (its light mask is black
+      there, so the output is provably zero; `skipVsFull` diff = 0). ~11 ms saved at 2× in normal views.
+      Sun-in-view A/B: half resolution and 60 samples kept (lower settings changed up to 60% of pixels).
+- [x] MSAA: kept 4× (2× changed thin edges on up to 1.3% of pixels, max 245/255).
+- [x] Reflections: PMREM pre-filter amortised one mip level per frame (was ~7 ms in one frame every 6th
+      frame → a 10 Hz judder at 2×). Converges to the identical texture (diff 0). p95 fell 14 → 8 ms at 1×.
+- [x] Shader warm-up: `compileAsync` against the composer's HDR buffer at boot and on every mission launch
+      (the loop holds the last frame meanwhile, ≤ 1.5 s); prod skips `checkShaderErrors`. Launch hitches:
+      m2 122 ms → none, m5 3 hitches (77–120 ms) → one 81 ms. One ~125 ms first-frame hitch at boot remains.
+- [~] Static matrices / per-frame allocations: skipped on purpose. CPU (sim + shadows + HUD) is 0.2–0.5 ms
+      per frame, so there was nothing to win; the GPU was the whole cost.
+- [x] Adaptive resolution (`src/render/adaptive.ts`): only when > 25% of frames in 2 consecutive seconds
+      take > 25 ms; steps of 0.25×, floor 0.6× of max, back up after 4 clean s (doubling if undone).
+      Does nothing on a machine that holds frame rate. Disabled under `?bench`.
+- [x] Loading: three + postprocessing in a `vendor` chunk (667 kB → game code alone is 158 kB, so a game
+      update re-downloads 54 kB gzipped, not 217); `/fonts/*` cached 30 days + stale-while-revalidate.
+- [x] Verify: tsc + build clean, dev hooks absent from dist, prod build loads with 0 console errors,
+      M-05 and M-06 autopilot complete (hull 100%), before/after screenshots match.
+
+### Review (v0.6)
+Frame time, median / p95 ms (`__bench`, 240 frames, GPU included, headless Chrome on Apple GPU, 1440×900):
+
+| Scene | 1× before | 1× after | 2× (Retina) before | 2× after |
+|---|---|---|---|---|
+| Menu | 11.5 / 19.4 | 5.4 / 6.8 | 38.4 / 45.7 | 12.3 / 13.9 |
+| M-01 Lazarus | 15.0 / 21.9 | 9.5 / 14.3 | 40.5 / 47.8 | 19.3 / 23.7 |
+| M-05 Station | 12.8 / 19.3 | 6.5 / 11.3 | 39.1 / 46.2 | 15.0 / 17.6 |
+| M-06 Landing | 12.8 / 19.5 | 8.3 / 15.4 | 35.3 / 41.9 | 19.6 / 21.3 |
+
+The bench serialises CPU and GPU with a readPixels per frame, so real (pipelined) frames are faster still.
+Lesson: measure before optimising. The two biggest costs (a sky shader re-computing a static nebula,
+god rays rendering an all-black mask) were invisible work, so removing them cost zero pixels. The usual
+suspects (draw calls, CPU, allocations) were already under 1 ms.

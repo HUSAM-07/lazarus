@@ -224,7 +224,7 @@ export interface StationLights {
 }
 
 export class Station {
-  readonly root = new Group();
+  readonly root = Object.assign(new Group(), { userData: { station: true } });
   /** Spin about local +Z (rad/s) and current spin angle. */
   spin = 0.42;
   angle = 0;

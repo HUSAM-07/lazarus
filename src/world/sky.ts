@@ -13,8 +13,14 @@ import {
   Sprite,
   SpriteMaterial,
   CanvasTexture,
+  CubeCamera,
+  LinearFilter,
+  Scene,
+  SRGBColorSpace,
   Vector3,
+  WebGLCubeRenderTarget,
   type Camera,
+  type WebGLRenderer,
 } from "three";
 import { GLSL_NOISE, mulberry32 } from "../engine/noise";
 import { WORLD } from "../config";
@@ -159,6 +165,48 @@ export function createSky() {
   return {
     group,
     sun,
+    backdrop,
+    procedural: null as ShaderMaterial | null,
+    /**
+     * Bake the nebula once into a cube map. The procedural shader runs four
+     * octave-stacked noise functions per pixel; on a Retina screen that is
+     * ~5 M pixels × 4 fbm every frame, the single most expensive thing we
+     * drew. The nebula never changes, so we render it once into six 1024²
+     * faces (sRGB 8-bit: the hardware stores it gamma-encoded, so dark
+     * gradients keep their precision) and from then on the sky is one
+     * texture lookup per pixel. Same picture, ~20 ms/frame cheaper at 2×.
+     */
+    bake(renderer: WebGLRenderer, size = 1024) {
+      const rt = new WebGLCubeRenderTarget(size, { generateMipmaps: false, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
+      rt.texture.colorSpace = SRGBColorSpace;
+      const cam = new CubeCamera(1, D * 2, rt);
+      const bakeScene = new Scene();
+      const procedural = new Mesh(backdrop.geometry, backdrop.material);
+      bakeScene.add(procedural);
+      const prev = renderer.getRenderTarget();
+      cam.update(renderer, bakeScene);
+      renderer.setRenderTarget(prev);
+      // Dev keeps the procedural material so ?bench can A/B the two (__skyCompare).
+      if (import.meta.env.DEV) this.procedural = backdrop.material as ShaderMaterial;
+      else (backdrop.material as ShaderMaterial).dispose();
+      backdrop.material = new ShaderMaterial({
+        side: BackSide,
+        depthWrite: false,
+        uniforms: { uSky: { value: rt.texture } },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform samplerCube uSky;
+          varying vec3 vDir;
+          void main() {
+            gl_FragColor = vec4(textureCube(uSky, vDir).rgb, 1.0);
+          }`,
+      });
+    },
     update(camera: Camera, time: number) {
       group.position.copy(camera.position);
       starUniforms.uTime.value = time;

@@ -9,6 +9,7 @@ import {
   SRGBColorSpace,
   Vector3,
   WebGLRenderer,
+  type Object3D,
 } from "three";
 import { SHIP, WORLD } from "./config";
 import { Input } from "./engine/input";
@@ -29,9 +30,11 @@ import { CONVERGENCE, Weapons } from "./ship/weapons";
 import { ImpactFX } from "./fx/impacts";
 import { createSpaceDust } from "./fx/spaceDust";
 import { createPostFX } from "./fx/post";
-import { EngineAudio } from "./audio/engineAudio";
+import { EffectPass } from "postprocessing";
+import { Sound } from "./audio/sound";
 import { Hud, type HudState, type ScreenPoint } from "./ui/hud";
 import { Menus } from "./ui/menus";
+import { AdaptiveResolution } from "./render/adaptive";
 import { LiveReflections } from "./render/reflections";
 import { rtUniforms, setOccluders } from "./render/raytrace";
 import { MissionRunner } from "./game/missionRunner";
@@ -59,6 +62,9 @@ function boot() {
     stencil: false,
   });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // Compile-error checks call getProgramInfoLog after every link, which forces the
+  // driver to finish compiling right then (no parallel compile). Dev only.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = NoToneMapping; // tone mapping happens in post
@@ -110,8 +116,28 @@ function boot() {
   let vehicle: "lazarus" | "ranger" = "lazarus";
 
   const input = new Input(canvas);
-  const audio = new EngineAudio();
+  const audio = new Sound();
+  audio.listen(camera);
+  // Browsers only allow audio after a user gesture: the first click or key starts it (menus get sound too).
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => audio.start());
+  // Menu feedback: a tick on hover, a click on press (a lower one for "back").
+  const uiTarget = (e: Event) => (e.target as HTMLElement).closest?.<HTMLElement>(".screen button:not(:disabled), .screen select, .screen input");
+  addEventListener("pointerover", (e) => {
+    const el = uiTarget(e);
+    if (el && !el.contains(e.relatedTarget as Node)) audio.ui("hover");
+  });
+  addEventListener("click", (e) => {
+    const el = uiTarget(e);
+    if (el && el.tagName === "BUTTON") audio.ui(el.dataset.action === "back" ? "back" : "click");
+  });
+  sky.bake(renderer);
   const composer = createPostFX(renderer, scene, camera, sky.sun);
+  const adaptive = new AdaptiveResolution((ratio) => {
+    renderer.setPixelRatio(ratio);
+    composer.setSize(innerWidth, innerHeight);
+  }, Math.min(devicePixelRatio, 2));
+  // Dev measurements need a fixed resolution.
+  const adaptiveOn = !(import.meta.env.DEV && new URLSearchParams(location.search).has("bench"));
   const reflections = new LiveReflections(renderer, scene, [...ship.hideFromReflections, dust.object]);
 
   function setVehicle(v: "lazarus" | "ranger") {
@@ -133,7 +159,7 @@ function boot() {
       hud.hit(destroyed);
       if (destroyed) {
         kills++;
-        audio.explosion();
+        audio.explosion(target ? debris.group.localToWorld(new Vector3().copy(target.local)) : undefined);
         chase.addShake(0.25);
         if (target) runner.onRockDestroyed(target);
       }
@@ -192,7 +218,7 @@ function boot() {
   function applySettings(s: Settings) {
     input.sensitivity = s.sensitivity;
     input.invertY = s.invertY;
-    audio.setVolume(s.volume);
+    audio.setVolumes({ master: s.volume, sfx: s.sfxVolume, music: s.musicVolume });
     const high = s.quality === "high";
     rtUniforms.rtEnabled.value = high ? 1 : 0;
     reflections.enabled = high;
@@ -229,6 +255,8 @@ function boot() {
     mode = "flying";
     lockGrace = 1.5;
     audio.start();
+    audio.launch();
+    warm(); // this mission's new objects (station, pad, cores…) compile before its first frame
     input.requestLock();
     hud.toast(def.title, def.id === "free" ? "Free flight" : def.code, true);
   }
@@ -329,7 +357,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, get craft() { return craft; } },
+      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -356,6 +384,99 @@ function boot() {
       });
     }
     warp = Math.max(1, Math.min(20, Number(params.get("warp") ?? 1)));
+    // ?bench: window.__bench(n) runs n frames back to back and times each phase (GPU included, via a blocking readPixels).
+    Object.assign(window, {
+      __bench: (n = 240) => {
+        const gl = renderer.getContext();
+        const px = new Uint8Array(4);
+        const names = ["sim", "shadows", "reflections", "hud", "render+gpu"];
+        const rows: number[][] = [];
+        renderer.info.autoReset = false;
+        for (let i = 0; i < n + 30; i++) {
+          renderer.info.reset();
+          const t: number[] = [performance.now()];
+          tick(1 / 60, false);
+          t.push(performance.now());
+          render(1 / 60, t);
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          t.push(performance.now());
+          if (i >= 30) rows.push(t.slice(1).map((x, k) => x - t[k]));
+        }
+        const stat = (xs: number[]) => {
+          const a = [...xs].sort((p, q) => p - q);
+          return { med: +a[a.length >> 1].toFixed(2), p95: +a[Math.floor(a.length * 0.95)].toFixed(2) };
+        };
+        const out: Record<string, unknown> = {};
+        names.forEach((nm, k) => (out[nm] = stat(rows.map((r) => r[k]))));
+        out.total = stat(rows.map((r) => r.reduce((p, q) => p + q, 0)));
+        const info = renderer.info;
+        info.autoReset = true;
+        out.calls = info.render.calls;
+        out.triangles = info.render.triangles;
+        out.programs = info.programs?.length;
+        out.geometries = info.memory.geometries;
+        out.textures = info.memory.textures;
+        out.px = [renderer.domElement.width, renderer.domElement.height];
+        return out;
+      },
+    });
+    // ?bench: window.__ablate(name, on) switches one cost centre on/off, to find what the GPU time is spent on.
+    const ablated = new Set<string>();
+    Object.assign(window, {
+      __ablate: (name: string, on: boolean) => {
+        if (on) ablated.delete(name);
+        else ablated.add(name);
+        const vis: Record<string, { visible: boolean }> = { moon: moon.mesh, earth: earth.group, sky: sky.group, debris: debris.group, ship: model.root, dust: dust.object };
+        if (vis[name]) vis[name].visible = on;
+        if (name === "msaa") composer.multisampling = on ? 4 : 0;
+        if (name === "rt") rtUniforms.rtEnabled.value = on ? 1 : 0;
+        if (name === "reflections") reflections.enabled = on;
+        if (name === "godrays" || name === "bloom") {
+          const fx = composer.fx;
+          composer.removePass(fx.pass);
+          fx.pass = new EffectPass(camera, ...[ablated.has("godrays") ? null : fx.godRays, ablated.has("bloom") ? null : fx.bloom, fx.tone, fx.vignette].filter((e) => e !== null));
+          composer.addPass(fx.pass);
+        }
+        if (name === "station") scene.traverse((o) => o.userData.station && (o.visible = on));
+      },
+    });
+    // ?bench: __compare(apply, revert) renders the same frame twice (no time passes) and diffs the pixels.
+    Object.assign(window, {
+      __compare: (apply: () => void, revert: () => void) => {
+        const grab = () => {
+          composer.render(0);
+          const c = document.createElement("canvas");
+          c.width = canvas.width;
+          c.height = canvas.height;
+          const g = c.getContext("2d")!;
+          g.drawImage(canvas, 0, 0);
+          return g.getImageData(0, 0, c.width, c.height).data;
+        };
+        const a = grab();
+        apply();
+        const b = grab();
+        revert();
+        let sum = 0, max = 0, over2 = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          for (let k = 0; k < 3; k++) {
+            const d = Math.abs(a[i + k] - b[i + k]);
+            sum += d;
+            if (d > max) max = d;
+            if (d > 2) over2++;
+          }
+        }
+        const n = (a.length / 4) * 3;
+        return { meanAbs: +(sum / n).toFixed(3), max, pctOver2: +((over2 / n) * 100).toFixed(3) };
+      },
+      __skyCompare: () => {
+        const baked = sky.backdrop.material;
+        return (window as unknown as { __compare: (a: () => void, b: () => void) => unknown }).__compare(
+          () => (sky.backdrop.material = sky.procedural!),
+          () => (sky.backdrop.material = baked),
+        );
+      },
+    });
+    if (params.has("audiocheck")) import("./dev/audioCheck").then((m) => Object.assign(window, { __audioCheck: m.audioCheck }));
     if (params.has("autopilot")) import("./dev/autopilot").then((m) => (autopilot = m.createAutopilot(ranger, rangerModel, runner)));
     if (params.has("cruise")) requestAnimationFrame(() => ((weapons.deployed = false), (weapons.deployT = 0)));
     if (params.has("demo")) {
@@ -373,6 +494,7 @@ function boot() {
   // --- Game loop
   const tmp = new Vector3();
   const tmp2 = new Vector3();
+  const ZERO = new Vector3();
   const worldCenter = new Vector3();
   const wpWorld = new Vector3();
   const aimScreen: ScreenPoint = { x: 0, y: 0 };
@@ -388,12 +510,48 @@ function boot() {
     return out;
   };
 
+  /**
+   * Shader warm-up. three compiles a material's shader the first time it is
+   * drawn, synchronously, which freezes that frame for 50–120 ms (the station
+   * alone has a dozen materials). compileAsync builds every program up front
+   * using KHR_parallel_shader_compile, so the driver compiles off the main
+   * thread; meanwhile the loop simply holds the last frame. It is pointed at
+   * the composer's HDR buffer because the program variant depends on the
+   * render target (tone mapping, colour space): compiling against the screen
+   * would build the wrong ones. Hidden objects are briefly shown so they count.
+   */
+  let warming = 0;
+  function warm(hidden: Object3D[] = []) {
+    const shown = hidden.filter((o) => !o.visible);
+    for (const o of shown) o.visible = true;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(composer.inputBuffer);
+    const compiled = renderer.compileAsync(scene, camera, scene);
+    renderer.setRenderTarget(prev);
+    for (const o of shown) o.visible = false;
+    warming++;
+    const done = () => void (warming = Math.max(0, warming - 1));
+    // Never hold the game for more than 1.5 s, whatever the driver does.
+    Promise.race([compiled, new Promise((r) => setTimeout(r, 1500))]).then(done, done);
+  }
+  warm([rangerModel.root]);
+
+  /** Dev: CPU-side frames over 34 ms (two missed vsyncs), with what was happening: shader compiles show up here. */
+  const hitches: [string, number][] = [];
+  if (import.meta.env.DEV) Object.assign(window, { __hitches: hitches });
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
+    if (adaptiveOn && warming === 0 && warp === 1) adaptive.sample(now - last);
     last = now;
+    if (warming > 0) return void requestAnimationFrame(frame);
+    const t0 = import.meta.env.DEV ? performance.now() : 0;
     // Dev ?warp=N: N fixed physics steps per drawn frame, for scripted verification.
     for (let i = 1; i < warp; i++) tick(1 / 60, false);
     tick(dt, true);
+    if (import.meta.env.DEV) {
+      const d = performance.now() - t0;
+      if (d > 34) hitches.push([`${mode}:${runner.def?.id ?? "-"}@${time.toFixed(1)}`, Math.round(d)]);
+    }
     requestAnimationFrame(frame);
   }
 
@@ -493,7 +651,6 @@ function boot() {
       const fire = active && !ranger.locked;
       rangerModel.setThrusters(fire ? ranger.rcsLinear : tmp.set(0, 0, 0), fire ? ranger.rcsAngular : tmp2.set(0, 0, 0));
       rangerModel.update(time, dt, ranger.throttle, ranger.boosting && fire, { pitch: 0, yaw: 0, roll: 0, lift: 0, strafe: 0 });
-      audio.rcs(fire ? ranger.rcsLinear.length() + ranger.rcsAngular.length() * 0.5 : 0);
     }
     const guns = vehicle === "lazarus" && active;
     weapons.update(guns ? dt : 0, guns && (input.fireHeld || input.down("KeyX")), flight);
@@ -520,14 +677,47 @@ function boot() {
     earth.update(time, dt);
     moon.material.userData.uniforms.uTime.value = time;
     dust.update(camera, relativeVelocity(relVel));
-    audio.update(mode === "flying" ? craft.throttle : 0, craft.boosting);
+    const jets = vehicle === "ranger" && active && !ranger.locked;
+    audio.frame({
+      dt,
+      mode,
+      active,
+      vehicle,
+      throttle: craft.throttle,
+      boosting: craft.boosting,
+      manoeuvre: vehicle === "lazarus" && active ? Math.hypot(flight.strafeInput, flight.liftInput) : 0,
+      rcsLinear: jets ? ranger.rcsLinear : ZERO,
+      rcsAngular: jets ? ranger.rcsAngular : ZERO,
+      turnRate: craft.angular.length(),
+      rcsFuel: ranger.rcsFuel,
+      mainFuel: ranger.mainFuel,
+      gear: rangerModel.gear,
+      gearTarget: rangerModel.gearTarget,
+      deploy: weapons.deployT,
+      overheated: weapons.overheated,
+      readout: (mode === "flying" && runner.stage?.readout?.()) || undefined,
+      hull,
+      nearest,
+      speed: vehicle === "ranger" ? relativeVelocity(relVel).length() : craft.speed,
+      mission: !runner.isFreeFlight,
+    });
 
-    // Ray-traced shadow casters and live reflections for this frame.
     input.endFrame(dt);
-    if (!draw) return;
+    lastAltitude = altitude;
+    lastNearest = nearest;
+    if (draw) render(dt);
+  }
+
+  let lastAltitude = 0;
+  let lastNearest = Infinity;
+  /** Draw one frame: ray-traced shadow casters, live reflections, HUD, then the post-processed scene. */
+  function render(dt: number, timing?: number[]) {
     setOccluders({ position: craft.position, radius: model.shadowRadius }, debris.bigOccluders());
+    timing?.push(performance.now());
     reflections.update(craft.position);
-    if (mode === "flying") hud.update(hudState(altitude, nearest));
+    timing?.push(performance.now());
+    if (mode === "flying") hud.update(hudState(lastAltitude, lastNearest));
+    timing?.push(performance.now());
     composer.render(dt);
   }
 
