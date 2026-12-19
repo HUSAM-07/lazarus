@@ -314,12 +314,14 @@ export class Astronaut {
   }
 
   /** Third-person camera: orbits behind the astronaut, kept above the ground. */
-  cameraPose(cam: Object3D, groundRadius: (p: Vector3) => number) {
+  /** Third-person camera: behind and above, never under the ground; `keepOut` may move it clear of solid things. */
+  cameraPose(cam: Object3D, groundRadius: (p: Vector3) => number, keepOut?: (p: Vector3) => void) {
     const up = this.up;
     const head = this.tmp.copy(this.position).addScaledVector(up, 1.55);
     const back = this.tmp2.copy(this.camHeading).negate();
     const dir = back.multiplyScalar(Math.cos(this.camPitch)).addScaledVector(up, Math.sin(this.camPitch));
     cam.position.copy(head).addScaledVector(dir, this.camDistance).addScaledVector(up, 0.4);
+    keepOut?.(cam.position);
     const r = cam.position.length();
     const floor = groundRadius(cam.position) + 0.35;
     if (r < floor) cam.position.multiplyScalar(floor / r);

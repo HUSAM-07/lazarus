@@ -6,6 +6,21 @@ import type { BellyHardware } from "../ship/gear";
 import type { Suit } from "./suit";
 import { Astronaut, EVA, Flag, Footprints, RegolithDust, type EvaWorld } from "./astronaut";
 
+/**
+ * The Lazarus's hull in its own frame (metres), for the EVA camera: its
+ * footprint, and the belly plating's underside (the landing judge's belly
+ * point is −4.2). Under the ship the camera stays below this, so climbing out
+ * of the hatch or looking up from the deck never puts it inside the hull.
+ */
+const HULL_FOOTPRINT = { x: 27, zMin: -48.5, zMax: 51.5, top: 9.8 };
+const BELLY_CEILING = -4.7;
+/**
+ * While the walk down (or up) the ramp is scripted, the camera holds a shot
+ * from beside the ramp's foot: behind the astronaut there is only the inside
+ * of the hull above and the underside of the ramp below.
+ */
+const RAMP_SHOT = new Vector3(7, -7.2, -0.5);
+
 export type EvaState = "aboard" | "exiting" | "descending" | "walking" | "boarding";
 
 export interface EvaHooks {
@@ -62,6 +77,7 @@ export class Eva {
   private heart = 82;
   private waypoints: Vector3[] = [];
   private tmp = new Vector3();
+  private camTmp = new Vector3();
   private tmp2 = new Vector3();
   /** groundRadius's own scratch (callers pass tmp/tmp2 around). */
   private gTmp = new Vector3();
@@ -314,7 +330,27 @@ export class Eva {
 
   /** Camera on the astronaut (call when `onFoot`). */
   cameraPose(cam: PerspectiveCamera) {
-    this.astro.cameraPose(cam, (p) => this.groundRadius(p, 0.2));
+    if (this.state === "descending" || this.state === "boarding") {
+      const a = this.astro;
+      const up = this.camTmp.copy(a.position).normalize();
+      cam.position.copy(RAMP_SHOT);
+      this.shipRoot.localToWorld(cam.position);
+      const floor = this.groundRadius(cam.position, 0.2) + 1.5;
+      if (cam.position.length() < floor) cam.position.setLength(floor);
+      cam.up.copy(up);
+      cam.lookAt(this.tmp2.copy(a.position).addScaledVector(up, 1.1));
+      return;
+    }
+    this.astro.cameraPose(cam, (p) => this.groundRadius(p, 0.2), (p) => this.underBelly(p));
+  }
+
+  /** Inside the hull's footprint and below its top, the camera drops under the belly. */
+  private underBelly(p: Vector3) {
+    const l = this.shipRoot.worldToLocal(this.camTmp.copy(p));
+    const f = HULL_FOOTPRINT;
+    if (Math.abs(l.x) > f.x || l.z < f.zMin || l.z > f.zMax || l.y < BELLY_CEILING || l.y > f.top) return;
+    l.y = BELLY_CEILING;
+    p.copy(this.shipRoot.localToWorld(l));
   }
 
   /** Distance from the astronaut to a world point, along the ground. */

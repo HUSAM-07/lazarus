@@ -362,6 +362,8 @@ function boot() {
   missionEnv.harbor = { dock: harborDock };
   const context = new ContextHud(document.getElementById("hud")!);
   const evaCam = new PerspectiveCamera(); // a camera, so lookAt() aims its −Z
+  /** The camera followed the astronaut last frame (hand-overs to and from the ship's chase camera are cuts). */
+  let wasOnFoot = false;
   runner.onStage = (next) => {
     hud.toast("New objective", next.objective);
     audio.chime(5);
@@ -970,13 +972,19 @@ function boot() {
     }
 
     if (eva.onFoot && mode !== "menu") {
-      // EVA camera: orbit the astronaut, eased in from wherever the chase camera was.
+      // EVA camera: orbit the astronaut. Cut in from the chase camera (a glide from behind the
+      // ship to under its belly would pass through the hull), then ease between EVA shots.
       eva.cameraPose(evaCam);
-      const k = mode === "paused" ? 0 : 1 - Math.exp(-7 * dt);
+      const k = mode === "paused" ? 0 : wasOnFoot ? 1 - Math.exp(-7 * dt) : 1;
+      wasOnFoot = true;
       camera.position.lerp(evaCam.position, k);
       camera.quaternion.slerp(evaCam.quaternion, k);
       camera.up.copy(evaCam.up);
-    } else if (mode === "flying" || mode === "paused") chase.update(mode === "paused" ? 0 : dt, craft);
+    } else if (mode === "flying" || mode === "paused") {
+      // Back aboard: cut straight to the chase position (a large step settles its springs).
+      chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, craft);
+      wasOnFoot = false;
+    }
     else chase.updateAttract(dt, flight);
     // Dev: __photo(azimuth°, elevation°, distance) parks the camera around the craft, in its own frame.
     if (import.meta.env.DEV && photoLocal) {
@@ -1168,6 +1176,7 @@ function boot() {
             precision: rcs.precision,
             braking: rcs.braking,
             gear: landerModel().gearTarget > 0.5,
+            gearKey: rcs === lazRcs ? "L" : "G", // the Lazarus's G is the guns
             rcsFuel: rcs.rcsFuel,
             mainFuel: rcs.mainFuel,
             rollHold: rcs.rollHold,

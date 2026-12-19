@@ -184,15 +184,15 @@ with a real docking procedure (hard) and an opt-in docking autopilot.
 - [ ] Ship ×1.2: dorsal + ventral twin turrets (independent aim), weapon groups
       1 nose / 2 turrets / 3 linked; turrets track the seeker lock or the reticle
 - [ ] Missile cells with clamshell bay doors: open → eject → close; reload into the cell
-- [ ] Landing gear (4 legs, bay doors, oleo struts, levelling feet) on L; boarding ramp
+- [x] Landing gear (4 legs, bay doors, oleo struts, levelling feet) on L; boarding ramp
 - [ ] Cockpit: see-through canopy, seat, lit consoles, seated pilot (same suit model)
-- [ ] Lazarus landing mode: gear down = real lunar gravity (1.62), precision thrust,
+- [x] Lazarus landing mode: gear down = real lunar gravity (1.62), precision thrust,
       touchdown judged on the feet (generalised LandingSim), lift-off again
-- [ ] Lunar base: large pad, lights, beacon, flag site, crates/mast for scale
-- [ ] Astronaut: articulated suit model, character controller on the sphere
+- [x] Lunar base: large pad, lights, beacon, flag site, crates/mast for scale
+- [x] Astronaut: articulated suit model, character controller on the sphere
       (terrain + deck + ramp), friction-limited acceleration, walk/lope/jump gaits,
       procedural animation, ballistic dust, footprints, flag planting, board/exit
-- [ ] EVA camera (mouse orbit, local-vertical up) + EVA HUD (suit telemetry, hints,
+- [x] EVA camera (mouse orbit, local-vertical up) + EVA HUD (suit telemetry, hints,
       proximity prompts) + context key-hint panel for every mode
 - [x] Harbor station (ISS-like, ×3 scale): truss, arrays tracking the sun, modules,
       radiators, arm, docking port with centreline target and approach lights
@@ -264,3 +264,24 @@ Verification
   Test: with the ship rolled 90° and only its wing in the truss, `collide()` pushes it out 1.0 m and reflects −3 m/s to +1.2 m/s. The same spot flown level leaves it untouched.
 - M-08 completed with any autopilot use since launch scores 1 star, and the results screen says why. Only a mission launch clears the flag, so aborting and re-requesting doesn't reset it.
 - Re-verified: the autopilot M-08 still docks (contact 0.08 m/s, on axis, hull 100 %) and shows 1 star. 17/17 scenarios pass, at the suite's calibrated warp 4; at warp 8 the 40 m/s placement decays below 20 m/s before K lands.
+
+### Review: EVA and landing verification (2026-12-19)
+
+Scripted runs drive the game with the player's own keys (headless Chrome over CDP). Scripts live in the session scratchpad: `eva/m7run.mjs`, `eva/evatests.mjs`, `eva/camtest.mjs`.
+- M-07 end to end: land on the pad, climb out, lope 93 m to the site, plant, jump, walk back, board. Complete in 3:47–3:55 (3 stars), hull 100 %, no console errors (3 runs).
+  The touchdown came at 1.0 m/s, 0.0°, 0.2 m from the pad centre. The standing jump went 0.48 m high with 1.55 s in the air (Apollo figures: 0.5 m, 1.57 s), and lope strides float 0.75 s.
+- 34/34 edge cases:
+  - Landing mode engages with the gear down near the ground. Free fall matches 1.62·(R/r)², the inverse square on the 1.2 km Moon (1.50 m/s² at the deck).
+  - Touchdown outcomes: 6 m/s collapses the gear; 32° tips over; 3.4 m/s and 2.5 m/s sideways bounce with damage. A gentle touchdown off the pad lands but doesn't advance M-07, and the status says to lift off. L is ignored while landed. Space lifts off.
+  - On the pad: lands. G before 1 s is ignored. Egress lowers the ramp, climbs down and starts walking.
+  - On foot: Space jumps without lifting the ship. F is refused on the deck and outside the ring. G does nothing far from the ship.
+  - Gaits: walk 0.85 m/s, reached in 0.58 s; lope 2.0 m/s; stopping from a lope takes 1.85 s over 2.3 m. The landing legs block the astronaut.
+  - Flag: the F prompt shows in the ring, three thuds plant it, and M-07 advances; a second F gets "One flag". G at the ramp boards and M-07 completes.
+  - Free flight: land anywhere, climb out, plant anywhere off the deck. Relaunching mid-EVA puts everyone back aboard and removes the flag. After boarding, Space lifts off.
+- Fixed: the EVA camera sat inside the hull for the first seconds of the climb-down (mirrored hull walls), then looked at the ramp's underside until about 8 s in.
+  Now a fixed shot from beside the ramp's foot covers the scripted walk down and up. The orbit camera stays under the belly plating anywhere inside the hull's footprint.
+  Hand-overs between the chase camera and the EVA camera are cuts, not glides through the ship. Camera-in-hull frames: 0 of 6,334 on foot, and 0 after boarding.
+- Fixed: the flight computer showed "Gear G" on the Lazarus, where G is the guns; it now shows L (the Ranger keeps G).
+- Design notes, not changed:
+  - With the gear up the Lazarus stays in arcade flight, riding its 26 m collision sphere over the ground. You can't belly-land it, and the judge's gear-up crash only applies to the Ranger.
+  - Objective and EVA toasts stack three deep at egress ("Boots on the regolith" plus "On the surface").

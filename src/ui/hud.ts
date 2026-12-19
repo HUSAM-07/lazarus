@@ -39,7 +39,7 @@ export interface HudState {
   /** Flying on RCS (the Ranger, or the Lazarus in landing mode): the precision HUD. */
   rcs: boolean;
   /** Ranger flight computer state. */
-  aids: { sas: "rate" | "free"; precision: boolean; braking: boolean; gear: boolean; rcsFuel: number; mainFuel: number; rollHold: number; autopilot: boolean | null } | null;
+  aids: { sas: "rate" | "free"; precision: boolean; braking: boolean; gear: boolean; gearKey: string; rcsFuel: number; mainFuel: number; rollHold: number; autopilot: boolean | null } | null;
   /** Docking / landing instruments from the current stage. */
   readout: Readout | null;
   /** Relative-velocity markers (screen px), null when off screen or ~stationary. */
@@ -210,6 +210,7 @@ export class Hud {
       else tag("a-prec", e.aPrec, a.precision, "Fine");
       tag("a-brake", e.aBrake, a.braking);
       tag("a-gear", e.aGear, a.gear);
+      this.set("a-gear-key", a.gearKey, (k) => (e.aGear.querySelector("b")!.textContent = k));
       this.set("a-roll", `${((a.rollHold * 180) / Math.PI).toFixed(1)}°/s`, (v) => (e.aRoll.textContent = v));
       const fuel = (key: string, el: HTMLElement, f: number) =>
         this.set(key, `${Math.round(f * 100)}`, (v) => {
