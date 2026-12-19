@@ -16,7 +16,7 @@ import type { DockReadout } from "./readouts";
  *      out of the nose and the ship drops to RCS ("docking mode").
  *   2. Stop at Hold A. Hold still on the axis and Harbor calls GO for approach.
  *   3. Inside the keep-out sphere you must stay in the 10° approach corridor
- *      and under the range-rate limit (2 % of range per second, ≥ 0.3 m/s).
+ *      and under the range-rate limit (4 % of range per second, ≥ 0.6 m/s).
  *      Break either for two seconds and Harbor waves you off: back to Hold A.
  *   4. Stop at Hold B, 30 m out, lined up. Harbor calls GO for capture.
  *   5. Close and touch inside the IDSS-style contact limits (CONTACT below).
@@ -37,12 +37,16 @@ const HULL_CRASH = 8;
 /** Harbor won't clear a ship coming in faster than this (m/s): RCS couldn't stop it in time. */
 export const MAX_CLEARANCE_SPEED = 20;
 /** Seconds still at a hold point before Harbor calls GO. */
-const HOLD_TIME = 3;
+const HOLD_TIME = 1.5;
 /** Seconds a corridor or range-rate violation may last before a wave-off. */
 const GRACE = 2;
 
-/** Range-rate rule inside the keep-out sphere: closing ≤ 2 % of range per second, never below 0.3 m/s. */
-export const rateLimit = (range: number) => Math.max(0.3, 0.02 * Math.max(0, range));
+/**
+ * Range-rate rule inside the keep-out sphere: closing ≤ 4 % of range per second, never below 0.6 m/s.
+ * Real crews fly ~0.1–1 %/s (tasks/research-v08.md); 4 % keeps the same shape — slow down as you
+ * close, stop at each hold — at twice the game's earlier pace, still within what the jets can stop.
+ */
+export const rateLimit = (range: number) => Math.max(0.6, 0.04 * Math.max(0, range));
 
 export type HarborPhase = "off" | "requesting" | "toA" | "approach" | "final" | "capture" | "docked" | "waveoff" | "departing";
 
@@ -238,7 +242,7 @@ export class HarborDock {
 
     switch (this.phase) {
       case "requesting":
-        if ((this.timer += dt) > 2.2) {
+        if ((this.timer += dt) > 1.2) {
           this.phase = "toA";
           this.timer = 0;
           this.comms();
@@ -257,7 +261,7 @@ export class HarborDock {
           this.goApproach = true;
           this.timer = 0;
           this.comms();
-          ev.toast?.("Harbor: GO for approach", `Corridor ${HARBOR.corridor}° · range rate ≤ 2 %/s · hold at ${HARBOR.holdB} m`);
+          ev.toast?.("Harbor: GO for approach", `Corridor ${HARBOR.corridor}° · range rate ≤ 4 %/s · hold at ${HARBOR.holdB} m`);
         }
         break;
       }
@@ -265,7 +269,7 @@ export class HarborDock {
       case "final": {
         if (this.rules(dt, lat)) break;
         if (this.phase === "approach") {
-          const at = Math.abs(r.range - HARBOR.holdB) < 4 && lat < 1 && speed < 0.08 && r.angle < 3;
+          const at = Math.abs(r.range - HARBOR.holdB) < 4 && lat < 1 && speed < 0.12 && r.angle < 3;
           this.timer = at ? this.timer + dt : 0;
           if (this.timer > HOLD_TIME) {
             this.phase = "final";
@@ -414,7 +418,7 @@ export class HarborDock {
   /** Captured or docked: the station owns the pose (the ideal local pose is the identity, nose in). */
   private holdPose(dt: number) {
     const c = this.craft;
-    this.pullIn = Math.min(1, this.pullIn + dt / 4);
+    this.pullIn = Math.min(1, this.pullIn + dt / 2);
     const e = 1 - Math.pow(1 - this.pullIn, 3);
     this.q.copy(this.attachQ).slerp(this.qInv.identity(), e);
     c.quaternion.copy(this.harbor.root.quaternion).multiply(this.q);
@@ -597,21 +601,21 @@ export class DockAutopilot {
         }
         const dir = this.tmp.subVectors(hold, T);
         const d = dir.length();
-        const want = d > 0.5 ? dir.multiplyScalar(Math.min(30, Math.sqrt(2 * 0.25 * d)) / d) : dir.set(0, 0, 0);
+        const want = d > 0.5 ? dir.multiplyScalar(Math.min(45, Math.sqrt(2 * 1.0 * d)) / d) : dir.set(0, 0, 0);
         a.subVectors(want, v).multiplyScalar(0.8);
       } else {
-        const latLimit = r.range > 60 ? 3 : 0.6;
-        const vR = -clamp(0.12 * r.lateralX, latLimit);
-        const vU = -clamp(0.12 * r.lateralY, latLimit);
+        const latLimit = r.range > 60 ? 5 : 1;
+        const vR = -clamp(0.22 * r.lateralX, latLimit);
+        const vU = -clamp(0.22 * r.lateralY, latLimit);
         const lat = Math.hypot(r.lateralX, r.lateralY);
         const aligned = r.angle < 5 && lat < Math.max(1.2, 0.06 * r.range);
         let closing: number;
         if (target === 0) {
-          closing = aligned && lat < 0.6 ? Math.max(0.08, Math.min(0.02 * r.range + 0.06, 0.8 * rateLimit(r.range))) : 0;
+          closing = aligned && lat < 0.6 ? Math.max(0.14, Math.min(0.04 * r.range + 0.1, 0.8 * rateLimit(r.range))) : 0;
         } else {
           const err = r.range - target;
-          const cap = dock.inKeepOut || r.range < HARBOR.keepOut ? 0.8 * rateLimit(r.range) : 6;
-          closing = Math.abs(err) < 0.3 ? 0 : Math.sign(err) * Math.min(Math.sqrt(2 * 0.12 * Math.abs(err)), cap);
+          const cap = dock.inKeepOut || r.range < HARBOR.keepOut ? 0.8 * rateLimit(r.range) : 12;
+          closing = Math.abs(err) < 0.3 ? 0 : Math.sign(err) * Math.min(Math.sqrt(2 * 0.5 * Math.abs(err)), cap);
           if (!aligned && closing > 0) closing = 0;
         }
         a.copy(R).multiplyScalar(vR - v.dot(R));

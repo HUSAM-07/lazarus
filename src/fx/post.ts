@@ -52,7 +52,23 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
 
   const pass = new EffectPass(camera, godRays, bloom, tone, vignette);
   composer.addPass(pass);
-  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette } });
+
+  // Quality knobs, set from the render resolution (see setQuality's caller).
+  const setQuality = (q: Partial<PostQuality>) => {
+    if (q.msaa !== undefined) {
+      const n = Math.min(q.msaa, renderer.capabilities.maxSamples);
+      if (composer.multisampling !== n) composer.multisampling = n;
+    }
+    if (q.godRaysScale !== undefined) godRays.resolution.scale = q.godRaysScale;
+  };
+  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality });
+}
+
+export interface PostQuality {
+  /** MSAA samples on the scene render (0 = off). */
+  msaa: number;
+  /** God-ray buffer size relative to the render resolution. */
+  godRaysScale: number;
 }
 
 /**

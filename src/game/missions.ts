@@ -295,7 +295,7 @@ export const MISSIONS: MissionDef[] = [
     code: "M-07",
     title: "Magnificent Desolation",
     brief:
-      "Take the Lazarus herself down to Tranquility Base. Gear down (L) puts her on the hover jets against real lunar gravity — she's heavy, so plan your stop. Land on the pad, climb out, plant the flag at the marked site, and walk back.",
+      "Take the Lazarus herself down to Tranquility Base, on the floor of its crater. Gear down (L) puts her on the hover jets against real lunar gravity — she's heavy, so plan your stop. Come in over the rim, land on the pad (P flies it for you, for one star), climb out, plant the flag at the marked site, and walk back.",
     objectives: ["Fly to Tranquility Base", "Land on the pad: gear down, < 2 m/s, level", "Climb out (G)", "Plant the flag at the marked site (F)", "Walk back and board (G)"],
     par: 300,
     combat: false,

@@ -18,6 +18,9 @@ interface Flat {
   height: number;
 }
 
+/** The crater Tranquility Base sits in (m). */
+export const BASE_CRATER = { radius: 310, depth: 60 };
+
 interface Crater {
   center: Vector3;
   /** angular radius in radians */
@@ -57,8 +60,13 @@ export class MoonShape {
         depth: radius * this.radius * (0.18 + rand() * 0.1),
       });
     }
-    // Tranquility Base: 100 m of graded ground (Artemis landing zones are
-    // 100 × 100 m under 10° of slope), easing back into raw terrain by 180 m.
+    // Tranquility Base sits on the floor of its own crater: 620 m rim to rim,
+    // ~60 m deep, walls under 20° (Shackleton-style bases favour crater floors
+    // and rims). Landing means coming in over the rim and down into the bowl.
+    const bowl = BASE_CRATER.radius / this.radius;
+    this.craters.push({ center: WORLD.baseDirection.clone().normalize(), radius: bowl, cosOuter: Math.cos(bowl * 1.6), depth: BASE_CRATER.depth });
+    // The floor itself: 100 m of graded ground (Artemis landing zones are
+    // 100 × 100 m under 10° of slope), easing back into the bowl by 180 m.
     this.addFlat(WORLD.baseDirection, 100, 180);
   }
 

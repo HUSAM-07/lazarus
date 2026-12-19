@@ -23,14 +23,24 @@ export class AdaptiveResolution {
   private upgradeWait = 4;
   private sinceUpgrade = Infinity;
 
+  min: number;
+
   constructor(
     private apply: (ratio: number) => void,
-    readonly max: number,
-    readonly min = Math.max(1, max * 0.6),
-    /** A frame slower than this (ms) counts as missed: just under 40 fps. */
-    private slowMs = 25,
+    public max: number,
+    /** A frame slower than this (ms) counts as missed: under 45 fps. */
+    private slowMs = 22,
   ) {
     this.ratio = max;
+    this.min = Math.max(1, max * 0.7);
+  }
+
+  /** A new ceiling (window resized, quality changed): start from it again. */
+  setMax(max: number) {
+    this.max = max;
+    this.min = Math.max(1, max * 0.7);
+    this.badWindows = this.goodWindows = 0;
+    this.set(max);
   }
 
   /** Feed the real time between frames, in ms. */

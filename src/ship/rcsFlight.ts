@@ -113,6 +113,8 @@ export class RcsFlight implements Craft {
    * inertially-held attitude would tip you over by the time you arrive.
    */
   levelHold = false;
+  /** The flight computer is firing the hover jets to hold height (RATE mode, gravity, no up/down input). */
+  hovering = false;
 
   /** This frame's thruster commands, -1..1 per local axis — for jet FX, sound and the docked stack. */
   readonly rcsLinear = new Vector3();
@@ -236,6 +238,18 @@ export class RcsFlight implements Craft {
       if (strafe === 0) lin.x = want(rel.x, s.rcsLateral);
       if (lift === 0) lin.y = want(rel.y, rel.y > 0 ? s.rcsDown : s.rcsUp);
       if (fwd === 0) lin.z = want(rel.z, s.rcsAxial);
+    }
+    // Hover hold: in RATE mode, with gravity and no up/down command, the computer fires the hover
+    // jets to cancel the weight and null the vertical speed, so a ship you leave alone floats.
+    // (T for FREE mode gives you raw physics again; Space / C climb and descend.)
+    this.hovering = false;
+    if (this.gravity && (this.sas === "rate" || this.braking) && lift === 0 && !this.locked) {
+      const up = this.tmpV2.copy(this.position).normalize();
+      const g = this.gravity(this.position, this.tmpV).length();
+      const want = up.multiplyScalar(g - this.velocity.dot(up) * 1.6); // world accel along the vertical
+      want.applyQuaternion(this.invQ.copy(this.quaternion).invert()); // → body frame; the hover jets push +y
+      lin.y = clamp(want.y / (want.y > 0 ? s.rcsUp : s.rcsDown), 1);
+      this.hovering = true;
     }
     if (!haveRcs) lin.set(0, 0, 0);
 

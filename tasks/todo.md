@@ -285,3 +285,11 @@ Scripted runs drive the game with the player's own keys (headless Chrome over CD
 - Design notes, not changed:
   - With the gear up the Lazarus stays in arcade flight, riding its 26 m collision sphere over the ground. You can't belly-land it, and the judge's gear-up crash only applies to the Ranger.
   - Objective and EVA toasts stack three deep at egress ("Boots on the regolith" plus "On the surface").
+
+## Review: performance, hover hold, landing autopilot, crater base, 2× docking (2026-12-19)
+
+- [x] **Idle ship drops.** Only RCS landing mode has gravity (inverse-square Moon); with no input the hover jets were off, so she fell. The flight computer now holds a hover in RATE mode whenever there's gravity and no up/down command (Space/C climb and descend, T for raw FREE physics). Verified: 621.8 → 621.9 m over 20 s idle.
+- [x] **Too heavy on the MacBook.** Fill rate was the cost: on the 5K display the game drew 14.7 MP a frame with 4× MSAA. Now a 6 MP render budget (`render/resolution.ts`: the built-in Retina stays at full 2×, 5K renders ~1.25×), 2× MSAA at ≥ 1.5× ratio, god rays on a ~1 MP buffer, adaptive safety net at 45 fps (was 40), resize/quality aware. Bench (same run, old → new median ms) at 5K: menu 27.7→14.2, M-01 34→17.1, M-07 base 32.4→14.8, EVA 49.4→22.3, Harbor 30.1→14.2. Built-in Retina: within noise to ~10 % better.
+- [x] **Landing autopilot** (`game/landingPilot.ts`, P on the Lazarus low over the Moon): great-circle transfer with terrain look-ahead, constant-decel braking, then P66-style vertical descent. Two runs (from spawn, and from 1.6 km away at 260 m): on the pad 0.0 m off centre, 0.70 m/s, 0.0°, 8–9 % RCS. Assisted M-07 scores one star, like M-08.
+- [x] **Base in a crater**: 620 m rim to rim, rim ~58 m above the pad floor, walls < 20°. M-07 by hand still 3 stars (touchdown 0.55 m/s, 0.1 m); EVA/flag/board fine.
+- [x] **Docking 2×**: range-rate rule 4 %/s (≥ 0.6 m/s), holds 1.5 s, faster autopilot profile, 2 s ring retraction. Autopilot dock 383 s → 199 s from clearance, no wave-offs, contact 0.14 m/s. Scenario suite 17/17 (two timing cases recalibrated to the faster rules). M-06 and other missions unaffected.

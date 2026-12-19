@@ -27,6 +27,7 @@ import { LunarBase } from "./world/lunarBase";
 import { Harbor } from "./world/harbor";
 import { createDockCollar } from "./ship/dockCollar";
 import { DockAutopilot, HarborDock, MAX_CLEARANCE_SPEED } from "./game/harborDock";
+import { LandingAutopilot } from "./game/landingPilot";
 import { Eva } from "./eva/eva";
 import { ContextHud, type ContextState, type KeyHint } from "./ui/contextHud";
 import { createRangerModel } from "./ship/rangerModel";
@@ -50,6 +51,7 @@ import { Sound } from "./audio/sound";
 import { Hud, type HudState, type ScreenPoint } from "./ui/hud";
 import { Menus } from "./ui/menus";
 import { AdaptiveResolution } from "./render/adaptive";
+import { maxPixelRatio, postQualityFor } from "./render/resolution";
 import { LiveReflections } from "./render/reflections";
 import { rtUniforms, setOccluders } from "./render/raytrace";
 import { MissionRunner } from "./game/missionRunner";
@@ -76,7 +78,8 @@ function boot() {
     powerPreference: "high-performance",
     stencil: false,
   });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  let quality: "high" | "low" = "high";
+  renderer.setPixelRatio(maxPixelRatio(innerWidth, innerHeight, devicePixelRatio, quality));
   // Compile-error checks call getProgramInfoLog after every link, which forces the
   // driver to finish compiling right then (no parallel compile). Dev only.
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
@@ -164,10 +167,15 @@ function boot() {
   });
   sky.bake(renderer);
   const composer = createPostFX(renderer, scene, camera, sky.sun);
-  const adaptive = new AdaptiveResolution((ratio) => {
+  /** Render at this pixel ratio, with post-processing to suit it. */
+  const setRatio = (ratio: number) => {
     renderer.setPixelRatio(ratio);
     composer.setSize(innerWidth, innerHeight);
-  }, Math.min(devicePixelRatio, 2));
+    composer.setQuality(postQualityFor(innerWidth, innerHeight, ratio));
+  };
+  const ratioCeiling = () => maxPixelRatio(innerWidth, innerHeight, devicePixelRatio, quality);
+  const adaptive = new AdaptiveResolution(setRatio, ratioCeiling());
+  setRatio(adaptive.ratio);
   // Dev measurements need a fixed resolution.
   const adaptiveOn = !(import.meta.env.DEV && new URLSearchParams(location.search).has("bench"));
   const reflections = new LiveReflections(renderer, scene, [...ship.hideFromReflections, dust.object]);
@@ -202,14 +210,14 @@ function boot() {
     lazMode = m;
     craft = to;
     if (m === "rcs" && harborDock.engaged) hud.toast("Docking mode", "Collar out · RCS · B to stop", false);
-    else if (m === "rcs") hud.toast("Landing mode", "Lunar gravity · hover jets · hold B to hover", false);
+    else if (m === "rcs") hud.toast("Landing mode", "Lunar gravity · the computer holds a hover · C to descend", false);
     else if (lazBinding !== "harbor") hud.toast("Flight assist", "Gear up", false); // leaving Harbor, the dock says so itself
     audio.ui("click");
   }
   /**
    * What the Lazarus's RCS flies against: the Moon (gravity, level hold, brake
    * to a hover) when landing, or Harbor (no gravity this far out, brake to
-   * the station's rest) when docking. P is fine control, or the autopilot at Harbor.
+   * the station's rest) when docking. On the Lazarus P is the autopilot for either.
    */
   let lazBinding: "moon" | "harbor" | null = null;
   function bindLazRcs() {
@@ -218,7 +226,7 @@ function boot() {
     lazBinding = want;
     if (want === "moon") {
       lazSim.bind();
-      lazRcs.precisionKey = "KeyP";
+      lazRcs.precisionKey = null; // P is the landing autopilot
     } else {
       lazRcs.gravity = null;
       lazRcs.reference = (out) => out.set(0, 0, 0);
@@ -359,6 +367,8 @@ function boot() {
     setTimeout(() => audio.quindar(false), 1100);
   });
   const dockPilot = new DockAutopilot();
+  // The landing autopilot: onto Tranquility Base's pad, from anywhere low over the Moon.
+  const landPilot = new LandingAutopilot();
   missionEnv.harbor = { dock: harborDock };
   const context = new ContextHud(document.getElementById("hud")!);
   const evaCam = new PerspectiveCamera(); // a camera, so lookAt() aims its −Z
@@ -388,6 +398,10 @@ function boot() {
     input.invertY = s.invertY;
     audio.setVolumes({ master: s.volume, sfx: s.sfxVolume, music: s.musicVolume });
     const high = s.quality === "high";
+    if (quality !== s.quality) {
+      quality = s.quality;
+      adaptive.setMax(ratioCeiling());
+    }
     rtUniforms.rtEnabled.value = high ? 1 : 0;
     reflections.enabled = high;
     ship.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
@@ -408,6 +422,7 @@ function boot() {
     } else {
       eva.reset();
       harborDock.reset();
+      landPilot.reset(lazRcs);
       collar.extend = collar.target = 0;
       lazRcs.reset(spawn.position, spawn.lookAt, spawn.velocity);
       lazSim.reset();
@@ -484,15 +499,15 @@ function boot() {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
-    composer.setSize(innerWidth, innerHeight);
+    adaptive.setMax(ratioCeiling());
   });
 
   function finishMission() {
     const def = runner.def!;
     const ok = runner.state === "complete";
     const time = runner.elapsed;
-    // A dock the autopilot flew (any part of) earns one star: the stars are for flying it yourself.
-    const assisted = ok && def.id === "m8" && harborDock.assisted;
+    // A dock or landing the autopilot flew (any part of) earns one star: the stars are for flying it yourself.
+    const assisted = ok && ((def.id === "m8" && harborDock.assisted) || (def.id === "m7" && landPilot.assisted));
     const stars = ok ? (assisted ? 1 : starsFor(time, def.par)) : 0;
     const newBest = ok ? save.submit(def.id, time, stars) : false;
     input.releaseLock();
@@ -509,7 +524,7 @@ function boot() {
       kills,
       newBest,
       hasNext: i >= 0 && i < MISSIONS.length - 1,
-      note: assisted ? "Autopilot-assisted dock: one star. Fly it yourself for three." : undefined,
+      note: assisted ? `Autopilot-assisted ${def.id === "m8" ? "dock" : "landing"}: one star. Fly it yourself for three.` : undefined,
     });
   }
 
@@ -585,7 +600,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { lazRcs, lazSim, eva, base, harbor, harborDock, dockPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
+      __saad: { lazRcs, lazSim, eva, base, harbor, harborDock, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -646,6 +661,16 @@ function boot() {
         out.textures = info.memory.textures;
         out.px = [renderer.domElement.width, renderer.domElement.height];
         return out;
+      },
+    });
+    // ?bench: __quality({ ratio, msaa, godRaysScale }) tries a render-quality combination live.
+    Object.assign(window, {
+      __quality: (q: { ratio?: number; msaa?: number; godRaysScale?: number }) => {
+        if (q.ratio !== undefined) {
+          renderer.setPixelRatio(q.ratio);
+          composer.setSize(innerWidth, innerHeight);
+        }
+        composer.setQuality(q);
       },
     });
     // ?bench: window.__ablate(name, on) switches one cost centre on/off, to find what the GPU time is spent on.
@@ -829,6 +854,21 @@ function boot() {
         hud.toast(harborDock.autopilot ? "Docking autopilot" : "Manual control", harborDock.autopilot ? "Flying the procedure · any input takes over" : "");
         audio.ui("click");
       }
+      // P (low over the Moon): the landing autopilot. Gear down, landing mode, onto the base pad.
+      if (active && vehicle === "lazarus" && !harborDock.engaged && !lazSim.landed && !eva.active && input.justPressed("KeyP")) {
+        const alt = craft.position.length() - moonShape.surfaceRadius(tmp.copy(craft.position).normalize());
+        if (landPilot.engaged) {
+          landPilot.set(false, lazRcs);
+          hud.toast("Manual control", "Autopilot off");
+        } else if (alt < 2900) {
+          ship.belly!.gearTarget = 1;
+          weapons.gearDown = true;
+          landPilot.set(true, lazRcs);
+          input.stick.x = input.stick.y = 0;
+          hud.toast("Landing autopilot", "Flying to Tranquility Base · any input takes over");
+        } else hud.toast("Landing autopilot", "Get below 3 km over the Moon first");
+        audio.ui("click");
+      }
       if (active && input.justPressed("KeyG")) {
         if (vehicle === "lazarus") {
           // Down and settled: G opens the ramp and you climb out. On foot, the EVA handles G.
@@ -864,6 +904,13 @@ function boot() {
             harborDock.setAutopilot(false);
             hud.toast("Manual control", "Autopilot off");
           } else dockPilot.step(harborDock, lazRcs);
+        }
+        if (landPilot.engaged) {
+          if (harborDock.engaged || lazSim.landed || lazMode !== "rcs") landPilot.set(false, lazRcs);
+          else if (DockAutopilot.override(input)) {
+            landPilot.set(false, lazRcs);
+            hud.toast("Manual control", "Autopilot off");
+          } else landPilot.step(lazSim, lazRcs, moonShape);
         }
       }
       craft.update(dt, controls);
@@ -1180,7 +1227,7 @@ function boot() {
             rcsFuel: rcs.rcsFuel,
             mainFuel: rcs.mainFuel,
             rollHold: rcs.rollHold,
-            autopilot: rcs === lazRcs && harborDock.engaged ? harborDock.autopilot : null,
+            autopilot: rcs !== lazRcs ? null : harborDock.engaged ? harborDock.autopilot : landPilot.engaged,
           }
         : null,
       readout: currentReadout(),
@@ -1193,7 +1240,7 @@ function boot() {
   // ---------------------------------------------------------------- context
   const KEYS: Record<string, KeyHint[]> = {
     flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "Camera"]],
-    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Hold hover"], ["P", "Fine control"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "Camera"]],
+    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "Camera"]],
     landed: [["G", "Climb out"], ["Space", "Lift off (hold)"], ["V", "Camera"]],
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"]],
     dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "Camera"]],
@@ -1218,10 +1265,13 @@ function boot() {
     } else if (lazSim.landed) {
       ctxState.keys = KEYS.landed;
       if (lazSim.settle > 1) ctxState.prompt = { key: "G", text: "Climb out onto the Moon" };
-    } else if (lazMode === "rcs") ctxState.keys = KEYS.lander;
+    } else if (lazMode === "rcs") {
+      ctxState.keys = KEYS.lander;
+      if (!landPilot.engaged && runner.def?.id === "m7") ctxState.prompt = { key: "P", text: "Landing autopilot" };
+    }
     else {
       ctxState.keys = KEYS.flight;
-      if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode" };
+      if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode  ·  P autopilot" };
       else if (harborDock.inEllipsoid && !harborDock.inKeepOut)
         ctxState.prompt = craft.speed > MAX_CLEARANCE_SPEED ? { key: "S", text: `Slow below ${MAX_CLEARANCE_SPEED} m/s to call Harbor` } : { key: "K", text: "Call Harbor for docking clearance" };
     }
