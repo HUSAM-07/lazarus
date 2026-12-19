@@ -9,6 +9,10 @@ import type { RangerModel } from "../ship/rangerModel";
 import { getStation } from "../world/station";
 import { AlignSpin, Capture, DockingSim, Despin, Rendezvous } from "./docking";
 import { Descent, LandingPad, LandingSim, Touchdown } from "./landing";
+import type { LunarBase } from "../world/lunarBase";
+import type { Eva } from "../eva/eva";
+import { ApproachBase, Egress, Ingress, LandOnBase, PlantFlag } from "./expedition";
+import { ClearanceHold, CorridorHold, HardDock, ReachHarbor, type HarborDock } from "./harborDock";
 
 /**
  * The campaign, as data. Each mission is a briefing plus a `build` function
@@ -23,6 +27,10 @@ export interface MissionEnv {
   events: StageEvents;
   /** The docking/landing craft (physics + model), for missions flown in it. */
   ranger: { craft: RcsFlight; model: RangerModel };
+  /** The Lazarus's own landing judge, Tranquility Base and the EVA. */
+  lazarus?: { sim: LandingSim; base: LunarBase; eva: Eva };
+  /** Harbor's docking procedure (it lives in the game: free flight has the station too). */
+  harbor?: { dock: HarborDock };
 }
 
 export interface Spawn {
@@ -279,6 +287,72 @@ export const MISSIONS: MissionDef[] = [
       return {
         stages: [new Descent("Fly to the landing pad", sim), new Touchdown("Touch down on the pad", sim)],
         spawn: { position, lookAt: position.clone().addScaledVector(toPad, 100), velocity: toPad.clone().multiplyScalar(22), up },
+      };
+    },
+  },
+  {
+    id: "m7",
+    code: "M-07",
+    title: "Magnificent Desolation",
+    brief:
+      "Take the Lazarus herself down to Tranquility Base. Gear down (L) puts her on the hover jets against real lunar gravity — she's heavy, so plan your stop. Land on the pad, climb out, plant the flag at the marked site, and walk back.",
+    objectives: ["Fly to Tranquility Base", "Land on the pad: gear down, < 2 m/s, level", "Climb out (G)", "Plant the flag at the marked site (F)", "Walk back and board (G)"],
+    par: 300,
+    combat: false,
+    build(env) {
+      const x = env.lazarus!;
+      const pad = x.base.pad;
+      // 1.1 km of arc downrange (the Moon is only 1.2 km in radius, so the
+      // base starts near the horizon), 700 m up, gliding in at 30 m/s.
+      const axis = new Vector3().crossVectors(pad.up, x.base.east).normalize();
+      const dir = pad.up.clone().applyAxisAngle(axis, 1100 / pad.center.length());
+      const position = dir.clone().multiplyScalar(pad.center.length() + 700);
+      const up = dir.clone();
+      env.debris.clearOrbitsNear([position, pad.center, position.clone().lerp(pad.center, 0.5)], 420);
+      const toPad = pad.center.clone().sub(position);
+      toPad.addScaledVector(up, -toPad.dot(up)).normalize();
+      const expedition = { ...x, events: env.events };
+      return {
+        stages: [
+          new ApproachBase("Fly to Tranquility Base · gear down (L) to land", expedition, 0, 5),
+          new LandOnBase("Land on the pad", expedition, 1, 5),
+          new Egress("Climb out onto the surface", expedition, 2, 5),
+          new PlantFlag("Plant the flag at the marked site", expedition, 3, 5),
+          new Ingress("Walk back and board the Lazarus", expedition, 4, 5),
+        ],
+        spawn: { position, lookAt: position.clone().addScaledVector(toPad, 100), velocity: toPad.clone().multiplyScalar(30), up },
+      };
+    },
+  },
+  {
+    id: "m8",
+    code: "M-08",
+    title: "Harbor",
+    brief:
+      "Harbor holds station between the Moon and the Earth. Dock the Lazarus by the book: call for clearance inside the approach ellipsoid (K), stop at Hold A, fly the 10° corridor under the range-rate limit, stop at Hold B, and touch at a walking pace. P hands the approach to the autopilot.",
+    objectives: [
+      "Fly into Harbor's approach ellipsoid",
+      "Call Harbor (K) and hold at 250 m until GO",
+      "Fly the corridor to the 30 m hold until GO",
+      "Dock: under 0.35 m/s, 0.5 m off axis, 4°",
+    ],
+    par: 420,
+    combat: false,
+    build(env) {
+      const dock = env.harbor!.dock;
+      const h = dock.harbor;
+      // 2.3 km out, 20° off the docking axis, nose on the station: just outside the ellipsoid.
+      const dir = dock.N.clone().applyAxisAngle(dock.U, (20 * Math.PI) / 180);
+      const position = h.root.position.clone().addScaledVector(dir, 2300);
+      env.debris.clearOrbitsNear([position, h.root.position, position.clone().lerp(h.root.position, 0.5)], 420);
+      return {
+        stages: [
+          new ReachHarbor("Fly into Harbor's approach ellipsoid", dock, 0, 4),
+          new ClearanceHold("Call Harbor (K) · hold at 250 m", dock, 1, 4),
+          new CorridorHold("Fly the corridor to the 30 m hold", dock, 2, 4),
+          new HardDock("Dock with Harbor", dock, 3, 4),
+        ],
+        spawn: { position, lookAt: h.root.position.clone(), up: dock.U.clone() },
       };
     },
   },

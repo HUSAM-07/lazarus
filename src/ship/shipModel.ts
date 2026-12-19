@@ -8,7 +8,6 @@ import {
   CylinderGeometry,
   DoubleSide,
   ExtrudeGeometry,
-  Float32BufferAttribute,
   Group,
   LatheGeometry,
   Mesh,
@@ -16,20 +15,23 @@ import {
   Object3D,
   PointLight,
   Shape,
+  SRGBColorSpace,
   Sprite,
   SpriteMaterial,
   TorusGeometry,
   Vector2,
-  Vector3,
   type Material,
   type MeshPhysicalMaterial,
   type Texture,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mulberry32 } from "../engine/noise";
+import { Kit, lathe, lerp, loft, makeFlashTexture, smooth } from "./parts";
 import { createShipMaterials } from "./hullMaterial";
 import { createExhaust } from "./exhaust";
 import { createMissileMesh } from "./missileMesh";
+import { createTurret, type Turret } from "./turret";
+import { createBellyHardware, type BellyHardware } from "./gear";
+import { createSuit, seatedPose, type Suit } from "../eva/suit";
 
 /**
  * The hero ship, modelled in code from the concept art (by Gabriel Björk
@@ -71,10 +73,14 @@ export interface ShipGuns {
  * point straight ahead.
  */
 export interface MissileRack {
-  /** The missile on each pylon, in firing order (alternating sides, inboard first). */
+  /** The missile in each cell, in firing order (alternating sides, inboard first). */
   slots: Object3D[];
   /** A new missile mesh for one in flight (shares geometry and materials). */
   create(): Group;
+  /** Command a cell's bay doors open or shut. */
+  setDoor(slot: number, open: boolean): void;
+  /** How far a cell's doors are open, 0..1. */
+  door(slot: number): number;
 }
 
 export interface ShipModel {
@@ -84,6 +90,14 @@ export interface ShipModel {
   rack?: MissileRack;
   /** Lazarus only: the painted hull, for panels torn off in collisions. */
   hullMaterial?: Material;
+  /** Lazarus only: dorsal and ventral gun turrets. */
+  turrets?: Turret[];
+  /** Lazarus only: landing legs and the boarding ramp. */
+  belly?: BellyHardware;
+  /** Lazarus only: the pilot (sits in the cockpit until they go outside). */
+  crew?: Suit;
+  /** Lazarus only: put the pilot back in the seat (after an EVA). */
+  seatCrew?(): void;
   /** Bounding sphere radius used as the ship's shadow-casting proxy. */
   shadowRadius: number;
   /** Everything the reflection camera must not photograph (the ship + plumes). */
@@ -93,75 +107,6 @@ export interface ShipModel {
 }
 
 // ---------------------------------------------------------------- geometry
-
-interface Section {
-  z: number;
-  /** half width, half height, corner chamfer, vertical offset */
-  a: number;
-  b: number;
-  c: number;
-  y?: number;
-}
-
-/**
- * Loft: skin a series of chamfered-rectangle cross-sections into one solid —
- * the bread and butter of hard-surface ship modelling. Non-indexed + per-face
- * normals gives crisp, flat panels that catch the light one facet at a time.
- */
-function loft(sections: Section[], vScale = 64): BufferGeometry {
-  const ring = (s: Section) => {
-    const { a, b, c } = s;
-    const y = s.y ?? 0;
-    // Counter-clockwise in XY so that, lofted toward +Z, faces point outward.
-    return [
-      [a, -b + c], [a, b - c], [a - c, b], [-a + c, b],
-      [-a, b - c], [-a, -b + c], [-a + c, -b], [a - c, -b],
-    ].map(([x, yy]) => [x, yy + y, s.z] as [number, number, number]);
-  };
-  const rings = sections.map(ring);
-  const n = 8;
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const push = (p: number[], u: number, v: number) => {
-    pos.push(p[0], p[1], p[2]);
-    uv.push(u, v);
-  };
-  for (let k = 0; k < rings.length - 1; k++) {
-    const r0 = rings[k], r1 = rings[k + 1];
-    const v0 = r0[0][2] / vScale, v1 = r1[0][2] / vScale;
-    for (let j = 0; j < n; j++) {
-      const j1 = (j + 1) % n;
-      const u0 = j / n, u1 = (j + 1) / n;
-      push(r0[j], u0, v0); push(r0[j1], u1, v0); push(r1[j1], u1, v1);
-      push(r0[j], u0, v0); push(r1[j1], u1, v1); push(r1[j], u0, v1);
-    }
-  }
-  // End caps (fans)
-  const cap = (r: number[][], front: boolean) => {
-    const cx = r.reduce((s, p) => s + p[0], 0) / n, cy = r.reduce((s, p) => s + p[1], 0) / n;
-    const c = [cx, cy, r[0][2]];
-    for (let j = 0; j < n; j++) {
-      const a = r[j], b = r[(j + 1) % n];
-      if (front) { push(c, 0.5, 0); push(b, 0.5, 0); push(a, 0.5, 0); }
-      else { push(c, 0.5, 1); push(a, 0.5, 1); push(b, 0.5, 1); }
-    }
-  };
-  cap(rings[0], true);
-  cap(rings[rings.length - 1], false);
-
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
-  geo.setAttribute("uv", new Float32BufferAttribute(uv, 2));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Turn a lathe profile (radius, length) into a body of revolution along +Z. */
-function lathe(profile: [number, number][], segments = 28) {
-  const geo = new LatheGeometry(profile.map(([r, l]) => new Vector2(r, l)), segments);
-  geo.rotateX(Math.PI / 2); // lathe axis +Y → +Z
-  return geo;
-}
 
 /**
  * A wing panel: a long slab with clipped corners. Planform in (span, chord):
@@ -197,69 +142,6 @@ function wingGeometry(length: number, rootChord: number, tipChord: number) {
   geo.computeVertexNormals();
   return geo;
 }
-
-function makeFlashTexture(): CanvasTexture {
-  const s = 128;
-  const c = document.createElement("canvas");
-  c.width = c.height = s;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.25, "rgba(255,200,140,0.7)");
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, s, s);
-  return new CanvasTexture(c);
-}
-
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/**
- * A bag of small parts that all share one material, baked into a single
- * mesh. The Lazarus is ~150 little boxes, pipes and fins; as separate meshes
- * that's ~150 draw calls, merged it's a handful, with identical pixels.
- */
-class Kit {
-  private parts: BufferGeometry[] = [];
-  private t = new Object3D();
-  /** Add `geo` placed at `pos`, rotated by Euler `rot` (radians, XYZ). */
-  add(geo: BufferGeometry, pos: [number, number, number], rot: [number, number, number] = [0, 0, 0]) {
-    this.t.position.set(...pos);
-    this.t.rotation.set(...rot);
-    this.t.updateMatrix();
-    this.parts.push(geo.applyMatrix4(this.t.matrix));
-    return this;
-  }
-  /** A rod (cylinder) from a to b. */
-  rod(a: [number, number, number], b: [number, number, number], r: number, sides = 8) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-    const len = Math.hypot(dx, dy, dz);
-    const geo = new CylinderGeometry(r, r, len, sides);
-    geo.translate(0, len / 2, 0);
-    // Point the cylinder's +Y along (dx, dy, dz).
-    this.t.position.set(...a);
-    this.t.quaternion.setFromUnitVectors(UP, this.dir.set(dx / len, dy / len, dz / len));
-    this.t.updateMatrix();
-    this.parts.push(geo.applyMatrix4(this.t.matrix));
-    this.t.quaternion.identity();
-    return this;
-  }
-  private dir = new Vector3();
-  bake(): BufferGeometry {
-    const out = mergeGeometries(this.parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-    for (const g of this.parts) g.dispose();
-    this.parts.length = 0;
-    return out;
-  }
-  get empty() {
-    return this.parts.length === 0;
-  }
-}
-const UP = new Vector3(0, 1, 0);
 
 /**
  * Wing hardware, in the wing's own frame (span +X, chord +Z, leading edge -Z):
@@ -302,16 +184,50 @@ const WINGS = [
 ] as const;
 
 const BLUE = new Color(0.35, 0.62, 1.0);
+/** The hull is modelled at 1:1 and built 20 % larger (64 m → 77 m long). */
+export const SHIP_SCALE = 1.2;
+
+/** Instrument displays: a dark glass panel with glowing cyan graphics. */
+function cockpitScreens(): CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#03070c";
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = "rgba(90,200,255,0.9)";
+  g.fillStyle = "rgba(90,200,255,0.9)";
+  g.lineWidth = 2;
+  for (let k = 0; k < 4; k++) {
+    const x = 8 + k * 126;
+    g.strokeRect(x, 8, 116, 112);
+    g.beginPath();
+    if (k === 0) g.arc(x + 58, 64, 40, 0, Math.PI * 2);
+    else if (k === 1) for (let i = 0; i < 9; i++) g.fillRect(x + 10 + i * 11, 110 - (20 + ((i * 37) % 70)), 7, 20 + ((i * 37) % 70));
+    else if (k === 2) {
+      g.moveTo(x + 6, 64);
+      for (let i = 0; i < 104; i += 4) g.lineTo(x + 6 + i, 64 + Math.sin(i * 0.15) * 30);
+    } else for (let i = 0; i < 6; i++) g.fillRect(x + 10, 18 + i * 16, 40 + ((i * 53) % 60), 8);
+    g.stroke();
+  }
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
 
 export function createShipModel(): ShipModel {
   const root = new Group();
   root.name = "ship";
+  // Everything below is modelled in the hull frame and scaled up as one.
+  const hullGroup = new Group();
+  hullGroup.scale.setScalar(SHIP_SCALE);
+  root.add(hullGroup);
   const mats = createShipMaterials();
-  const add = <T extends Object3D>(o: T, parent: Object3D = root) => {
+  const add = <T extends Object3D>(o: T, parent: Object3D = hullGroup) => {
     parent.add(o);
     return o;
   };
-  const mesh = (geo: BufferGeometry, mat: Material, parent: Object3D = root) => add(new Mesh(geo, mat), parent);
+  const mesh = (geo: BufferGeometry, mat: Material, parent: Object3D = hullGroup) => add(new Mesh(geo, mat), parent);
 
   // --- Fuselage: chunky faceted cockpit → narrow neck → body → tail
   mesh(
@@ -407,13 +323,15 @@ export function createShipModel(): ShipModel {
     ]),
     mats.glass,
   );
-  // White canopy frame: centre ridge + two hoops
-  const ridge = mesh(new BoxGeometry(0.35, 0.3, 17), mats.hull);
-  ridge.position.set(0, 6.0, -22.5);
-  ridge.rotation.x = -0.04;
-  for (const z of [-25, -19.5]) {
-    const hoop = mesh(new BoxGeometry(6.4, 0.35, 0.45), mats.hull);
-    hoop.position.set(0, 5.75, z);
+  // Canopy frame: slim dark struts that follow the glass (a centre spine and
+  // two hoops traced along the octagonal section), so the pilot shows between them.
+  const lip = 0.07;
+  const ridgePts: [number, number, number][] = [[0, 3.3, -31.2], [0, 5.06, -28], [0, 6.1, -23], [0, 6.3, -18], [0, 5.35, -15], [0, 4.35, -13.6]];
+  for (let i = 1; i < ridgePts.length; i++) metalKit.rod(ridgePts[i - 1], ridgePts[i], 0.09, 6);
+  for (const h of [{ z: -25, a: 2.68, b: 1.34, c: 1.08, y: 4.29 }, { z: -19.5, a: 2.86, b: 1.5, c: 1.2, y: 4.69 }]) {
+    const { a, b, c, y, z } = h;
+    const pts: [number, number, number][] = [[-a - lip, y, z], [-a - lip, y + b - c, z], [-a + c, y + b + lip, z], [a - c, y + b + lip, z], [a + lip, y + b - c, z], [a + lip, y, z]];
+    for (let i = 1; i < pts.length; i++) metalKit.rod(pts[i - 1], pts[i], 0.09, 6);
   }
   // Nose prongs (sensor antennae)
   for (const [x, len] of [[-0.6, 3.6], [0.55, 5]] as const) {
@@ -491,25 +409,69 @@ export function createShipModel(): ShipModel {
     }
   }
 
-  // --- Missile pylons under the upper wings: three a side.
+  // --- Missile cells under the upper wings: three a side. Each is an
+  // enclosed launch cell on a swing pylon with clamshell doors underneath:
+  // on the trigger they swing open, the ejector kicks the missile down
+  // through the gap, and they shut again behind it.
   const pivots: { pivot: Group; hinge: Group }[] = [];
   const bySide: Object3D[][] = [[], []];
+  const cellDoors: { left: Group; right: Group; open: number; target: number }[][] = [[], []];
+  const cellGeo = (() => {
+    const k = new Kit();
+    k.add(new BoxGeometry(1.9, 0.14, 7.6), [0, -0.38, 0]); // roof
+    for (const x of [-0.92, 0.92]) k.add(new BoxGeometry(0.12, 1.62, 7.6), [x, -1.12, 0]); // walls
+    k.add(new BoxGeometry(1.9, 1.7, 0.12), [0, -1.12, 3.8]); // aft bulkhead
+    // Faceted nose fairing in front of the cell.
+    k.add(loft([
+      { z: -5.2, a: 0.2, b: 0.2, c: 0.08, y: -1.0 },
+      { z: -3.8, a: 0.98, b: 0.86, c: 0.3, y: -1.12 },
+    ]), [0, 0, 0]);
+    return k.bake();
+  })();
+  const cellInner = (() => {
+    const k = new Kit();
+    k.add(new BoxGeometry(1.7, 0.04, 7.4), [0, -0.47, 0]);
+    for (const x of [-0.85, 0.85]) k.add(new BoxGeometry(0.03, 1.5, 7.4), [x, -1.12, 0]);
+    for (let z = -3; z <= 3; z += 1.5) k.add(new BoxGeometry(1.7, 0.1, 0.08), [0, -0.52, z]); // frames
+    k.add(new BoxGeometry(0.18, 0.22, 6.4), [0, -0.6, 0]); // launch rail
+    return k.bake();
+  })();
+  const doorGeo = new BoxGeometry(0.92, 0.1, 7.5);
+  doorGeo.translate(0.46, 0, 0);
   for (const w of wings) {
     if (w.spec !== WINGS[0]) continue;
     for (const span of [9.5, 15, 20.5]) {
       const pivot = add(new Group(), w.hinge);
       pivot.position.set(w.side * span, -0.5, 0.8);
-      const pylon = mesh(new BoxGeometry(0.24, 0.62, 3.2), mats.metal, pivot);
-      pylon.position.y = -0.3;
+      const pylon = mesh(new BoxGeometry(0.3, 0.5, 3.6), mats.metal, pivot);
+      pylon.position.y = -0.1;
+      mesh(cellGeo, mats.hull, pivot);
+      mesh(cellInner, mats.metal, pivot);
+      const left = add(new Group(), pivot);
+      left.position.set(-0.94, -1.98, 0);
+      mesh(doorGeo, mats.hull, left);
+      const right = add(new Group(), pivot);
+      right.position.set(0.94, -1.98, 0);
+      mesh(doorGeo, mats.hull, right).scale.x = -1;
       const missile = add(createMissileMesh(mats.hull, mats.metal), pivot);
-      missile.position.y = -0.98;
+      missile.position.y = -1.18;
       pivots.push({ pivot, hinge: w.hinge });
       bySide[w.side < 0 ? 0 : 1].push(missile);
+      cellDoors[w.side < 0 ? 0 : 1].push({ left, right, open: 0, target: 0 });
     }
   }
+  const doors = [0, 1, 2].flatMap((i) => [cellDoors[0][i], cellDoors[1][i]]);
   const rack: MissileRack = {
     slots: [0, 1, 2].flatMap((i) => [bySide[0][i], bySide[1][i]]),
-    create: () => createMissileMesh(mats.hull, mats.metal),
+    create: () => {
+      const m = createMissileMesh(mats.hull, mats.metal);
+      m.scale.setScalar(SHIP_SCALE);
+      return m;
+    },
+    setDoor(slot, open) {
+      doors[slot].target = open ? 1 : 0;
+    },
+    door: (slot) => doors[slot].open,
   };
 
   // --- Cannons along the cockpit flanks (the concept shows one firing from
@@ -549,6 +511,48 @@ export function createShipModel(): ShipModel {
     guns.push({ barrel, muzzle, flash, recoil: 0 });
   }
 
+  // --- Turrets: a dorsal twin on a raised pedestal behind the canopy (high
+  // enough to fire over it), and a ventral twin slung under the nose.
+  const turrets = [createTurret("dorsal", mats, flashTex), createTurret("ventral", mats, flashTex)];
+  turrets[0].root.position.set(0, 3.1, 0.6);
+  turrets[1].root.position.set(0, -2.1, -16);
+  hullGroup.add(turrets[0].root, turrets[1].root);
+
+  // --- Landing legs and the boarding ramp.
+  const belly = createBellyHardware(mats, SHIP_SCALE);
+  hullGroup.add(belly.group);
+
+  // --- Cockpit: seat, consoles and the pilot, seen through the canopy.
+  const SEAT = { y: 4.62, z: -22.4 };
+  const seatKit = new Kit();
+  seatKit.add(new BoxGeometry(0.75, 0.16, 0.7), [0, SEAT.y, SEAT.z]);
+  seatKit.add(new BoxGeometry(0.75, 0.95, 0.16), [0, SEAT.y + 0.5, SEAT.z + 0.38], [0.18, 0, 0]);
+  seatKit.add(new BoxGeometry(0.4, 0.3, 0.14), [0, SEAT.y + 1.08, SEAT.z + 0.52], [0.18, 0, 0]);
+  for (const side of [-1, 1]) {
+    seatKit.add(new BoxGeometry(0.12, 0.12, 0.6), [side * 0.42, SEAT.y + 0.32, SEAT.z]);
+    seatKit.add(new BoxGeometry(0.55, 0.5, 1.4), [side * 1.05, SEAT.y + 0.05, SEAT.z - 0.3], [0, 0, side * 0.3]); // side console
+  }
+  seatKit.add(new BoxGeometry(2.1, 0.55, 0.5), [0, SEAT.y + 0.35, SEAT.z - 1.35], [-0.5, 0, 0]); // main panel
+  mesh(seatKit.bake(), mats.metal);
+  const screenMat = new MeshBasicMaterial({ map: cockpitScreens(), color: new Color(1.6, 1.6, 1.6) });
+  const screens = mesh(new BoxGeometry(1.8, 0.4, 0.01), screenMat);
+  screens.position.set(0, SEAT.y + 0.42, SEAT.z - 1.2);
+  screens.rotation.x = -0.5;
+  for (const side of [-1, 1]) {
+    const side_ = mesh(new BoxGeometry(0.4, 0.01, 0.5), screenMat);
+    side_.position.set(side * 1.02, SEAT.y + 0.33, SEAT.z - 0.35);
+    side_.rotation.z = side * 0.3;
+  }
+  const crew = createSuit();
+  const seatCrew = () => {
+    seatedPose(crew);
+    root.add(crew.root);
+    crew.root.position.set(0, SEAT.y * SHIP_SCALE + 0.1 - crew.dims.pelvis, SEAT.z * SHIP_SCALE + 0.02);
+    crew.root.rotation.set(0, 0, 0);
+    crew.setLamps(0);
+  };
+  seatCrew();
+
   // --- Lights: strobe on the spine, cockpit glow
   const strobe = mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshBasicMaterial({ color: new Color(9, 9, 9) }));
   strobe.position.set(0, 4.5, 20);
@@ -557,7 +561,7 @@ export function createShipModel(): ShipModel {
   const beaconGeo = new BoxGeometry(0.34, 0.34, 0.34);
   const beacons = [mesh(beaconGeo, beaconMat), mesh(beaconGeo, beaconMat)];
   beacons[0].position.set(0.75, 7.7, 15.2);
-  beacons[1].position.set(0, -3.05, 6);
+  beacons[1].position.set(0, -2.95, 13);
 
   mesh(metalKit.bake(), mats.metal).name = "detail-metal";
   mesh(hullKit.bake(), mats.hull).name = "detail-hull";
@@ -566,6 +570,10 @@ export function createShipModel(): ShipModel {
   const coolColor = new Color(0.15, 0.04, 0.02);
   const hotColor = new Color(6, 1.6, 0.4);
   const shaded: MeshPhysicalMaterial[] = [mats.hull, mats.wing, mats.metal, mats.glass];
+  // See-through canopy: smoked, so the pilot and the lit consoles show.
+  mats.glass.transparent = true;
+  mats.glass.opacity = 0.55;
+  mats.glass.depthWrite = false;
 
   const shipGuns: ShipGuns = {
     muzzles: guns.map((g) => g.muzzle),
@@ -587,9 +595,14 @@ export function createShipModel(): ShipModel {
     guns: shipGuns,
     rack,
     hullMaterial: mats.hull,
-    shadowRadius: 15,
+    turrets,
+    belly,
+    crew,
+    seatCrew,
+    shadowRadius: 15 * SHIP_SCALE,
     hideFromReflections: [root],
     setEnvMap(tex, intensity = 1) {
+      crew.setEnvMap(tex);
       for (const m of shaded) {
         m.envMap = tex;
         m.envMapIntensity = m === mats.glass ? 2.4 * intensity : intensity;
@@ -608,6 +621,15 @@ export function createShipModel(): ShipModel {
 
       // Swing pylons: cancel the wing's sweep so missiles stay aligned with the hull.
       for (const p of pivots) p.pivot.quaternion.copy(p.hinge.quaternion).invert();
+      // Bay doors: ~0.3 s to swing open, a touch slower to shut.
+      for (const d of doors) {
+        d.open += Math.sign(d.target - d.open) * Math.min(Math.abs(d.target - d.open), dt * (d.target > d.open ? 3.4 : 2.4));
+        const a = smooth(0, 1, d.open) * 1.9;
+        d.left.rotation.z = -a;
+        d.right.rotation.z = a;
+      }
+      for (const t of turrets) t.update(dt);
+      belly.update(dt);
 
       // Thrust vectoring: nozzles gimbal with the stick.
       const k = 1 - Math.exp(-8 * dt);

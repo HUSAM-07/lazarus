@@ -21,9 +21,11 @@ const RIGS: Record<"lazarus" | "ranger" | "lander", View[]> = {
   // Looking at a point well above the ship's nose puts the ship in the lower
   // third of the screen, leaving the view ahead clear.
   lazarus: [
-    { offset: new Vector3(0, 21, 92), look: new Vector3(0, 22, -150), label: "Chase" },
-    { offset: new Vector3(-60, 34, 160), look: new Vector3(0, 14, -60), label: "Wide" },
-    { offset: new Vector3(0, 10, 56), look: new Vector3(0, 11, -160), label: "Close" },
+    { offset: new Vector3(0, 24, 106), look: new Vector3(0, 25, -170), label: "Chase" },
+    { offset: new Vector3(-70, 38, 184), look: new Vector3(0, 16, -70), label: "Wide" },
+    { offset: new Vector3(0, 11.5, 64), look: new Vector3(0, 12.5, -180), label: "Close" },
+    // Under the hull: watch the ventral turret and the gear work.
+    { offset: new Vector3(26, -17, 62), look: new Vector3(0, -6, -40), label: "Belly" },
   ],
   // The Ranger is a third the size. Its third view is the docking camera:
   // bolted to the collar, looking straight down the probe — the view you

@@ -60,6 +60,25 @@ export const RANGER_SPEC: RcsSpec = {
   mainBudget: 90,
 };
 
+/**
+ * The Lazarus on RCS: ~3× the Ranger's size, so gentler jets and slower
+ * turns. Hover jets give 4.4 m/s² against the Moon's 1.62 (T/W ≈ 2.7, like
+ * the Apollo LM's descent stage near empty); the main engine is the cruise drive.
+ */
+export const LAZARUS_SPEC: RcsSpec = {
+  radius: 26,
+  rcsLateral: 2.2,
+  rcsUp: 4.4,
+  rcsDown: 2.0,
+  rcsAxial: 2.8,
+  main: 28,
+  angAccel: new Vector3(0.55, 0.5, 0.8),
+  maxRate: new Vector3(0.4, 0.36, 0),
+  rollDial: 0.3,
+  rcsBudget: 700,
+  mainBudget: 160,
+};
+
 export type SasMode = "rate" | "free";
 
 const clamp = (v: number, a: number) => Math.max(-a, Math.min(a, v));
@@ -87,6 +106,13 @@ export class RcsFlight implements Craft {
   /** Docked: physics paused, the pose is driven by whatever we're latched to. */
   locked = false;
   braking = false;
+  /**
+   * Horizon hold (landing): in RATE mode, with the stick centred, the flight
+   * computer pitches and rolls the hull level with the local horizon. On a
+   * 1.2 km moon the vertical swings 48° per kilometre flown, so an
+   * inertially-held attitude would tip you over by the time you arrive.
+   */
+  levelHold = false;
 
   /** This frame's thruster commands, -1..1 per local axis — for jet FX, sound and the docked stack. */
   readonly rcsLinear = new Vector3();
@@ -96,6 +122,15 @@ export class RcsFlight implements Craft {
   gravity: ((pos: Vector3, out: Vector3) => Vector3) | null = null;
   /** Optional reference velocity for the brake (station drift, or zero for the ground). */
   reference: ((out: Vector3) => Vector3) | null = null;
+  /**
+   * Autopilot: when set, it flies instead of the pilot. `rate` is the body
+   * rate wanted (rad/s: pitch, yaw, roll), held by the same rate loop the SAS
+   * uses; `lin` is the translation command per body axis (-1..1, analog, so
+   * the computer can feather the jets the way the pilot's keys can't).
+   */
+  auto: { lin: Vector3; rate: Vector3 } | null = null;
+  /** The key that toggles fine control (null: something else owns it, e.g. the docking autopilot). */
+  precisionKey: string | null = "KeyP";
 
   private tmpV = new Vector3();
   private tmpV2 = new Vector3();
@@ -144,7 +179,7 @@ export class RcsFlight implements Craft {
     const s = this.spec;
     const fine = this.precision ? 0.25 : 1;
     if (input.justPressed("KeyT")) this.sas = this.sas === "rate" ? "free" : "rate";
-    if (input.justPressed("KeyP")) this.precision = !this.precision;
+    if (this.precisionKey && input.justPressed(this.precisionKey)) this.precision = !this.precision;
     if (input.justPressed("KeyZ")) this.rollHold = 0;
 
     // ---------------------------------------------------------- rotation
@@ -164,8 +199,15 @@ export class RcsFlight implements Craft {
       this.rollHold += roll * s.rollDial * fine * dt;
       // Rate controller: accelerate toward the target rate, saturating at the jets' authority.
       const k = 5;
+      let pitchRate = pitch * s.maxRate.x * fine;
+      if (this.levelHold) {
+        // Local vertical in the body frame: its z part is the pitch error, x the roll error.
+        const upB = this.tmpV.copy(this.position).normalize().applyQuaternion(this.invQ.copy(this.quaternion).invert());
+        if (Math.abs(pitch) < 0.05) pitchRate = clamp(upB.z * 1.1, s.maxRate.x);
+        if (roll === 0) this.rollHold = clamp(-upB.x * 1.1, 0.3);
+      }
       cmd.set(
-        clamp((pitch * s.maxRate.x * fine - this.angular.x) * k / s.angAccel.x, 1),
+        clamp((pitchRate - this.angular.x) * k / s.angAccel.x, 1),
         clamp((yaw * s.maxRate.y * fine - this.angular.y) * k / s.angAccel.y, 1),
         clamp((this.rollHold - this.angular.z) * k / s.angAccel.z, 1),
       );
@@ -197,7 +239,21 @@ export class RcsFlight implements Craft {
     }
     if (!haveRcs) lin.set(0, 0, 0);
 
-    const mainOn = input.down("ShiftLeft", "ShiftRight") && fwd > 0 && this.mainFuel > 0 && !this.locked;
+    // The autopilot replaces everything above: rate loop on its rates, its jets as commanded.
+    const auto = this.auto;
+    if (auto && haveRcs) {
+      const k = 5;
+      cmd.set(
+        clamp((auto.rate.x - this.angular.x) * k / s.angAccel.x, 1),
+        clamp((auto.rate.y - this.angular.y) * k / s.angAccel.y, 1),
+        clamp((auto.rate.z - this.angular.z) * k / s.angAccel.z, 1),
+      );
+      this.rollHold = auto.rate.z;
+      lin.set(clamp(auto.lin.x, 1), clamp(auto.lin.y, 1), clamp(auto.lin.z, 1));
+      this.braking = false;
+    }
+
+    const mainOn = !auto && input.down("ShiftLeft", "ShiftRight") && fwd > 0 && this.mainFuel > 0 && !this.locked;
     this.boosting = mainOn;
     this.throttle += ((mainOn ? 1 : lin.lengthSq() > 0 ? 0.12 : 0) - this.throttle) * (1 - Math.exp(-6 * dt));
 

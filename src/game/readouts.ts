@@ -26,6 +26,19 @@ export interface DockReadout {
   docked: boolean;
   /** Seconds until the hub's orbit decays into the debris (Infinity if stable). */
   decay: number;
+  /**
+   * Harbor (the Lazarus at the ISS-class station): there is no spin to match,
+   * so the Spin Δ row shows the ship's total turn rate and Clocking its roll
+   * error; this adds the procedure's state (hold points, GO / wave-off).
+   */
+  harbor?: {
+    /** Short status for the panel ("Hold A · 250 m", "GO for capture", "Wave off"…). */
+    status: string;
+    tone: "go" | "hold" | "wave";
+    /** The range-rate limit at this range (m/s). */
+    limit: number;
+    autopilot: boolean;
+  };
 }
 
 export interface LandReadout {

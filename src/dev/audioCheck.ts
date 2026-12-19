@@ -26,7 +26,8 @@ const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 
 function baseFrame(): SoundFrame {
   return {
-    dt: 1 / 30, mode: "flying", active: true, vehicle: "lazarus", throttle: 0, boosting: false, manoeuvre: 0,
+    dt: 1 / 30, mode: "flying", active: true, vehicle: "lazarus",
+    rcs: false, throttle: 0, boosting: false, manoeuvre: 0,
     rcsLinear: v(), rcsAngular: v(), turnRate: 0, rcsFuel: 1, mainFuel: 1, gear: 0, gearTarget: 0,
     deploy: 1, overheated: false, hull: 100, nearest: Infinity, speed: 0, mission: true,
   };
@@ -51,7 +52,7 @@ const SCENARIOS: Scenario[] = [
   { name: "objective chimes 0..5, success", seconds: 4, volumes: SFX_ONLY,
     step: (s, t) => { for (let i = 0; i < 6; i++) if (near(t, i * 0.3)) s.chime(i); if (near(t, 2)) s.success(); } },
   { name: "lasers ×8 (alternating guns)", seconds: 1.6, volumes: SFX_ONLY,
-    step: (s, t) => { for (let i = 0; i < 8; i++) if (near(t, i * 0.12)) s.laser(); } },
+    step: (s, t) => { for (let i = 0; i < 8; i++) if (near(t, i * 0.12)) s.cannon(); } },
   { name: "rock explosion: 60 m right, then 900 m", seconds: 4.5, volumes: SFX_ONLY,
     step: (s, t) => { if (near(t, 0)) s.explosion(v(60, 0, -20)); if (near(t, 2.2)) s.explosion(v(-200, 0, -880)); } },
   { name: "hull impacts 8, 20, 45 m/s", seconds: 4, volumes: SFX_ONLY,
@@ -88,7 +89,7 @@ const SCENARIOS: Scenario[] = [
     start: (s) => s.explosion(v(10, 0, -30)),
     step: (s, t, f) => {
       f.throttle = 1; f.boosting = true;
-      if (Math.round(t * 30) % 3 === 0) s.laser();
+      if (Math.round(t * 30) % 3 === 0) s.cannon();
       if (near(t, 1)) s.impact(45);
       if (near(t, 1.05)) s.explosion(v(-5, 0, -10));
       if (near(t, 2.5)) s.event("capture");

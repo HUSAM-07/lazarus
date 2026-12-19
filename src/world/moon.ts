@@ -10,6 +10,14 @@ import { mulberry32, Simplex3 } from "../engine/noise";
 import { WORLD } from "../config";
 import { createRockMaterial, type RockMaterial } from "./rockMaterial";
 
+/** A graded landing zone: terrain blended to one level height inside a circle. */
+interface Flat {
+  dir: Vector3;
+  cosIn: number;
+  cosOut: number;
+  height: number;
+}
+
 interface Crater {
   center: Vector3;
   /** angular radius in radians */
@@ -33,6 +41,7 @@ export class MoonShape {
   private noise = new Simplex3(WORLD.seed);
   private crackNoise = new Simplex3(WORLD.seed + 7);
   private craters: Crater[] = [];
+  private flats: Flat[] = [];
 
   constructor() {
     const rand = mulberry32(WORLD.seed);
@@ -48,6 +57,16 @@ export class MoonShape {
         depth: radius * this.radius * (0.18 + rand() * 0.1),
       });
     }
+    // Tranquility Base: 100 m of graded ground (Artemis landing zones are
+    // 100 × 100 m under 10° of slope), easing back into raw terrain by 180 m.
+    this.addFlat(WORLD.baseDirection, 100, 180);
+  }
+
+  /** Level the ground within `inner` metres of `dir`, blending out to `outer`. */
+  private addFlat(dir: Vector3, inner: number, outer: number) {
+    const d = dir.clone().normalize();
+    const height = this.sample(d, { height: 0, glow: 0, mare: 0 }).height;
+    this.flats.push({ dir: d, cosIn: Math.cos(inner / this.radius), cosOut: Math.cos(outer / this.radius), height });
   }
 
   /** Returns height offset (meters) and molten glow (0..1) for a unit direction. */
@@ -94,6 +113,15 @@ export class MoonShape {
     if (crackLine > 0) {
       h -= crackLine * 14;
       glow = Math.max(glow, crackLine * 0.85);
+    }
+
+    for (const f of this.flats) {
+      const cosA = dir.dot(f.dir);
+      if (cosA <= f.cosOut) continue;
+      const t = Math.min(1, (cosA - f.cosOut) / (f.cosIn - f.cosOut));
+      const k = t * t * (3 - 2 * t);
+      h += (f.height - h) * k;
+      glow *= 1 - k;
     }
 
     out.height = h;

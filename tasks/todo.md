@@ -166,3 +166,76 @@ suspects (draw calls, CPU, allocations) were already under 1 ms.
   The v0.6 table above was recorded under different GPU conditions, so compare only side-by-side runs.
 - Lesson: a regression table needs a same-session baseline. Re-running v0.6 from a worktree turned an apparent 2× slowdown into no change.
 - Lesson: anything big and close to a reflection probe (smoke) poisons every reflective surface; keep transient effects out of the probe.
+
+## v0.8 (2026-12-19): turrets, landing gear, EVA astronaut, lunar base, Harbor station docking
+
+Request: nimble/impactful guns; missile bay doors that open; bigger, more detailed ship
+with visible ventral guns, a new dorsal turret, a pilot in the cockpit and separately
+engageable gun groups; landing legs and a lunar landing pad mission; an astronaut who
+gets out, walks and jumps in real lunar gravity, plants a flag and boards again
+(context key hints, "G to board" near the hatch); an ISS-like station in free flight
+with a real docking procedure (hard) and an opt-in docking autopilot.
+
+- [ ] Research brief (subagent): lunar gait numbers, suit anatomy (A7L / AxEMU),
+      flag, ISS approach ellipsoid / KOS / corridor / range-rate rules, glideslope
+      autopilot law, LM touchdown limits, gunfire sound layering
+- [ ] Guns: layered "nimble" cannon voice (crack + body + sub + tail, pitch jitter),
+      turret voice, bigger muzzle flash + tracer, hit flash, recoil micro-shake
+- [ ] Ship ×1.2: dorsal + ventral twin turrets (independent aim), weapon groups
+      1 nose / 2 turrets / 3 linked; turrets track the seeker lock or the reticle
+- [ ] Missile cells with clamshell bay doors: open → eject → close; reload into the cell
+- [ ] Landing gear (4 legs, bay doors, oleo struts, levelling feet) on L; boarding ramp
+- [ ] Cockpit: see-through canopy, seat, lit consoles, seated pilot (same suit model)
+- [ ] Lazarus landing mode: gear down = real lunar gravity (1.62), precision thrust,
+      touchdown judged on the feet (generalised LandingSim), lift-off again
+- [ ] Lunar base: large pad, lights, beacon, flag site, crates/mast for scale
+- [ ] Astronaut: articulated suit model, character controller on the sphere
+      (terrain + deck + ramp), friction-limited acceleration, walk/lope/jump gaits,
+      procedural animation, ballistic dust, footprints, flag planting, board/exit
+- [ ] EVA camera (mouse orbit, local-vertical up) + EVA HUD (suit telemetry, hints,
+      proximity prompts) + context key-hint panel for every mode
+- [x] Harbor station (ISS-like, ×3 scale): truss, arrays tracking the sun, modules,
+      radiators, arm, docking port with centreline target and approach lights
+- [x] Docking procedure: clearance (K) in the approach ellipsoid, hold points,
+      corridor cone, KOS, range-rate limits, capture/latch, undock; precision RCS mode
+- [x] Docking autopilot (opt-in, P): attitude alignment + glideslope PD; any stick input
+      disengages
+- [x] Missions M-07 (land, EVA, plant flag, board) and M-08 (dock with Harbor);
+      free flight has both the base and the station
+- [ ] Sounds: suit breathing, footfalls through the boots, Quindar beeps on comms,
+      gear servo/locks, bay doors, docking latches
+- [ ] Verify: tsc, screenshots of each feature, scripted EVA + landing + docking runs,
+      bench vs v0.7, deploy
+
+### Review: Harbor and docking (2026-12-19)
+
+Finished by the hand-off session: station in the world, the docking procedure, the autopilot, M-08.
+
+- `src/game/harborDock.ts` (new): `HarborDock` is the procedure. It covers the clearance request (K) inside the approach ellipsoid,
+  Hold A at 250 m, then GO, the keep-out sphere, the 10° corridor and the range-rate rule (≤ 2 %/s, floor 0.3 m/s).
+  It then handles Hold B at 30 m and GO, and IDSS-style contact limits (0.02–0.35 m/s, 0.5 m, 4°, roll 5°, rates 0.6°/s).
+  After capture come soft capture, a 4 s ring pull-in and hard dock; K undocks.
+  Breaking a rule for 2 s waves you off back to Hold A. Hull collisions are tested against the station's capsules in any flight mode.
+- `DockAutopilot` (P while docking) holds attitude with a quaternion-error P law on the SAS rate loop. Far out, it flies to Hold A
+  on a √(2ad) profile, detouring round the keep-out sphere. On the axis, it runs a velocity loop per port axis, closing at 80 % of the
+  range-rate rule, and only while lined up. Any stick or key input hands control back.
+- `RcsFlight.auto` takes analog jet commands, so the computer feathers the jets instead of chattering. `precisionKey` frees up P.
+- Harbor won't clear a ship faster than 20 m/s. Found by the first scripted run: it arrived at 104 m/s, got cleared,
+  and hit the station at 52 m/s because RCS can't stop that in the space available.
+- Model bug fixed: both pressurised adapters (PMA-1 and PMA-2) were rotated twice (`lathe()` already runs along +Z) and pointed
+  straight down, leaving the docking port floating about 10 m off the station.
+- HUD: in Harbor mode the dock panel shows Rates and Roll in place of Spin Δ and Clocking, plus a procedure line (Hold A / GO / wave off).
+  The flight-computer tag reads Auto P. The context legend and prompts cover call Harbor, autopilot and undock.
+
+Verification
+- M-08 scripted with the in-game autopilot: the script presses only W, S, K and P. It hard-docks at 422 s game time, with no wave-offs,
+  hull 100 % and 3.5 % RCS used. Contact was at 0.08 m/s, 0.00 m off axis, 0.0°. Run twice, same result.
+- 17/17 scenario tests: clearance refused above 20 m/s; clearance granted and docking mode on; keep-out entry without a GO waves off;
+  re-cleared at Hold A; GO for approach after the hold; closing too fast waves off; leaving the corridor waves off; contact without
+  a GO bounces; GO for capture; 0.8 m/s contact bounces; 1.2 m off-axis contact bounces; a good contact captures and hard-docks;
+  the full procedure works in free flight; K undocks; clear of Harbor returns to flight assist; ramming the truss crashes.
+- Regressions: M-05 (Ranger docking) completes in 233.6 s and M-06 in 158 s, the same as before. M-07, M-01 and free flight run with no errors.
+- `tsc` clean. Production build: 278 kB app + 675 kB vendor (95 + 166 kB gzip), with no dev tools in the bundle.
+- Known: entering docking mode costs one ~70 ms frame (CPU/layout, not shaders; the program count doesn't change).
+- Not verified by this session: the other v0.8 items above (guns, turrets, bay doors, gear, cockpit, landing mode,
+  lunar base, EVA, suit sounds) beyond a no-error smoke run of M-07. The scripted EVA/landing runs and the bench against v0.7 are still to do.

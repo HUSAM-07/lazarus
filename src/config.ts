@@ -17,13 +17,19 @@ export const WORLD = {
   cameraFar: 450000,
   /** The side of the moon that was blown out — faces the player at spawn. */
   biteDirection: new Vector3(0.35, 0.25, 1).normalize(),
+  /**
+   * Tranquility Base, the Lazarus's landing site: on the far side from the
+   * bite, with the sun ~29° up (long shadows, like the Apollo landings) and
+   * the Earth ~38° above the horizon.
+   */
+  baseDirection: new Vector3(0.05, 0.8, -0.6).normalize(),
   seed: 1337,
 };
 
 export const SHIP = {
-  radius: 22, // collision sphere
+  radius: 26, // collision sphere (the hull is built at 1.2× scale)
   /** Half-size of the hull's box (wingspan, height, length) in metres: where a hit lands, for spin. */
-  halfExtents: new Vector3(21, 6, 18),
+  halfExtents: new Vector3(25, 7.2, 21.6),
   spawn: new Vector3(260, 240, 4300),
   thrust: 90, // m/s² forward
   boostMultiplier: 3.2,

@@ -11,6 +11,8 @@ export class Input {
   private pressed = new Set<string>();
   /** Virtual stick position, each axis in [-1, 1]. */
   stick = { x: 0, y: 0 };
+  /** Raw mouse travel this frame (radians at sensitivity 1): for free-look cameras. */
+  look = { x: 0, y: 0 };
   locked = false;
   /** Left mouse button held (only counts while the pointer is locked). */
   fireHeld = false;
@@ -48,6 +50,8 @@ export class Input {
     });
     addEventListener("mousemove", (e) => {
       if (!this.locked) return;
+      this.look.x += e.movementX * 0.0024 * this.sensitivity;
+      this.look.y += e.movementY * 0.0024 * this.sensitivity * (this.invertY ? -1 : 1);
       const scale = this.sensitivity / (Math.min(innerWidth, innerHeight) * 0.3);
       this.stick.x += e.movementX * scale;
       this.stick.y += e.movementY * scale * (this.invertY ? -1 : 1);
@@ -61,7 +65,15 @@ export class Input {
 
   /** Dev/testing: mark keys as held, as if pressed on the keyboard. */
   press(...codes: string[]) {
-    for (const c of codes) this.keys.add(c);
+    for (const c of codes) {
+      if (!this.keys.has(c)) this.pressed.add(c);
+      this.keys.add(c);
+    }
+  }
+
+  /** Dev/testing: let go of keys marked with `press`. */
+  release(...codes: string[]) {
+    for (const c of codes) this.keys.delete(c);
   }
 
   requestLock() {
@@ -87,6 +99,7 @@ export class Input {
   /** Call at the end of every frame. */
   endFrame(dt: number) {
     this.pressed.clear();
+    this.look.x = this.look.y = 0;
     // Gently re-centre the stick so the ship doesn't keep turning forever
     // once you stop moving the mouse... but slowly enough to hold a turn.
     const decay = Math.exp(-dt * 0.6);

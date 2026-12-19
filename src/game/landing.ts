@@ -11,7 +11,6 @@ import {
   Vector3,
 } from "three";
 import { weathered } from "../ship/hullMaterial";
-import type { RangerModel } from "../ship/rangerModel";
 import type { RcsFlight } from "../ship/rcsFlight";
 import type { MoonShape } from "../world/moon";
 import type { Stage, StageContext, StageEvents } from "./objectives";
@@ -32,6 +31,30 @@ export const TOUCHDOWN = { vs: 2.0, hs: 1.2, tilt: 10 };
 const CRASH = { vs: 5, tilt: 25 };
 export const PAD_RADIUS = 30;
 const DEG = 180 / Math.PI;
+
+/** What the landing judge needs from a craft's model: where the feet are and the gear state. */
+export interface LanderModel {
+  /** Foot pads in the craft's own frame (gear down). */
+  readonly feet: Vector3[];
+  /** 0 = up, 1 = down and locked. */
+  gear: number;
+  gearTarget: number;
+}
+
+export interface LandingOptions {
+  /** Surface gravity (m/s²). */
+  g?: number;
+  /** The hull's lowest point (craft frame, y) for a gear-up contact. */
+  bellyY?: number;
+  /** How far inside the pad's rim the craft's centre must be to count as on it (m). */
+  padMargin?: number;
+  /** A gentle touchdown on bare ground also counts as landed. */
+  anywhere?: boolean;
+  /** Lift (Space) on the ground takes off again. */
+  liftOff?: boolean;
+  /** Keep the hull level with the local horizon when the stick is centred. */
+  levelHold?: boolean;
+}
 
 function padTexture() {
   const c = document.createElement("canvas");
@@ -72,17 +95,25 @@ function padTexture() {
   return t;
 }
 
+const AMBER = new Color(4, 2.4, 0.4);
+const GREEN = new Color(0.4, 4, 0.8);
+
 /** A landing platform on stilts, levelled on uneven ground, with edge lights and a beacon. */
 export class LandingPad {
   readonly root = new Group();
   /** World centre of the deck surface and its normal (local vertical). */
   readonly center = new Vector3();
   readonly up = new Vector3();
+  readonly radius: number;
   private lights: Mesh[] = [];
   private beacon: Mesh;
   private beaconMat: MeshBasicMaterial;
+  private lampMat!: MeshBasicMaterial;
+  private wasLanded = false;
 
-  constructor(moon: MoonShape, dir: Vector3) {
+  /** `clearance`: deck height above the highest ground under it (m). */
+  constructor(moon: MoonShape, dir: Vector3, { radius = PAD_RADIUS, clearance = 4 } = {}) {
+    const PAD_RADIUS = (this.radius = radius);
     this.up.copy(dir).normalize();
     // Find the highest ground under the deck so no stilt pokes through it.
     const tangent = new Vector3(0, 1, 0).cross(this.up).normalize();
@@ -99,7 +130,7 @@ export class LandingPad {
         low = Math.min(low, h);
       }
     }
-    const deckR = top + 4;
+    const deckR = top + clearance;
     this.center.copy(this.up).multiplyScalar(deckR);
     this.root.position.copy(this.center);
     this.root.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), this.up);
@@ -121,7 +152,7 @@ export class LandingPad {
       this.root.add(leg);
     }
     const lampGeo = new SphereGeometry(0.45, 8, 6);
-    const lampMat = new MeshBasicMaterial({ color: new Color(4, 2.4, 0.4), toneMapped: false });
+    const lampMat = (this.lampMat = new MeshBasicMaterial({ color: AMBER.clone(), toneMapped: false }));
     for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2;
       const m = new Mesh(lampGeo, lampMat);
@@ -140,11 +171,13 @@ export class LandingPad {
   }
 
   update(time: number, landed: boolean) {
+    this.beacon.visible = time % 1.5 < 0.5;
+    if (landed && this.wasLanded) return;
+    this.wasLanded = landed;
     // Chasing lights spiral inward; all steady green once landed.
     const step = Math.floor(time * 12);
     this.lights.forEach((m, i) => (m.visible = landed || (i + step) % 4 === 0));
-    if (landed) for (const m of this.lights) (m.material as MeshBasicMaterial).color.setRGB(0.4, 4, 0.8);
-    this.beacon.visible = time % 1.5 < 0.5;
+    this.lampMat.color.copy(landed ? GREEN : AMBER);
   }
 
   /** Is the world point over the deck (horizontal distance, metres)? */
@@ -166,6 +199,8 @@ export class LandingPad {
 export class LandingSim {
   landed = false;
   settle = 0;
+  /** The craft's centre is over the pad deck (as judged at touchdown). */
+  onPad = false;
   readonly read: LandReadout = {
     kind: "land",
     alt: 0,
@@ -181,29 +216,52 @@ export class LandingSim {
   private lastTime = -1;
   private cooldown = 0;
   private foot = new Vector3();
+  private get belly() {
+    return (this._belly ??= [new Vector3(0, this.opts.bellyY, 0)]);
+  }
+  private _belly?: Vector3[];
   private up = new Vector3();
   private tmp = new Vector3();
   private uprightQ = new Quaternion();
+  private lift = 0;
+  private readonly opts: Required<LandingOptions>;
 
   constructor(
     readonly moon: MoonShape,
     readonly pad: LandingPad,
     readonly craft: RcsFlight,
-    readonly model: RangerModel,
+    readonly model: LanderModel,
     readonly events: StageEvents,
+    options: LandingOptions = {},
   ) {
-    craft.gravity = (pos, out) => {
+    this.opts = { g: LUNAR_G, bellyY: -1.6, padMargin: 4, anywhere: false, liftOff: false, levelHold: false, ...options };
+    this.bind();
+  }
+
+  /** Point the craft's gravity and brake reference at this Moon (again). */
+  bind() {
+    const g0 = this.opts.g;
+    const R = this.moon.radius;
+    this.craft.gravity = (pos, out) => {
       const r = pos.length();
-      const g = LUNAR_G * (moon.radius / r) ** 2;
+      const g = g0 * (R / r) ** 2;
       return out.copy(pos).multiplyScalar(-g / r);
     };
     // B brakes to a hover (zero velocity relative to the ground).
-    craft.reference = (out) => out.set(0, 0, 0);
+    this.craft.reference = (out) => out.set(0, 0, 0);
+    this.craft.levelHold = this.opts.levelHold;
+  }
+
+  /** Back to airborne (a new mission). */
+  reset() {
+    this.landed = this.read.landed = this.onPad = false;
+    this.settle = this.lift = 0;
+    this.craft.locked = false;
   }
 
   /** Ground radius under a world point: the deck if over it, else terrain. */
   private groundAt(p: Vector3, up: Vector3) {
-    const overPad = this.pad.horizontalDistance(p) <= PAD_RADIUS;
+    const overPad = this.pad.horizontalDistance(p) <= this.pad.radius;
     const terrain = this.moon.surfaceRadius(this.tmp.copy(p).normalize());
     if (overPad) {
       // Distance along the local vertical from the deck plane.
@@ -223,7 +281,7 @@ export class LandingSim {
 
     const up = this.up.copy(craft.position).normalize();
     // Lowest foot (gear down) or the belly (gear up).
-    const feet = model.gear > 0.5 ? model.feet : [new Vector3(0, -1.6, 0)];
+    const feet = model.gear > 0.5 ? model.feet : this.belly;
     let minH = Infinity;
     let onPad = false;
     for (const f of feet) {
@@ -248,11 +306,22 @@ export class LandingSim {
       hs: read.hs <= TOUCHDOWN.hs,
       tilt: read.tilt <= TOUCHDOWN.tilt,
       gear: model.gear > 0.95,
-      pad: read.dist <= PAD_RADIUS - 4,
+      pad: read.dist <= this.pad.radius - this.opts.padMargin,
     };
 
     if (this.landed) {
       this.settle += dt;
+      // Lift-off: hold the hover jets (Space) for a moment and she unsticks.
+      this.lift = craft.liftInput > 0 && this.opts.liftOff ? this.lift + dt : 0;
+      if (this.lift > 0.35) {
+        this.landed = read.landed = false;
+        this.settle = 0;
+        craft.locked = false;
+        craft.velocity.copy(up).multiplyScalar(1.2);
+        craft.position.addScaledVector(up, 0.3);
+        this.events.toast?.("Lift-off", "Hover jets", false);
+        return;
+      }
       // Settle upright onto the deck: keep the heading, level the hull.
       const fwd = craft.forward(this.tmp).addScaledVector(up, -craft.forward(new Vector3()).dot(up)).normalize();
       const save = craft.quaternion.clone();
@@ -277,15 +346,18 @@ export class LandingSim {
       return;
     }
     craft.position.addScaledVector(up, -minH);
-    const ok = read.checks.vs && read.checks.hs && read.checks.tilt && onPad && read.checks.gear;
+    const padOk = onPad && read.checks.pad;
+    const ok = read.checks.vs && read.checks.hs && read.checks.tilt && read.checks.gear && (padOk || this.opts.anywhere);
     if (ok) {
       this.landed = true;
+      this.onPad = padOk;
+      this.lift = 0;
       read.landed = true;
       craft.locked = true;
       craft.velocity.set(0, 0, 0);
       this.events.sound?.("touchdown");
       this.events.shake?.(0.3);
-      this.events.toast?.("Touchdown", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°`, true);
+      this.events.toast?.(padOk ? "Touchdown" : "Down on the regolith", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°`, true);
       return;
     }
     // Hard or off-pad contact: the struts absorb most of it, the ship skips.

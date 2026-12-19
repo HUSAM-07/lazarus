@@ -3,7 +3,7 @@ import type { Readout } from "../game/readouts";
 import { Mixer } from "./mixer";
 import { LazarusEngine, RangerEngine } from "./engines";
 import { Ambience, Score } from "./score";
-import { burst, clamp01, filter, gain, metal, noise, thump, tone } from "./synth";
+import { burst, clamp01, filter, gain, metal, noise, perc, thump, tone } from "./synth";
 
 /**
  * Sound design, "heard through the hull": space is silent, so what you hear
@@ -32,7 +32,9 @@ export interface SoundFrame {
   boosting: boolean;
   /** Lazarus strafe/lift input magnitude (0..1). */
   manoeuvre: number;
-  /** Ranger RCS commands (per-axis, −1..1); zero when the jets are off. */
+  /** Flying on RCS (Ranger, or the Lazarus in landing mode). */
+  rcs: boolean;
+  /** RCS commands (per-axis, −1..1); zero when the jets are off. */
   rcsLinear: Vector3;
   rcsAngular: Vector3;
   /** Craft angular rate (rad/s): hard turns make the frame creak. */
@@ -156,11 +158,13 @@ export class Sound {
     // Engines.
     const engineOn = flying && f.hull > 0;
     this.lazarus!.update(engineOn && f.vehicle === "lazarus", f.throttle, f.boosting && f.active, f.manoeuvre);
-    this.ranger!.update(engineOn && f.vehicle === "ranger", f.throttle, f.boosting && f.active, f.rcsLinear, f.rcsAngular);
+    // The Ranger's voice is its RCS: the Lazarus borrows the jets in landing mode, not the engine.
+    const ownEngine = f.vehicle === "ranger";
+    this.ranger!.update(engineOn && f.rcs, ownEngine ? f.throttle : 0, ownEngine && f.boosting && f.active, f.rcsLinear, f.rcsAngular);
 
     // Servo: wings deploying or gear moving.
     const moving =
-      flying && (f.vehicle === "lazarus" ? Math.abs(f.deploy - (p.deploy ?? f.deploy)) > 1e-4 : Math.abs(f.gearTarget - f.gear) > 0.02);
+      flying && (Math.abs(f.gearTarget - f.gear) > 0.02 || (f.vehicle === "lazarus" && Math.abs(f.deploy - (p.deploy ?? f.deploy)) > 1e-4));
     const servoRate = f.vehicle === "lazarus" ? Math.abs(f.deploy - (p.deploy ?? f.deploy)) / Math.max(f.dt, 1e-3) : Math.abs(f.gearTarget - f.gear) * 2.5;
     this.servo!.gain.gain.setTargetAtTime(moving ? 0.035 : 0, t, 0.05);
     this.servo!.osc.frequency.setTargetAtTime(90 + Math.min(1.5, servoRate) * 60, t, 0.1);
@@ -203,7 +207,7 @@ export class Sound {
     this.dust!.gain.setTargetAtTime(dust * 0.25, t, 0.15);
 
     // Low propellant: a caution chime every 8 s.
-    if (flying && f.active && f.vehicle === "ranger" && (f.rcsFuel < 0.15 || (f.mainFuel < 0.12 && f.boosting)) && this.clock > this.nextCaution) {
+    if (flying && f.active && f.rcs && (f.rcsFuel < 0.15 || (f.mainFuel < 0.12 && f.boosting)) && this.clock > this.nextCaution) {
       this.caution();
       this.nextCaution = this.clock + 8;
     }
@@ -244,32 +248,44 @@ export class Sound {
 
   // ---------------------------------------------------------------- weapons
 
-  /** One plasma bolt: a click, a falling saw sweep and a sub thump; the two guns alternate sides. */
-  laser() {
+  /**
+   * One cannon round, built like a film gunshot from four layers that each
+   * own a slice of the spectrum, so together they hit hard without mud:
+   *  - crack: 1 ms of bright noise, the transient the ear locks onto
+   *  - breech: the bolt carrier slamming, as struck metal through the frame
+   *  - punch: a sine diving 240 → 60 Hz in ~50 ms, the chest hit
+   *  - tail: a short dark noise decay, the hull ringing after
+   * ±6 % pitch per shot so a burst never machine-guns the same sample. The
+   * nose guns alternate sides; turret rounds are lighter, higher and tighter:
+   * nimble rather than heavy, so the two groups are told apart by ear.
+   */
+  cannon(kind: "nose" | "turret" = "nose", where = 0) {
     const mix = this.mix;
     if (!mix) return;
     const ctx = mix.ctx;
     const t = this.t;
     const pan = ctx.createStereoPanner();
-    pan.pan.value = this.shot++ % 2 ? 0.35 : -0.35;
+    const turret = kind === "turret";
+    pan.pan.value = turret ? where * 0.25 : this.shot++ % 2 ? 0.32 : -0.32;
     pan.connect(mix.sfx);
-    const pitch = 1 + (Math.random() - 0.5) * 0.16;
-    burst(ctx, pan, t, { type: "highpass", freq: 4000, peak: 0.12, attack: 0.001, decay: 0.012 });
+    const p = (1 + (Math.random() - 0.5) * 0.12) * (turret ? 1.35 : 1);
+    const k = turret ? 0.7 : 1;
+    burst(ctx, pan, t, { type: "highpass", freq: 3600 * p, peak: 0.26 * k, attack: 0.0008, decay: 0.016 });
+    burst(ctx, pan, t, { freq: 1700 * p, q: 1.1, peak: 0.16 * k, attack: 0.001, decay: 0.035 });
+    metal(ctx, pan, t + 0.004, { size: turret ? 0.22 : 0.3, strength: 0.16 * k, brightness: 0.75 });
+    thump(ctx, pan, t, 240 * p, 60 * p, turret ? 0.07 : 0.1, 0.42 * k);
+    thump(ctx, pan, t, 95, 36, turret ? 0.1 : 0.17, turret ? 0.16 : 0.34);
+    burst(ctx, pan, t + 0.01, { color: "pink", type: "lowpass", freq: 900, freqEnd: 260, peak: 0.07 * k, attack: 0.004, decay: turret ? 0.09 : 0.16 });
+    // A faint plasma zip on top: it is still a sci-fi gun.
     const o = ctx.createOscillator();
     o.type = "sawtooth";
-    o.frequency.setValueAtTime(1500 * pitch, t);
-    o.frequency.exponentialRampToValueAtTime(160 * pitch, t + 0.13);
-    const lp = filter(ctx, "lowpass", 3800, 1.5);
-    lp.frequency.setValueAtTime(3800, t);
-    lp.frequency.exponentialRampToValueAtTime(380, t + 0.14);
+    o.frequency.setValueAtTime(2200 * p, t);
+    o.frequency.exponentialRampToValueAtTime(420 * p, t + 0.05);
     const g = gain(ctx);
-    g.gain.setValueAtTime(1e-4, t);
-    g.gain.exponentialRampToValueAtTime(0.12, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(1e-4, t + 0.16);
-    o.connect(lp).connect(g).connect(pan);
+    perc(g.gain, t, 0.035 * k, 0.002, 0.05);
+    o.connect(filter(ctx, "lowpass", 5000)).connect(g).connect(pan);
     o.start(t);
-    o.stop(t + 0.18);
-    thump(ctx, pan, t, 130, 48, 0.12, 0.16);
+    o.stop(t + 0.08);
   }
 
   /**
@@ -310,6 +326,92 @@ export class Sound {
     hiss.stop(ign + 2.7);
     pan.pan.setValueAtTime(side * 0.55, ign);
     pan.pan.linearRampToValueAtTime(side * 0.15, ign + 1.2);
+  }
+
+  // ------------------------------------------------------------------ EVA
+  // In vacuum nothing reaches you through the air: every sound on the
+  // surface is conducted through your boots and suit (low, dull, close), or
+  // comes over the radio.
+
+  /** A boot landing: felt through the suit more than heard. */
+  footstep(strength: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const ctx = mix.ctx;
+    const t = this.t;
+    const s = clamp01(strength);
+    thump(ctx, mix.sfx, t, 120 + Math.random() * 30, 45, 0.16, 0.22 * s);
+    burst(ctx, mix.sfx, t, { color: "brown", type: "lowpass", freq: 420 + Math.random() * 120, peak: 0.12 * s, attack: 0.004, decay: 0.12 });
+    burst(ctx, mix.sfx, t + 0.02, { color: "pink", type: "bandpass", freq: 1400, q: 1.2, peak: 0.02 * s, decay: 0.08 });
+  }
+
+  /** Coming down from a jump. */
+  landThud(speed: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const s = clamp01(speed / 2);
+    thump(mix.ctx, mix.sfx, this.t, 95, 32, 0.3, 0.35 * s + 0.1);
+    metal(mix.ctx, mix.sfx, this.t + 0.01, { size: 0.5, strength: 0.06 + 0.1 * s, brightness: 0.2 });
+  }
+
+  /** Inside the helmet: one breath in or out; effort 0..1 deepens it. */
+  breath(inhale: boolean, effort: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const e = clamp01(effort);
+    const dur = inhale ? 0.9 - 0.35 * e : 1.1 - 0.4 * e;
+    burst(mix.ctx, mix.sfx, this.t, {
+      color: "pink",
+      type: "bandpass",
+      freq: inhale ? 950 : 700,
+      freqEnd: inhale ? 1300 : 480,
+      q: 0.9,
+      peak: 0.016 + 0.03 * e,
+      attack: dur * 0.4,
+      decay: dur * 0.6,
+    });
+  }
+
+  /**
+   * Quindar tones: the beeps on every Apollo transmission — a 250 ms tone at
+   * 2525 Hz keyed the transmitter on, 2475 Hz keyed it off.
+   */
+  quindar(on: boolean) {
+    const mix = this.mix;
+    if (!mix) return;
+    tone(mix.ctx, mix.sfx, this.t, on ? 2525 : 2475, 0.25, 0.05, "sine", 0.005);
+  }
+
+  /** The flag staff driven into compacted regolith. */
+  flagThud(n: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    thump(mix.ctx, mix.sfx, this.t, 160 - n * 15, 60, 0.12, 0.2);
+    metal(mix.ctx, mix.sfx, this.t, { size: 0.25, strength: 0.12, brightness: 0.7 });
+  }
+
+  /** Ramp actuators: a long whine and the end-stop clunk. */
+  rampMotor(seconds: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const ctx = mix.ctx;
+    const t = this.t;
+    burst(ctx, mix.sfx, t, { color: "pink", freq: 300, freqEnd: 520, q: 4, peak: 0.05, attack: 0.3, decay: seconds });
+    metal(ctx, mix.sfx, t + seconds, { size: 0.9, strength: 0.25, brightness: 0.3 });
+  }
+
+  /** A missile cell's clamshell doors: an actuator whine and two latch clunks. */
+  bayDoors(side: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const ctx = mix.ctx;
+    const t = this.t;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = side * 0.5;
+    pan.connect(mix.sfx);
+    metal(ctx, pan, t, { size: 0.6, strength: 0.22, brightness: 0.45 });
+    burst(ctx, pan, t, { freq: 900, freqEnd: 1500, q: 3, peak: 0.05, attack: 0.03, decay: 0.25 });
+    metal(ctx, pan, t + 0.28, { size: 0.7, strength: 0.18, brightness: 0.35 });
   }
 
   /** Seeker lock: the classic rising two-tone. */

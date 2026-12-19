@@ -1,0 +1,580 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  CylinderGeometry,
+  DoubleSide,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PlaneGeometry,
+  Points,
+  PointsMaterial,
+  Quaternion,
+  SRGBColorSpace,
+  Vector3,
+  type Object3D,
+} from "three";
+import type { Input } from "../engine/input";
+import type { Suit } from "./suit";
+
+/**
+ * Walking on the Moon.
+ *
+ * Numbers from the Apollo record and the biomechanics literature
+ * (tasks/research-v08.md):
+ *  - g = 1.62 m/s². A jump at 1.27 m/s rises 0.5 m and hangs for 1.57 s.
+ *  - Suited astronauts walk below ~0.75 m/s; faster, they switch to the
+ *    "lope", a skipping bound at 1.2–2.2 m/s with a flight phase each stride.
+ *  - Traction is weight-limited: friction × 1/6 g gives only ~0.8–1.4 m/s² to
+ *    speed up, turn or stop — you plan your stops. (We use the upper end.)
+ *  - Bodies lean well forward to put the push behind the centre of mass;
+ *    the pressurised suit keeps the knees stiff.
+ *  - Kicked dust flies on clean parabolas: no air to slow it or hold it up.
+ */
+export const EVA = {
+  g: 1.62,
+  walk: 0.85,
+  lope: 2.0,
+  accel: 1.4,
+  airAccel: 0.15,
+  jump: 1.27,
+  hop: 0.62, // lope flight phase: ~0.75 s
+  stepUp: 0.45,
+  radius: 0.45,
+} as const;
+
+/** What the astronaut can stand on and bump into. */
+export interface EvaWorld {
+  /**
+   * Radius (distance from the Moon's centre) of the highest walkable surface
+   * under `p` that is no more than `stepUp` above `p` — terrain, pad deck or ramp.
+   */
+  groundRadius(p: Vector3, stepUp: number): number;
+  /** Vertical cylinders (world centre on the ground, radius). */
+  obstacles(): Iterable<{ at: Vector3; r: number }>;
+}
+
+export interface EvaEvents {
+  footstep(strength: number, at: Vector3): void;
+  land(speed: number): void;
+  flagThud(n: number): void;
+}
+
+
+/**
+ * The astronaut: a kinematic character controller on a sphere (gravity
+ * points at the Moon's centre, "up" changes as you walk), a procedural gait
+ * driven by distance travelled, and the camera that orbits them.
+ */
+export class Astronaut {
+  readonly position = new Vector3();
+  readonly velocity = new Vector3();
+  /** Unit tangent the body faces; the camera's heading. */
+  readonly facing = new Vector3(0, 0, -1);
+  readonly camHeading = new Vector3(0, 0, -1);
+  camPitch = 0.32;
+  camDistance = 5.2;
+  onGround = true;
+  gait: "idle" | "walk" | "lope" | "air" = "idle";
+  /** Distance walked this EVA (m). */
+  walked = 0;
+  /** Set while a scripted move (down or up the ramp) drives the body. */
+  scripted = false;
+
+  private up = new Vector3();
+  private phase = 0;
+  private lastStep = 0;
+  private airTime = 0;
+  private lean = 0;
+  private plantT = -1;
+  private tmp = new Vector3();
+  private tmp2 = new Vector3();
+  private m = new Matrix4();
+
+  constructor(
+    readonly suit: Suit,
+    private world: EvaWorld,
+    private events: EvaEvents,
+  ) {}
+
+  /** Stand at a world point facing `toward` (projected flat). */
+  place(at: Vector3, toward: Vector3) {
+    this.position.copy(at);
+    this.velocity.set(0, 0, 0);
+    this.up.copy(at).normalize();
+    this.facing.copy(toward).sub(at).projectOnPlane(this.up).normalize();
+    this.camHeading.copy(this.facing);
+    this.onGround = true;
+    this.gait = "idle";
+    this.walked = 0;
+    this.plantT = -1;
+    this.suit.rest();
+    this.pose(0, 0);
+  }
+
+  /** Start the flag-planting animation (1.6 s of arm work). */
+  startPlant() {
+    this.plantT = 0;
+  }
+
+  get planting() {
+    return this.plantT >= 0;
+  }
+
+  update(dt: number, input: Input | null, time: number) {
+    const up = this.up.copy(this.position).normalize();
+    // Keep the tangent frame tangent as the ground curves under us.
+    this.facing.projectOnPlane(up).normalize();
+    this.camHeading.projectOnPlane(up).normalize();
+
+    // ---------------------------------------------------------------- look
+    if (input) {
+      this.camHeading.applyAxisAngle(up, -input.look.x);
+      this.camPitch = Math.min(1.25, Math.max(-0.35, this.camPitch + input.look.y));
+    }
+
+    // ---------------------------------------------------------------- intent
+    const right = this.tmp2.crossVectors(this.camHeading, up).normalize();
+    let fwd = 0;
+    let strafe = 0;
+    let lope = false;
+    if (input && !this.scripted && this.plantT < 0) {
+      fwd = (input.down("KeyW") ? 1 : 0) - (input.down("KeyS") ? 1 : 0);
+      strafe = (input.down("KeyD") ? 1 : 0) - (input.down("KeyA") ? 1 : 0);
+      lope = input.down("ShiftLeft", "ShiftRight");
+    }
+    const want = this.tmp.copy(this.camHeading).multiplyScalar(fwd).addScaledVector(right, strafe);
+    const moving = want.lengthSq() > 0;
+    if (moving) want.normalize().multiplyScalar(lope ? EVA.lope : EVA.walk);
+
+    // Split velocity into vertical and horizontal parts.
+    let vUp = this.velocity.dot(up);
+    const vH = this.velocity.addScaledVector(up, -vUp); // (velocity is now horizontal)
+
+    if (this.onGround && !this.scripted) {
+      // Traction-limited: you can't change speed faster than friction allows.
+      const dv = want.sub(vH);
+      const max = EVA.accel * dt;
+      if (dv.length() > max) dv.setLength(max);
+      vH.add(dv);
+      if (input?.justPressed("Space") && this.plantT < 0) {
+        vUp = EVA.jump;
+        this.onGround = false;
+      } else if (lope && moving && vH.length() > 1.2 && this.lastStep > 0.25) {
+        // The lope's push-off: a low bound each stride.
+        vUp = EVA.hop * Math.min(1, vH.length() / EVA.lope);
+        this.onGround = false;
+        this.lastStep = 0;
+        this.events.footstep(0.9, this.position);
+      }
+    } else if (!this.onGround && moving) {
+      // Almost no control in the air: a bit of body English.
+      vH.addScaledVector(want.sub(vH).normalize(), EVA.airAccel * dt);
+    }
+    if (!this.onGround) vUp -= EVA.g * dt;
+    this.velocity.copy(vH).addScaledVector(up, vUp);
+
+    // ---------------------------------------------------------------- move
+    this.position.addScaledVector(this.velocity, dt);
+    this.collide(up);
+
+    const r = this.position.length();
+    const ground = this.world.groundRadius(this.position, EVA.stepUp);
+    if (r <= ground + 0.002 || (this.onGround && r - ground < 0.25)) {
+      // Touchdown (or stepping down a small ledge while walking).
+      if (!this.onGround && this.airTime > 0.25) this.events.land(Math.max(0, -vUp));
+      if (!this.onGround) this.lastStep = 0;
+      this.position.multiplyScalar(ground / r);
+      if (vUp < 0) this.velocity.addScaledVector(up, -this.velocity.dot(up));
+      this.onGround = true;
+      this.airTime = 0;
+    } else {
+      this.onGround = false;
+      this.airTime += dt;
+    }
+
+    // ---------------------------------------------------------------- body
+    const speed = vH.length();
+    if (speed > 0.15 && (moving || this.scripted)) {
+      // Turn the body toward travel — slowly, like a 90 kg suit does.
+      const dir = this.tmp.copy(vH).normalize();
+      const ang = Math.atan2(this.tmp2.crossVectors(this.facing, dir).dot(up), this.facing.dot(dir));
+      this.facing.applyAxisAngle(up, Math.sign(ang) * Math.min(Math.abs(ang), 3.2 * dt));
+    }
+    this.gait = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 1.15 ? "lope" : "walk";
+    this.walked += speed * dt;
+    this.lastStep += dt;
+
+    // Footfalls: one each half gait cycle on the ground.
+    const stride = this.gait === "lope" ? 1.7 : 0.95;
+    const before = Math.floor(this.phase / Math.PI);
+    if (this.onGround) this.phase += (speed / stride) * Math.PI * 2 * dt;
+    if (this.gait === "walk" && Math.floor(this.phase / Math.PI) !== before) {
+      this.events.footstep(0.45 + speed * 0.3, this.position);
+      this.lastStep = 0;
+    }
+
+    if (this.plantT >= 0) {
+      const before = Math.floor(this.plantT / 0.38);
+      this.plantT += dt;
+      const n = Math.floor(this.plantT / 0.38);
+      if (n !== before && n >= 1 && n <= 3) this.events.flagThud(n);
+      if (this.plantT > 1.6) this.plantT = -1;
+    }
+
+    this.orient(up);
+    this.pose(speed, time);
+  }
+
+  /** Push out of vertical cylinders (ship legs, props). */
+  private collide(up: Vector3) {
+    for (const o of this.world.obstacles()) {
+      const d = this.tmp.copy(this.position).sub(o.at).projectOnPlane(up);
+      const min = o.r + EVA.radius;
+      const len = d.length();
+      if (len >= min || len < 1e-6) continue;
+      d.multiplyScalar((min - len) / len);
+      this.position.add(d);
+      const n = d.normalize();
+      const vn = this.velocity.dot(n);
+      if (vn < 0) this.velocity.addScaledVector(n, -vn);
+    }
+  }
+
+  private orient(up: Vector3) {
+    // Suit faces −Z: z axis = −facing, y = up.
+    const z = this.tmp.copy(this.facing).negate();
+    const x = this.tmp2.crossVectors(up, z).normalize();
+    this.m.makeBasis(x, up, z);
+    this.suit.root.quaternion.setFromRotationMatrix(this.m);
+    this.suit.root.position.copy(this.position);
+  }
+
+  /** Procedural gait: joint angles from the gait phase. */
+  private pose(speed: number, time: number) {
+    const b = this.suit.bones;
+    const s = Math.min(1, speed / 0.9);
+    const φ = this.phase;
+    const targetLean = this.gait === "lope" ? -0.32 : this.gait === "walk" ? -0.12 - 0.08 * s : this.gait === "air" ? -0.22 : 0;
+    this.lean += (targetLean - this.lean) * Math.min(1, 4 * (1 / 60));
+    b.spine.rotation.x = this.lean * 0.6;
+    b.chest.rotation.x = this.lean * 0.4 + Math.sin(time * 1.7) * 0.015; // breathing
+    b.neck.rotation.x = -this.lean * 0.7; // keep the visor on the horizon
+
+    let hipL = 0, hipR = 0, kneeL = -0.05, kneeR = -0.05, shL = 0, shR = 0;
+    if (this.gait === "walk") {
+      hipL = 0.36 * s * Math.sin(φ);
+      hipR = 0.36 * s * Math.sin(φ + Math.PI);
+      kneeL = -0.08 - 0.5 * s * Math.max(0, Math.cos(φ));
+      kneeR = -0.08 - 0.5 * s * Math.max(0, Math.cos(φ + Math.PI));
+      shL = -0.22 * s * Math.sin(φ);
+      shR = -0.22 * s * Math.sin(φ + Math.PI);
+    } else if (this.gait === "lope") {
+      // Skipping bound: the legs move nearly together, one leading.
+      hipL = 0.5 * Math.sin(φ) + 0.15;
+      hipR = 0.5 * Math.sin(φ - 0.7) + 0.15;
+      kneeL = -0.18 - 0.35 * Math.max(0, Math.cos(φ));
+      kneeR = -0.18 - 0.35 * Math.max(0, Math.cos(φ - 0.7));
+      shL = 0.25 - 0.2 * Math.sin(φ);
+      shR = 0.25 - 0.2 * Math.sin(φ - 0.7);
+    } else if (this.gait === "air") {
+      hipL = 0.35;
+      hipR = 0.1;
+      kneeL = -0.45;
+      kneeR = -0.25;
+      shL = shR = 0.35;
+    }
+    b.hipL.rotation.x = hipL - this.lean * 0.4;
+    b.hipR.rotation.x = hipR - this.lean * 0.4;
+    b.kneeL.rotation.x = kneeL;
+    b.kneeR.rotation.x = kneeR;
+    b.ankleL.rotation.x = -(hipL + kneeL) * 0.5 + this.lean * 0.3;
+    b.ankleR.rotation.x = -(hipR + kneeR) * 0.5 + this.lean * 0.3;
+    b.shoulderL.rotation.set(shL, 0, -0.18);
+    b.shoulderR.rotation.set(shR, 0, 0.18);
+    b.elbowL.rotation.x = b.elbowR.rotation.x = 0.35 + 0.25 * s;
+    // Pelvis bob: lowest mid-stance.
+    const bob = this.gait === "walk" ? -0.025 * s * Math.abs(Math.cos(φ)) : this.gait === "lope" ? -0.05 : 0;
+    b.pelvis.position.y = this.suit.dims.pelvis + bob - (this.gait === "lope" ? 0.04 : 0);
+
+    if (this.plantT >= 0) {
+      // Both hands on the staff, driving it down in three shoves.
+      const t = this.plantT;
+      const shove = t < 0.3 ? t / 0.3 : 1 - 0.25 * Math.abs(Math.sin(((t - 0.3) / 0.38) * Math.PI));
+      b.shoulderL.rotation.set(1.25 * shove, 0, 0.15);
+      b.shoulderR.rotation.set(1.35 * shove, 0, -0.15);
+      b.elbowL.rotation.x = b.elbowR.rotation.x = 0.9 - 0.4 * shove;
+      b.spine.rotation.x = -0.2 * shove;
+    }
+  }
+
+  /** Third-person camera: orbits behind the astronaut, kept above the ground. */
+  cameraPose(cam: Object3D, groundRadius: (p: Vector3) => number) {
+    const up = this.up;
+    const head = this.tmp.copy(this.position).addScaledVector(up, 1.55);
+    const back = this.tmp2.copy(this.camHeading).negate();
+    const dir = back.multiplyScalar(Math.cos(this.camPitch)).addScaledVector(up, Math.sin(this.camPitch));
+    cam.position.copy(head).addScaledVector(dir, this.camDistance).addScaledVector(up, 0.4);
+    const r = cam.position.length();
+    const floor = groundRadius(cam.position) + 0.35;
+    if (r < floor) cam.position.multiplyScalar(floor / r);
+    cam.up.copy(up);
+    cam.lookAt(head.addScaledVector(up, 0.1).addScaledVector(this.camHeading, 1.2));
+  }
+}
+
+// ------------------------------------------------------------------ the flag
+
+function flagTexture() {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 320;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 512, 320);
+  grad.addColorStop(0, "#0e1830");
+  grad.addColorStop(1, "#1d2c52");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 320);
+  // The broken moon: a disc with a bite out of it, and a glowing crack.
+  g.save();
+  g.translate(150, 160);
+  g.fillStyle = "#d8d6d0";
+  g.beginPath();
+  g.arc(0, 0, 88, 0.55, Math.PI * 2 - 0.15);
+  g.arc(70, -10, 46, Math.PI * 1.15, Math.PI * 0.55, true);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = "#ff8a3a";
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(40, -18);
+  g.lineTo(-8, 6);
+  g.lineTo(-30, -14);
+  g.lineTo(-62, 20);
+  g.stroke();
+  g.restore();
+  g.fillStyle = "#f3f1ea";
+  g.font = "600 64px 'PP Frama', 'Helvetica Neue', sans-serif";
+  g.textBaseline = "middle";
+  g.fillText("LAZARUS", 262, 140);
+  g.font = "500 22px 'PP Frama', 'Helvetica Neue', sans-serif";
+  g.fillStyle = "#9fb4dd";
+  g.fillText("TRANQUILITY BASE", 266, 196);
+  g.fillStyle = "#ff8a3a";
+  g.fillRect(266, 222, 210, 4);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/**
+ * The flag, Apollo-style: a 2.3 m staff driven ~0.46 m into the regolith (it
+ * only goes in so far — compacted soil under a loose top layer), a
+ * telescoping crossbar along the top edge because there's no air to fly it,
+ * and a ripple frozen into the cloth from being unfurled.
+ */
+export class Flag {
+  readonly root = new Group();
+  private staff: Group;
+  private depth = 0;
+  private target = 0;
+
+  constructor() {
+    const pole = new MeshStandardMaterial({ color: 0xcfd3d8, metalness: 0.85, roughness: 0.3 });
+    this.staff = new Group();
+    const shaft = new Mesh(new CylinderGeometry(0.018, 0.022, 2.3, 10), pole);
+    shaft.position.y = 1.15;
+    this.staff.add(shaft);
+    const bar = new Mesh(new CylinderGeometry(0.012, 0.012, 1.25, 8), pole);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.set(0.625, 2.22, 0);
+    this.staff.add(bar);
+    // Cloth: a plane with a frozen ripple (and the bottom corner curling).
+    const geo = new PlaneGeometry(1.2, 0.78, 24, 8);
+    const pos = geo.getAttribute("position") as BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + 0.6;
+      const y = pos.getY(i);
+      pos.setZ(i, 0.05 * Math.sin(x * 7.5) * (x / 1.2) + 0.06 * Math.max(0, -y - 0.1) * x);
+      pos.setX(i, x);
+    }
+    geo.computeVertexNormals();
+    const cloth = new Mesh(geo, new MeshStandardMaterial({ map: flagTexture(), side: DoubleSide, roughness: 0.85 }));
+    cloth.position.set(0.02, 2.22 - 0.39, 0);
+    this.staff.add(cloth);
+    this.root.add(this.staff);
+    this.root.visible = false;
+  }
+
+  /** Stand it at a ground point, cloth toward `facing`, ready to be driven in. */
+  plant(at: Vector3, facing: Vector3) {
+    const up = at.clone().normalize();
+    const x = facing.clone().projectOnPlane(up).normalize();
+    const z = new Vector3().crossVectors(x, up);
+    this.root.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(x, up, z));
+    this.root.position.copy(at);
+    this.root.visible = true;
+    this.depth = 0;
+    this.target = 0;
+    this.staff.position.y = 0;
+  }
+
+  /** One shove: 0.15 m deeper, to a 0.46 m maximum. */
+  drive() {
+    this.target = Math.min(0.46, this.target + 0.155);
+  }
+
+  update(dt: number) {
+    this.depth += (this.target - this.depth) * Math.min(1, dt * 14);
+    this.staff.position.y = -this.depth;
+    // A slight lean that settles as it goes in.
+    this.staff.rotation.z = 0.08 * (1 - this.depth / 0.46);
+  }
+
+  hide() {
+    this.root.visible = false;
+  }
+}
+
+// ------------------------------------------------------------- footprints & dust
+
+function bootTexture() {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgba(0,0,0,0.55)";
+  g.beginPath();
+  g.ellipse(32, 40, 22, 34, 0, 0, Math.PI * 2);
+  g.ellipse(32, 98, 17, 24, 0, 0, Math.PI * 2);
+  g.fill();
+  // The tread: ribs across the sole.
+  g.globalCompositeOperation = "destination-out";
+  g.fillStyle = "rgba(0,0,0,0.45)";
+  for (let y = 12; y < 124; y += 9) g.fillRect(8, y, 48, 3);
+  return new CanvasTexture(c);
+}
+
+/** Boot prints that stay where you walked (they'd last millions of years). */
+export class Footprints {
+  readonly mesh: InstancedMesh;
+  private n = 0;
+  private m = new Matrix4();
+  private q = new Quaternion();
+  private s = new Vector3(1, 1, 1);
+  private left = false;
+
+  constructor(private max = 600) {
+    const geo = new PlaneGeometry(0.16, 0.32);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new MeshBasicMaterial({ map: bootTexture(), transparent: true, depthWrite: false, color: new Color(0.25, 0.25, 0.25) });
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    this.mesh = new InstancedMesh(geo, mat, max);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+  }
+
+  add(at: Vector3, facing: Vector3) {
+    const up = at.clone().normalize();
+    const side = new Vector3().crossVectors(facing, up).normalize().multiplyScalar(this.left ? -0.13 : 0.13);
+    this.left = !this.left;
+    const p = at.clone().add(side).addScaledVector(up, 0.012);
+    const z = facing.clone().negate();
+    const x = new Vector3().crossVectors(up, z).normalize();
+    this.q.setFromRotationMatrix(this.m.makeBasis(x, up, z));
+    this.m.compose(p, this.q, this.s);
+    this.mesh.setMatrixAt(this.n % this.max, this.m);
+    this.n++;
+    this.mesh.count = Math.min(this.n, this.max);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  clear() {
+    this.n = 0;
+    this.mesh.count = 0;
+  }
+}
+
+/** Kicked-up regolith: ballistic grains, no drag, gone when they land. */
+export class RegolithDust {
+  readonly points: Points;
+  private pos: Float32Array;
+  private vel: Float32Array;
+  private life: Float32Array;
+  private next = 0;
+  private ground: (p: Vector3) => number;
+  private p = new Vector3();
+
+  constructor(ground: (p: Vector3) => number, private max = 400) {
+    this.ground = ground;
+    this.pos = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.life = new Float32Array(max);
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(this.pos, 3));
+    this.points = new Points(
+      geo,
+      new PointsMaterial({ color: new Color(0.3, 0.29, 0.27), size: 0.03, sizeAttenuation: true, transparent: true, opacity: 0.8, depthWrite: false }),
+    );
+    this.points.frustumCulled = false;
+  }
+
+  /** A spray from a footfall: grains thrown forward-and-out at 0.5–2 m/s. */
+  kick(at: Vector3, dir: Vector3, n: number, speed = 1) {
+    const up = this.p.copy(at).normalize();
+    for (let k = 0; k < n; k++) {
+      const i = this.next++ % this.max;
+      const a = Math.random() * Math.PI * 2;
+      const out = 0.3 + Math.random() * 0.9;
+      const vx = Math.cos(a) * out + dir.x * speed * 0.8;
+      const vy = Math.sin(a) * out + dir.y * speed * 0.8;
+      const vz = (Math.random() - 0.5) * out + dir.z * speed * 0.8;
+      const lift = (0.4 + Math.random() * 1.2) * speed;
+      this.pos[i * 3] = at.x + up.x * 0.03;
+      this.pos[i * 3 + 1] = at.y + up.y * 0.03;
+      this.pos[i * 3 + 2] = at.z + up.z * 0.03;
+      // Remove the radial part of the random spread, then add a clean upward throw.
+      const radial = vx * up.x + vy * up.y + vz * up.z;
+      this.vel[i * 3] = vx - radial * up.x + up.x * lift;
+      this.vel[i * 3 + 1] = vy - radial * up.y + up.y * lift;
+      this.vel[i * 3 + 2] = vz - radial * up.z + up.z * lift;
+      this.life[i] = 3;
+    }
+  }
+
+  update(dt: number) {
+    const p = this.p;
+    for (let i = 0; i < this.max; i++) {
+      if (this.life[i] <= 0) continue;
+      p.set(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]);
+      const r = p.length();
+      const g = 1.62 / r;
+      this.vel[i * 3] -= p.x * g * dt;
+      this.vel[i * 3 + 1] -= p.y * g * dt;
+      this.vel[i * 3 + 2] -= p.z * g * dt;
+      this.pos[i * 3] += this.vel[i * 3] * dt;
+      this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
+      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      this.life[i] -= dt;
+      p.set(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]);
+      if (p.length() < this.ground(p)) {
+        this.life[i] = 0;
+        this.pos[i * 3] = this.pos[i * 3 + 1] = this.pos[i * 3 + 2] = 0;
+      }
+    }
+    (this.points.geometry.getAttribute("position") as BufferAttribute).needsUpdate = true;
+  }
+
+  clear() {
+    this.life.fill(0);
+    this.pos.fill(0);
+  }
+}

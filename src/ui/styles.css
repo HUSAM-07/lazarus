@@ -350,6 +350,7 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .checks li.ok::before { content: ""; }
 .decay span { color: var(--ink); font-feature-settings: "tnum"; }
 .decay.low span { color: var(--signal); animation: breathe 0.6s ease-in-out infinite; }
+.decay.go span { color: var(--ice); }
 
 /* Docking scope: centred, 240 px. 1 m of axis offset = 22 px. */
 #scope { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; margin: -120px 0 0 -120px; }
@@ -386,3 +387,24 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 
 /* The hidden attribute must win over component display rules. */
 [hidden] { display: none !important; }
+
+/* Gun group selector (1 / 2 / 3) */
+.wgroups { display: flex; gap: 0.6em; margin: 0.2em 0 0.35em; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.wgroups span { opacity: 0.38; transition: opacity 0.15s; }
+.wgroups span.on { opacity: 1; }
+.wgroups b { display: inline-block; min-width: 1.3em; padding: 0 0.25em; margin-right: 0.2em; border: 1px solid currentColor; border-radius: 3px; text-align: center; font-weight: 500; }
+
+/* Context layer: key legend, proximity prompt, suit telemetry (EVA) */
+.hud-keys { position: absolute; left: 26px; top: 50%; transform: translateY(-50%); display: grid; gap: 5px; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+.hud-keys div { display: flex; align-items: center; gap: 4px; }
+.hud-keys span { margin-left: 6px; }
+.hud-keys kbd, .hud-prompt kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border: 1px solid var(--hair); border-bottom-width: 2px; border-radius: 3px; text-align: center; font-family: var(--text); font-size: 10px; color: var(--ink); background: rgba(6, 10, 16, 0.4); }
+.hud-prompt { position: absolute; left: 50%; bottom: 34%; transform: translate(-50%, 8px); display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--glass); border-top: 1px solid var(--ice-dim); backdrop-filter: blur(6px); font-family: var(--display); font-size: 18px; font-weight: 200; opacity: 0; transition: opacity 0.25s var(--ease), transform 0.25s var(--ease); }
+.hud-prompt.on { opacity: 1; transform: translate(-50%, 0); }
+.hud-prompt kbd { font-size: 14px; min-width: 30px; padding: 3px 8px; color: #05070b; background: var(--ice); border-color: var(--ice); }
+.hud-suit { display: none; right: 26px; min-width: 230px; }
+.suit-rows { list-style: none; display: grid; gap: 3px; font-size: 12px; margin-bottom: 8px; }
+.suit-rows li { display: flex; justify-content: space-between; color: var(--muted); }
+.suit-rows span { color: var(--ink); font-feature-settings: "tnum"; }
+#hud.eva .hud-suit { display: block; }
+#hud.eva .hud-left, #hud.eva .hud-right, #hud.eva .hud-weapons, #hud.eva #reticle, #hud.eva #stick, #hud.eva .hud-aids, #hud.eva .hud-land, #hud.eva .hud-dock, #hud.eva .vmark, #hud.eva #lock, #hud.eva #warning { display: none !important; }

@@ -60,6 +60,8 @@ interface Flying {
 
 export interface MissileEvents {
   onLaunch(at: Vector3, side: number): void;
+  /** A cell's bay doors started opening (fire or reload). */
+  onDoors?(side: number): void;
   onLock(): void;
   /** A warhead went off; `kills` are the rocks it destroyed (reused array: copy if kept). */
   onBlast(at: Vector3, kills: readonly Collider[]): void;
@@ -78,6 +80,10 @@ export class Missiles {
   private flying: Flying[] = [];
   private appear = new Float32Array(SLOTS).fill(1);
   private queued = false;
+  /** Cell whose doors are opening for the next launch (−1: none). */
+  private pending = -1;
+  /** Seconds until each cell's doors shut again (≤ 0: no timer). */
+  private shut = new Float32Array(SLOTS);
   private kills: Collider[] = [];
   private q = new Quaternion();
   private qRoll = new Quaternion();
@@ -136,12 +142,15 @@ export class Missiles {
     this.lockT = 0;
     this.lockedOnce = false;
     this.queued = false;
+    this.pending = -1;
+    this.shut.fill(0);
     this.fired = 0;
     for (const f of this.flying) {
       f.active = false;
       f.mesh.visible = false;
     }
-    this.rack.slots.forEach((s) => {
+    this.rack.slots.forEach((s, i) => {
+      this.rack.setDoor(i, false);
       s.visible = true;
       s.scale.setScalar(1);
     });
@@ -158,6 +167,9 @@ export class Missiles {
         this.loaded[i] = true;
         this.appear[i] = 0;
         this.rack.slots[i].visible = true;
+        // The new round slides into its cell through open doors.
+        this.rack.setDoor(i, true);
+        this.events.onDoors?.(i % 2 === 0 ? -1 : 1);
       }
     }
     for (let i = 0; i < SLOTS; i++) {
@@ -165,6 +177,12 @@ export class Missiles {
       this.appear[i] = Math.min(1, this.appear[i] + dt * 2.5);
       const e = 1 - Math.pow(1 - this.appear[i], 3);
       this.rack.slots[i].scale.setScalar(e);
+      if (this.appear[i] >= 1) this.shut[i] = 0.35;
+    }
+    for (let i = 0; i < SLOTS; i++) {
+      if (this.shut[i] <= 0) continue;
+      this.shut[i] -= dt;
+      if (this.shut[i] <= 0 && i !== this.pending) this.rack.setDoor(i, false);
     }
 
     if (armed) this.seek(dt, craft, camera);
@@ -173,8 +191,23 @@ export class Missiles {
       this.lockT = 0;
     }
 
-    if (this.queued && armed && this.count > 0) this.launch(craft);
+    // Fire: open the next loaded cell, release once the doors are clear.
+    if (this.queued && armed && this.count > 0 && this.pending < 0) {
+      this.pending = this.loaded.indexOf(true);
+      this.rack.setDoor(this.pending, true);
+      this.events.onDoors?.(this.pending % 2 === 0 ? -1 : 1);
+    }
     this.queued = false;
+    if (this.pending >= 0) {
+      if (!armed) {
+        this.rack.setDoor(this.pending, false);
+        this.pending = -1;
+      } else if (this.rack.door(this.pending) > 0.92) {
+        this.launch(craft, this.pending);
+        this.shut[this.pending] = 0.7;
+        this.pending = -1;
+      }
+    }
 
     for (const f of this.flying) if (f.active) this.step(f, dt);
   }
@@ -237,10 +270,9 @@ export class Missiles {
 
   // ---------------------------------------------------------------- flight
 
-  private launch(craft: FlightModel) {
-    const slot = this.loaded.indexOf(true);
+  private launch(craft: FlightModel, slot: number) {
     const f = this.flying.find((m) => !m.active);
-    if (slot < 0 || !f) return;
+    if (!this.loaded[slot] || !f) return;
     this.loaded[slot] = false;
     const pylon = this.rack.slots[slot];
     pylon.visible = false;

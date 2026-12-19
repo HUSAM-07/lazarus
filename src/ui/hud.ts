@@ -22,6 +22,9 @@ export interface HudState {
   /** Where the guns converge, in screen pixels (null = behind the camera). */
   aim: ScreenPoint | null;
   weapons: "cruise" | "deploying" | "armed" | "overheat";
+  /** Selected gun group: its name and number (1–3). */
+  group: string;
+  groupIndex: number;
   heat: number;
   kills: number;
   hull: number;
@@ -33,8 +36,10 @@ export interface HudState {
   /** Up to 12 bracketed targets, in screen pixels. */
   brackets: ScreenPoint[];
   vehicle: "lazarus" | "ranger";
+  /** Flying on RCS (the Ranger, or the Lazarus in landing mode): the precision HUD. */
+  rcs: boolean;
   /** Ranger flight computer state. */
-  aids: { sas: "rate" | "free"; precision: boolean; braking: boolean; gear: boolean; rcsFuel: number; mainFuel: number; rollHold: number } | null;
+  aids: { sas: "rate" | "free"; precision: boolean; braking: boolean; gear: boolean; rcsFuel: number; mainFuel: number; rollHold: number; autopilot: boolean | null } | null;
   /** Docking / landing instruments from the current stage. */
   readout: Readout | null;
   /** Relative-velocity markers (screen px), null when off screen or ~stationary. */
@@ -72,6 +77,7 @@ export class Hud {
     hitmarker: $("hitmarker"),
     wpanel: document.querySelector(".hud-weapons") as HTMLElement,
     wstatus: $("wstatus"),
+    groups: Array.from(document.querySelectorAll<HTMLElement>("#wgroups span")),
     heat: $("heat"),
     kills: $("kills"),
     hull: $("hull"),
@@ -182,12 +188,12 @@ export class Hud {
   private updateRanger(s: HudState) {
     const e = this.els;
     const r = s.readout;
-    this.set("mode", `${s.vehicle}|${r?.kind ?? ""}`, () => {
-      e.hud.classList.toggle("ranger", s.vehicle === "ranger");
+    this.set("mode", `${s.rcs}|${r?.kind ?? ""}`, () => {
+      e.hud.classList.toggle("ranger", s.rcs);
       e.hud.classList.toggle("dock", r?.kind === "dock");
       e.hud.classList.toggle("land", r?.kind === "land");
     });
-    if (s.vehicle !== "ranger") return;
+    if (!s.rcs) return;
     this.mark("pro", e.pro, s.pro);
     this.mark("retro", e.retro, s.retro);
 
@@ -199,7 +205,9 @@ export class Hud {
           if (label) el.firstChild!.textContent = label + " ";
         });
       tag("a-sas", e.aSas, a.sas === "rate", a.sas === "rate" ? "Rate" : "Free");
-      tag("a-prec", e.aPrec, a.precision);
+      // Docking at Harbor, P is the autopilot (fine control is its business then).
+      if (a.autopilot !== null) tag("a-prec", e.aPrec, a.autopilot, "Auto");
+      else tag("a-prec", e.aPrec, a.precision, "Fine");
       tag("a-brake", e.aBrake, a.braking);
       tag("a-gear", e.aGear, a.gear);
       this.set("a-roll", `${((a.rollHold * 180) / Math.PI).toFixed(1)}°/s`, (v) => (e.aRoll.textContent = v));
@@ -218,13 +226,32 @@ export class Hud {
       this.check("d-closing", `${r.closing.toFixed(2)} m/s`, r.checks.closing || r.docked);
       this.check("d-lateral", `${lat.toFixed(1)} m`, r.checks.lateral || r.docked);
       this.check("d-angle", `${r.angle.toFixed(1)}°`, r.checks.angle || r.docked);
-      this.check("d-spin", r.docked ? `${r.stationSpin.toFixed(1)}°/s` : `${r.spinDelta >= 0 ? "+" : ""}${r.spinDelta.toFixed(1)}°/s`, r.docked ? Math.abs(r.stationSpin) < 0.5 : r.checks.spin);
+      if (r.harbor) this.check("d-spin", `${r.spinDelta.toFixed(1)}°/s`, r.checks.spin || r.docked);
+      else this.check("d-spin", r.docked ? `${r.stationSpin.toFixed(1)}°/s` : `${r.spinDelta >= 0 ? "+" : ""}${r.spinDelta.toFixed(1)}°/s`, r.docked ? Math.abs(r.stationSpin) < 0.5 : r.checks.spin);
       this.check("d-clock", `${r.clock >= 0 ? "+" : ""}${r.clock.toFixed(0)}°`, r.checks.clock || r.docked);
-      const decay = Number.isFinite(r.decay) ? `${Math.floor(r.decay / 60)}:${String(Math.floor(r.decay % 60)).padStart(2, "0")}` : "Stable";
-      this.set("d-decay", decay, (v) => {
-        e.dDecay.textContent = v;
-        e.dDecay.parentElement!.classList.toggle("low", r.decay < 60);
+      // Harbor has no spin to match: the rows show turn rate and roll, and the last line the procedure.
+      const h = r.harbor;
+      this.set("d-variant", h ? "harbor" : "spin", (v) => {
+        const label = (el: Element, text: string) => (el.firstChild!.textContent = `${text} `);
+        label($("d-spin"), v === "harbor" ? "Rates" : "Spin \u0394");
+        label($("d-clock"), v === "harbor" ? "Roll" : "Clocking");
+        label(e.dDecay.parentElement!, v === "harbor" ? "Harbor" : "Orbit decay");
+        e.scopeSpin.nextElementSibling!.textContent = v === "harbor" ? "°/s rates" : "°/s Δ spin";
       });
+      if (h) {
+        this.set("d-decay", `${h.status}|${h.tone}`, () => {
+          e.dDecay.textContent = h.status;
+          e.dDecay.parentElement!.classList.toggle("low", h.tone === "wave");
+          e.dDecay.parentElement!.classList.toggle("go", h.tone === "go");
+        });
+      } else {
+        const decay = Number.isFinite(r.decay) ? `${Math.floor(r.decay / 60)}:${String(Math.floor(r.decay % 60)).padStart(2, "0")}` : "Stable";
+        this.set("d-decay", decay, (v) => {
+          e.dDecay.textContent = v;
+          e.dDecay.parentElement!.classList.toggle("low", r.decay < 60);
+          e.dDecay.parentElement!.classList.remove("go");
+        });
+      }
       // Scope: the dot is the probe, seen down the port axis (22 px per metre, clamped to the ring).
       let x = r.lateralX * 22;
       let y = -r.lateralY * 22;
@@ -280,7 +307,8 @@ export class Hud {
     const aim = s.aim ?? { x: innerWidth / 2, y: innerHeight / 2 };
     this.set("aim", `translate(${(aim.x - 15).toFixed(0)}px, ${(aim.y - 15).toFixed(0)}px)`, (v) => (e.reticle.style.transform = v));
     this.set("armed", s.weapons === "armed" ? "1" : "0", (v) => e.reticle.classList.toggle("armed", v === "1"));
-    const labels = { cruise: "Safe · Cruise", deploying: "Reconfiguring", armed: "Armed", overheat: "Overheat" };
+    const labels = { cruise: "Safe · Cruise", deploying: "Reconfiguring", armed: `${s.group} armed`, overheat: `${s.group} overheat` };
+    this.set("wgroup", String(s.groupIndex), (v) => e.groups.forEach((g) => g.classList.toggle("on", g.dataset.g === v)));
     this.set("wstatus", labels[s.weapons], text(e.wstatus));
     this.set("wpanel", s.weapons, (v) => {
       e.wpanel.classList.toggle("armed", v === "armed");
