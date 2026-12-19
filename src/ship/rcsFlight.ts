@@ -133,6 +133,13 @@ export class RcsFlight implements Craft {
   auto: { lin: Vector3; rate: Vector3 } | null = null;
   /** The key that toggles fine control (null: something else owns it, e.g. the docking autopilot). */
   precisionKey: string | null = "KeyP";
+  /**
+   * Radar altitude (m above the ground under the feet), when a lander judge provides it. In fine
+   * control it sets the sink rate C asks for: quick high up, a crawl over the last metres.
+   */
+  altitude: (() => number) | null = null;
+  /** The sink rate (m/s) fine control is holding right now, for the HUD (0 when not descending). */
+  sinkTarget = 0;
 
   private tmpV = new Vector3();
   private tmpV2 = new Vector3();
@@ -230,23 +237,33 @@ export class RcsFlight implements Craft {
 
     // Brake: fire RCS against velocity relative to the reference frame, on axes you aren't flying.
     this.braking = input.down("KeyB") && !this.locked;
-    if (this.braking) {
+    // Fine control in gravity: with WASD released, the computer nulls drift over the ground, so
+    // the ship hangs where you left it and every tap is a small, deliberate move.
+    const holdDrift = this.precision && !!this.gravity && !this.locked;
+    if (this.braking || holdDrift) {
       const ref = this.reference ? this.reference(this.tmpV2) : this.tmpV2.set(0, 0, 0);
       this.invQ.copy(this.quaternion).invert();
       const rel = this.tmpV.subVectors(this.velocity, ref).applyQuaternion(this.invQ);
       const want = (v: number, a: number) => clamp((-v * 2.5) / a, 1);
       if (strafe === 0) lin.x = want(rel.x, s.rcsLateral);
-      if (lift === 0) lin.y = want(rel.y, rel.y > 0 ? s.rcsDown : s.rcsUp);
+      if (lift === 0 && this.braking) lin.y = want(rel.y, rel.y > 0 ? s.rcsDown : s.rcsUp);
       if (fwd === 0) lin.z = want(rel.z, s.rcsAxial);
     }
     // Hover hold: in RATE mode, with gravity and no up/down command, the computer fires the hover
     // jets to cancel the weight and null the vertical speed, so a ship you leave alone floats.
     // (T for FREE mode gives you raw physics again; Space / C climb and descend.)
     this.hovering = false;
-    if (this.gravity && (this.sas === "rate" || this.braking) && lift === 0 && !this.locked) {
+    this.sinkTarget = 0;
+    if (this.gravity && (this.sas === "rate" || this.braking) && (lift === 0 || this.precision) && !this.locked) {
       const up = this.tmpV2.copy(this.position).normalize();
       const g = this.gravity(this.position, this.tmpV).length();
-      const want = up.multiplyScalar(g - this.velocity.dot(up) * 1.6); // world accel along the vertical
+      // Fine control: Space / C ask for a vertical speed, not a thrust. Down scales with height
+      // (12 % of the radar altitude a second, 0.5–5 m/s), so holding C lands you softly.
+      let vT = 0;
+      if (this.precision && lift > 0) vT = 1.2;
+      if (this.precision && lift < 0) vT = -Math.max(0.5, Math.min(5, (this.altitude?.() ?? 40) * 0.12));
+      this.sinkTarget = -vT;
+      const want = up.multiplyScalar(g + (vT - this.velocity.dot(up)) * 1.6); // world accel along the vertical
       want.applyQuaternion(this.invQ.copy(this.quaternion).invert()); // → body frame; the hover jets push +y
       lin.y = clamp(want.y / (want.y > 0 ? s.rcsUp : s.rcsDown), 1);
       this.hovering = true;

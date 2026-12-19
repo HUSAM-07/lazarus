@@ -1,4 +1,4 @@
-import { Color, MeshStandardMaterial, Vector3 } from "three";
+import { Color, MeshStandardMaterial, Vector3, Vector4 } from "three";
 import { GLSL_NOISE } from "../engine/noise";
 import { withRayTracedShadows } from "../render/raytrace";
 import { rockTexture } from "./rockTexture";
@@ -31,7 +31,7 @@ export interface RockMaterialOptions {
 }
 
 export interface RockMaterial extends MeshStandardMaterial {
-  userData: { uniforms: { uTime: { value: number } } };
+  userData: { uniforms: { uTime: { value: number }; uHole: { value: Vector4 } } };
 }
 
 /** Tiles per metre for the macro scale (parallax). */
@@ -54,6 +54,10 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
     uRockTex: { value: rockTexture },
     uMacro: { value: MACRO },
     uPom: { value: new Vector3(POM_DISTANCE, POM_DEPTH, 0) },
+    // Terrain patch hand-over (object space, metres): inside this sphere the coarse Moon sinks
+    // a few metres so the fine patch drawn there always wins. A vertex move, not a discard, so
+    // the GPU keeps its early depth rejection. w = 0 turns it off.
+    uHole: { value: new Vector4(0, 0, 0, 0) },
   };
   mat.userData.uniforms = uniforms;
 
@@ -65,6 +69,7 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
         "#include <common>",
         `#include <common>
          attribute float glow;
+         uniform vec4 uHole;
          varying float vGlow;
          varying vec3 vObjPos;
          varying vec3 vRockPos;
@@ -75,6 +80,10 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+         if (uHole.w > 0.0) {
+           float holeK = 1.0 - smoothstep(uHole.w * 0.75, uHole.w, distance(position, uHole.xyz));
+           transformed -= normalize(position) * holeK * 4.0;
+         }
          vGlow = glow;
          vObjPos = position;
          // "Rock space": the object's own axes, but in metres, so detail is

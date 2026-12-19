@@ -27,8 +27,12 @@ import type { LandReadout } from "./readouts";
  * gear down, slow vertically and sideways, and nearly level.
  */
 export const LUNAR_G = 2.4;
+const X_AXIS = new Vector3(1, 0, 0);
+const Y_AXIS = new Vector3(0, 1, 0);
 export const TOUCHDOWN = { vs: 2.0, hs: 1.2, tilt: 10 };
 const CRASH = { vs: 5, tilt: 25 };
+/** Ground slope (°): the legs level the ship up to `ok`; past `tip` she slides over on contact. */
+export const SLOPE = { ok: 12, tip: 22 };
 export const PAD_RADIUS = 30;
 const DEG = 180 / Math.PI;
 
@@ -39,6 +43,8 @@ export interface LanderModel {
   /** 0 = up, 1 = down and locked. */
   gear: number;
   gearTarget: number;
+  /** Optional: extend leg i by `metres` to reach uneven ground (see BellyHardware.reach). */
+  reach?(i: number, metres: number): void;
 }
 
 export interface LandingOptions {
@@ -210,9 +216,20 @@ export class LandingSim {
     gear: false,
     dist: 0,
     relVelocity: new Vector3(),
-    checks: { vs: false, hs: false, tilt: false, gear: false, pad: false },
+    checks: { vs: false, hs: false, tilt: false, gear: false, pad: false, slope: true },
     landed: false,
+    slope: 0,
+    padRequired: true,
   };
+  /** Ground normal under the ship (the local vertical over the pad). */
+  private normal = new Vector3();
+  private e1 = new Vector3();
+  private e2 = new Vector3();
+  private probe = new Vector3();
+  /** Ground point under each foot this frame, and the feet in cyclic order (for the plane fit). */
+  private contacts: Vector3[] = [];
+  private cyclic: number[] | null = null;
+  private heights: number[] = [];
   private lastTime = -1;
   private cooldown = 0;
   private foot = new Vector3();
@@ -235,6 +252,7 @@ export class LandingSim {
     options: LandingOptions = {},
   ) {
     this.opts = { g: LUNAR_G, bellyY: -1.6, padMargin: 4, anywhere: false, liftOff: false, levelHold: false, ...options };
+    this.read.padRequired = !this.opts.anywhere;
     this.bind();
   }
 
@@ -250,6 +268,42 @@ export class LandingSim {
     // B brakes to a hover (zero velocity relative to the ground).
     this.craft.reference = (out) => out.set(0, 0, 0);
     this.craft.levelHold = this.opts.levelHold;
+    // Fine control's sink rate follows the radar altitude.
+    this.craft.altitude = () => this.read.alt;
+  }
+
+  /**
+   * Best-fit plane of the ground points under four feet: the cross product of the quad's two
+   * diagonals (feet taken in cyclic order around the hull). Its normal goes to `this.normal`.
+   */
+  private footprintSlope(feet: Vector3[], up: Vector3) {
+    if (!this.cyclic) {
+      const ang = feet.map((f, i) => [Math.atan2(f.z, f.x), i] as const).sort((a, b) => a[0] - b[0]);
+      this.cyclic = ang.map(([, i]) => i);
+    }
+    const [a, b, c, d] = this.cyclic.map((i) => this.contacts[i]);
+    const n = this.normal.crossVectors(this.e1.subVectors(c, a), this.e2.subVectors(d, b)).normalize();
+    if (n.dot(up) < 0) n.negate();
+    return Math.acos(Math.min(1, n.dot(up))) * DEG;
+  }
+
+  /**
+   * Slope of the terrain under `p` (°), from four height samples 3 m around it; the normal goes
+   * to `this.normal`. Over the pad deck it's flat by construction.
+   */
+  private slopeAt(p: Vector3, up: Vector3, overPad: boolean) {
+    if (overPad) {
+      this.normal.copy(up);
+      return 0;
+    }
+    const e1 = this.e1.crossVectors(up, Math.abs(up.y) < 0.9 ? Y_AXIS : X_AXIS).normalize();
+    const e2 = this.e2.crossVectors(up, e1);
+    const R = p.length();
+    const h = (a: Vector3, s: number) => this.moon.surfaceRadius(this.probe.copy(up).multiplyScalar(R).addScaledVector(a, s).normalize());
+    const dx = (h(e1, 3) - h(e1, -3)) / 6;
+    const dy = (h(e2, 3) - h(e2, -3)) / 6;
+    this.normal.copy(up).addScaledVector(e1, -dx).addScaledVector(e2, -dy).normalize();
+    return Math.acos(Math.min(1, this.normal.dot(up))) * DEG;
   }
 
   /** Back to airborne (a new mission). */
@@ -284,14 +338,16 @@ export class LandingSim {
     const feet = model.gear > 0.5 ? model.feet : this.belly;
     let minH = Infinity;
     let onPad = false;
-    for (const f of feet) {
+    feet.forEach((f, i) => {
       this.foot.copy(f).applyQuaternion(craft.quaternion).add(craft.position);
       const g = this.groundAt(this.foot, up);
+      (this.contacts[i] ??= new Vector3()).copy(this.foot).addScaledVector(up, -g.height);
+      this.heights[i] = g.height;
       if (g.height < minH) {
         minH = g.height;
         onPad = g.pad;
       }
-    }
+    });
     const v = craft.velocity;
     read.alt = Math.max(0, minH);
     read.vs = -v.dot(up);
@@ -301,12 +357,21 @@ export class LandingSim {
     read.gear = model.gearTarget > 0.5;
     read.dist = this.pad.horizontalDistance(craft.position);
     read.relVelocity.copy(v);
+    // Ground slope: the plane through the ground under the feet (what the legs will stand on),
+    // or a local sample with the gear up. Only worth it near the ground.
+    if (minH < 60 && feet.length >= 4) read.slope = this.footprintSlope(feet, up);
+    else if (minH < 60) read.slope = this.slopeAt(craft.position, up, this.pad.horizontalDistance(craft.position) <= this.pad.radius);
+    else {
+      read.slope = 0;
+      this.normal.copy(up);
+    }
     read.checks = {
       vs: read.vs <= TOUCHDOWN.vs,
       hs: read.hs <= TOUCHDOWN.hs,
       tilt: read.tilt <= TOUCHDOWN.tilt,
       gear: model.gear > 0.95,
       pad: read.dist <= this.pad.radius - this.opts.padMargin,
+      slope: read.slope <= SLOPE.ok,
     };
 
     if (this.landed) {
@@ -322,17 +387,22 @@ export class LandingSim {
         this.events.toast?.("Lift-off", "Hover jets", false);
         return;
       }
-      // Settle upright onto the deck: keep the heading, level the hull.
-      const fwd = craft.forward(this.tmp).addScaledVector(up, -craft.forward(new Vector3()).dot(up)).normalize();
+      // Settle onto the ground: keep the heading, stand on the legs (level on the deck, with the
+      // slope on open ground — the gear takes up to SLOPE.ok).
+      const n = this.normal;
+      const fwd = craft.forward(this.tmp).addScaledVector(n, -craft.forward(new Vector3()).dot(n)).normalize();
       const save = craft.quaternion.clone();
-      craft.setOrientation(fwd, up);
+      craft.setOrientation(fwd, n);
       this.uprightQ.copy(craft.quaternion);
       craft.quaternion.copy(save).slerp(this.uprightQ, 1 - Math.exp(-3 * dt));
       craft.position.addScaledVector(up, -minH);
       craft.velocity.set(0, 0, 0);
       craft.angular.set(0, 0, 0);
+      // Each leg's oleo runs out to its own patch of ground.
+      if (model.reach) for (let i = 0; i < feet.length; i++) model.reach(i, this.heights[i] - minH);
       return;
     }
+    if (model.reach) for (let i = 0; i < model.feet.length; i++) model.reach(i, 0);
 
     if (minH > 0) return;
     // ---- contact
@@ -345,9 +415,13 @@ export class LandingSim {
       this.events.crash?.(vs > CRASH.vs ? `Hit the ground at ${vs.toFixed(1)} m/s. The gear collapsed.` : `Touched down ${read.tilt.toFixed(0)}° off level and tipped over.`);
       return;
     }
+    if (read.slope > SLOPE.tip) {
+      this.events.crash?.(`The ground slopes ${read.slope.toFixed(0)}° here. She slid and tipped over.`);
+      return;
+    }
     craft.position.addScaledVector(up, -minH);
     const padOk = onPad && read.checks.pad;
-    const ok = read.checks.vs && read.checks.hs && read.checks.tilt && read.checks.gear && (padOk || this.opts.anywhere);
+    const ok = read.checks.vs && read.checks.hs && read.checks.tilt && read.checks.gear && read.checks.slope && (padOk || this.opts.anywhere);
     if (ok) {
       this.landed = true;
       this.onPad = padOk;
@@ -357,7 +431,7 @@ export class LandingSim {
       craft.velocity.set(0, 0, 0);
       this.events.sound?.("touchdown");
       this.events.shake?.(0.3);
-      this.events.toast?.(padOk ? "Touchdown" : "Down on the regolith", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°${this.opts.liftOff ? " · hold Space to lift off" : ""}`, true);
+      this.events.toast?.(padOk ? "Touchdown" : "Down on the regolith", `${vs.toFixed(2)} m/s · ${padOk ? `${read.tilt.toFixed(1)}°` : `${read.slope.toFixed(0)}° slope`}${this.opts.liftOff ? " · hold Space to lift off" : ""}`, true);
       return;
     }
     // Hard or off-pad contact: the struts absorb most of it, the ship skips.
@@ -370,13 +444,22 @@ export class LandingSim {
         this.events.sound?.("contact");
         this.events.shake?.(Math.min(0.8, vs / 6));
         this.events.damage?.(4 + vs * 5);
-        const why = !onPad ? "missed the pad" : !read.checks.vs ? "too fast" : !read.checks.hs ? "sliding sideways" : !read.checks.tilt ? "not level" : "gear not locked";
+        const why = !read.checks.slope ? `too steep here (${read.slope.toFixed(0)}°)` : !onPad && !this.opts.anywhere ? "missed the pad" : !read.checks.vs ? "too fast" : !read.checks.hs ? "sliding sideways" : !read.checks.tilt ? "not level" : "gear not locked";
         this.events.toast?.("Bounced", why);
       }
     } else {
       // Resting on terrain off the pad: stop sinking, scrub sideways speed.
       craft.velocity.addScaledVector(up, Math.max(0, vs));
       craft.velocity.multiplyScalar(Math.exp(-3 * dt));
+      if (!read.checks.slope) {
+        // Too steep to stand: the feet skid downhill until you lift off.
+        const downhill = this.probe.copy(this.normal).addScaledVector(up, -this.normal.dot(up));
+        craft.velocity.addScaledVector(downhill, this.opts.g * 2 * dt);
+        if (this.cooldown <= 0) {
+          this.cooldown = 3;
+          this.events.toast?.("Too steep", `${read.slope.toFixed(0)}° under the feet (12° max) · lift off and find flatter ground`);
+        }
+      }
     }
   }
 

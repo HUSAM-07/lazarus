@@ -38,9 +38,10 @@ import type { Suit } from "./suit";
  */
 export const EVA = {
   g: 1.62,
-  walk: 0.85,
-  lope: 2.0,
-  accel: 1.4,
+  // Brisker than Apollo's 0.7–2.2 m/s: the suits are lighter and players have places to be.
+  walk: 1.25,
+  lope: 3.0,
+  accel: 1.9,
   airAccel: 0.15,
   jump: 1.27,
   hop: 0.62, // lope flight phase: ~0.75 s
@@ -229,7 +230,7 @@ export class Astronaut {
       const ang = Math.atan2(this.tmp2.crossVectors(this.facing, dir).dot(up), this.facing.dot(dir));
       this.facing.applyAxisAngle(up, Math.sign(ang) * Math.min(Math.abs(ang), 3.2 * dt));
     }
-    this.gait = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 1.15 ? "lope" : "walk";
+    this.gait = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 1.7 ? "lope" : "walk";
     this.walked += speed * dt;
     this.lastStep += dt;
 
@@ -307,7 +308,7 @@ export class Astronaut {
   /** Procedural gait: joint angles from the gait phase. */
   private pose(speed: number, time: number) {
     const b = this.suit.bones;
-    const s = Math.min(1, speed / 0.9);
+    const s = Math.min(1, speed / 1.2);
     const φ = this.phase;
     const targetLean = this.gait === "lope" ? -0.32 : this.gait === "walk" ? -0.12 - 0.08 * s : this.gait === "air" ? -0.22 : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, 4 * (1 / 60));

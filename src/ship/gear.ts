@@ -42,6 +42,11 @@ export interface BellyHardware {
    * null if the point is not over the lowered ramp.
    */
   rampHeight(x: number, z: number): number | null;
+  /**
+   * Leg `i`'s oleo extends `metres` (ship root frame, 0..REACH × scale) past its normal stroke to
+   * find the ground: on uneven regolith every pad stands on something. Eased in update().
+   */
+  reach(i: number, metres: number): void;
   update(dt: number): void;
 }
 
@@ -65,6 +70,7 @@ const LEGS: LegSpec[] = [
 ];
 const PAD = 0.36; // ankle + pad thickness under the piston
 const STROKE = 1.2; // how far the piston extends in the last beat
+const REACH = 1.6; // extra stroke (hull units) for uneven ground
 
 const RAMP = { hingeY: -2.7, hingeZ: 10.5, length: 10, width: 2.8 };
 
@@ -108,7 +114,9 @@ export function createBellyHardware(mats: { hull: Material; metal: Material }, s
     piston.position.y = -spec.upper;
     swing.add(piston);
     const pk = new Kit();
-    pk.add(new CylinderGeometry(0.27, 0.27, lower + 0.6, 12), [0, -(lower + 0.6) / 2 + 0.6, 0]);
+    // (Long enough that, at full reach, its top is still inside the strut.)
+    const top = 0.6 + REACH;
+    pk.add(new CylinderGeometry(0.27, 0.27, lower + top, 12), [0, -(lower + top) / 2 + top, 0]);
     // Torque links: the scissor that stops the piston from spinning.
     pk.rod([0, 0.45, -0.38], [0, -lower * 0.45, -0.6], 0.07, 5);
     pk.rod([0, -lower * 0.45, -0.6], [0, -lower + 0.15, -0.36], 0.07, 5);
@@ -157,6 +165,8 @@ export function createBellyHardware(mats: { hull: Material; metal: Material }, s
   const rampAngle = Math.asin((RAMP.hingeY - FOOT_Y) / RAMP.length);
   const feet = LEGS.map((s) => new Vector3(s.x, FOOT_Y, s.z).multiplyScalar(scale));
   const tmp = new Vector3();
+  const reachTarget = LEGS.map(() => 0);
+  const reachNow = LEGS.map(() => 0);
   const rampTip = new Vector3();
   const ramBase = new Vector3();
 
@@ -182,6 +192,9 @@ export function createBellyHardware(mats: { hull: Material; metal: Material }, s
       if (s < 0 || s > RAMP.length) return null;
       return (RAMP.hingeY - s * Math.sin(rampAngle) + 0.05) * scale;
     },
+    reach(i, metres) {
+      reachTarget[i] = Math.max(0, Math.min(REACH, metres / scale));
+    },
     update(dt) {
       // ~3.2 s for the full gear sequence, ~2.5 s for the ramp.
       hw.gear += Math.sign(hw.gearTarget - hw.gear) * Math.min(Math.abs(hw.gearTarget - hw.gear), dt / 3.2);
@@ -190,13 +203,14 @@ export function createBellyHardware(mats: { hull: Material; metal: Material }, s
       const doorT = smooth(0, 0.22, g);
       const swingT = smooth(0.18, 0.72, g);
       const extT = smooth(0.7, 1, g);
-      for (const leg of legs) {
+      legs.forEach((leg, i) => {
+        reachNow[i] += (reachTarget[i] - reachNow[i]) * Math.min(1, dt * 5);
         const stowed = (leg.spec.fold * Math.PI) / 2;
         leg.swing.rotation.x = stowed * (1 - swingT);
-        leg.piston.position.y = -leg.spec.upper + STROKE * (1 - extT);
+        leg.piston.position.y = -leg.spec.upper + STROKE * (1 - extT) - reachNow[i] * extT;
         leg.foot.rotation.x = -leg.swing.rotation.x; // pad stays parallel to the hull
-        leg.doors.forEach((d, i) => (d.rotation.z = (i === 0 ? -1 : 1) * doorT * 1.75));
-      }
+        leg.doors.forEach((d, j) => (d.rotation.z = (j === 0 ? -1 : 1) * doorT * 1.75));
+      });
       const a = -rampAngle * smooth(0, 1, hw.ramp);
       rampHinge.rotation.x = a;
       glow.visible = hw.ramp > 0.02;

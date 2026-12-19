@@ -280,7 +280,10 @@ export class Hud {
       this.check("l-hs", `${r.hs.toFixed(1)} m/s`, r.checks.hs);
       this.check("l-tilt", `${r.tilt.toFixed(0)}°`, r.checks.tilt);
       this.check("l-gear", r.checks.gear ? "Down" : r.gear ? "Moving" : "Up", r.checks.gear);
+      this.check("l-slope", r.alt < 60 ? `${r.slope.toFixed(0)}°` : "—", r.checks.slope);
       this.check("l-pad", r.dist < 1000 ? `${Math.round(r.dist)} m` : `${(r.dist / 1000).toFixed(1)} km`, r.checks.pad);
+      // Landing anywhere: the pad distance is a bearing, not a requirement.
+      this.set("l-pad-info", String(!r.padRequired), () => $("l-pad").classList.toggle("info", !r.padRequired));
     }
   }
 

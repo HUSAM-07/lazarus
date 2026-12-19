@@ -41,7 +41,7 @@ function dock(range: number, ok: boolean, docked = false, decay = Infinity, spin
 }
 
 function land(alt: number): LandReadout {
-  return { kind: "land", alt, vs: 1, hs: 0, tilt: 0, gear: true, dist: 0, relVelocity: v(), checks: { vs: true, hs: true, tilt: true, gear: true, pad: true }, landed: false };
+  return { kind: "land", alt, vs: 1, hs: 0, tilt: 0, gear: true, dist: 0, relVelocity: v(), checks: { vs: true, hs: true, tilt: true, gear: true, pad: true, slope: true }, landed: false, slope: 0, padRequired: true };
 }
 
 const SFX_ONLY = { music: 0 };

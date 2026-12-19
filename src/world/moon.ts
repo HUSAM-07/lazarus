@@ -145,6 +145,28 @@ export class MoonShape {
   }
 }
 
+/**
+ * One surface vertex: samples the shape (into `s`), writes its albedo at colors[i*3..], and
+ * returns the surface radius. Shared by the whole-Moon mesh and the fine terrain patch, so the
+ * two are coloured identically.
+ */
+export function moonVertex(shape: MoonShape, tint: Simplex3, dir: Vector3, s: { height: number; glow: number; mare: number }, colors: Float32Array, i: number) {
+  shape.sample(dir, s);
+  // Albedo: highlands light grey, maria darker, slight warm/cool variation.
+  const t = tint.noise(dir.x * 3, dir.y * 3, dir.z * 3) * 0.04;
+  let g = 0.62 - s.mare * 0.22 + s.height * 0.0012;
+  g = Math.min(0.8, Math.max(0.22, g));
+  // Scorched basalt inside the blast zone.
+  const scorch = Math.min(1, s.glow * 1.6);
+  colors[i * 3 + 0] = (g + t) * (1 - scorch) + 0.16 * scorch;
+  colors[i * 3 + 1] = (g + t * 0.5) * (1 - scorch) + 0.08 * scorch;
+  colors[i * 3 + 2] = (g - t) * (1 - scorch) + 0.06 * scorch;
+  return shape.radius + s.height;
+}
+
+/** The albedo tint noise (same seed for every user). */
+export const moonTint = () => new Simplex3(WORLD.seed + 99);
+
 export function createMoon(shape: MoonShape): { mesh: Mesh; material: RockMaterial } {
   // Icosphere = evenly spaced vertices (a UV sphere bunches them at the poles).
   let geo: BufferGeometry = new IcosahedronGeometry(1, 96);
@@ -158,23 +180,12 @@ export function createMoon(shape: MoonShape): { mesh: Mesh; material: RockMateri
   const glow = new Float32Array(count);
   const dir = new Vector3();
   const s = { height: 0, glow: 0, mare: 0 };
-  const tint = new Simplex3(WORLD.seed + 99);
+  const tint = moonTint();
 
   for (let i = 0; i < count; i++) {
     dir.fromBufferAttribute(pos, i).normalize();
-    shape.sample(dir, s);
-    const r = shape.radius + s.height;
+    const r = moonVertex(shape, tint, dir, s, colors, i);
     pos.setXYZ(i, dir.x * r, dir.y * r, dir.z * r);
-
-    // Albedo: highlands light grey, maria darker, slight warm/cool variation.
-    const t = tint.noise(dir.x * 3, dir.y * 3, dir.z * 3) * 0.04;
-    let g = 0.62 - s.mare * 0.22 + s.height * 0.0012;
-    g = Math.min(0.8, Math.max(0.22, g));
-    // Scorched basalt inside the blast zone.
-    const scorch = Math.min(1, s.glow * 1.6);
-    colors[i * 3 + 0] = (g + t) * (1 - scorch) + 0.16 * scorch;
-    colors[i * 3 + 1] = (g + t * 0.5) * (1 - scorch) + 0.08 * scorch;
-    colors[i * 3 + 2] = (g - t) * (1 - scorch) + 0.06 * scorch;
     glow[i] = s.glow;
   }
 

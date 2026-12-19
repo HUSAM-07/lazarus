@@ -55,8 +55,12 @@ export interface LandReadout {
   /** Horizontal distance to the pad centre (m). */
   dist: number;
   relVelocity: Vector3;
-  checks: { vs: boolean; hs: boolean; tilt: boolean; gear: boolean; pad: boolean };
+  checks: { vs: boolean; hs: boolean; tilt: boolean; gear: boolean; pad: boolean; slope: boolean };
   landed: boolean;
+  /** Slope of the ground under the ship (°; 0 over the pad deck). */
+  slope: number;
+  /** False when any level ground will do (the Lazarus): the pad row is information, not a check. */
+  padRequired: boolean;
 }
 
 export type Readout = DockReadout | LandReadout;

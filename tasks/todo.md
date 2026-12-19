@@ -343,3 +343,24 @@ Added mid-way (user): lift-off from the pad, a nav map, an enterable lunar cabin
   EVA 18.2/19.2, Harbor approach 11.3/12.3, **aboard Harbor 9.3/10.2 (85 calls)**, **habitat 12.9/13.9**.
   The new interiors are the cheapest scenes in the game.
 - tsc clean.
+
+## Land anywhere on the Moon, fine control, faster moonwalk (2026-12-19)
+- [x] Fine control on the Lazarus (H; P stays the autopilot): 25 % jets, drift over the ground nulled
+      when WASD is released, and Space / C ask for a vertical *speed*: C sinks at 12 % of the radar
+      altitude per second (0.5–5 m/s), so holding C from 45 m lands at 0.5 m/s
+- [x] Terrain patch (`world/terrainPatch.ts`): the Moon mesh has a vertex every ~14 m and differs from the
+      physics height field by 0.26 m median / 1.2 m p90 / 9.9 m max. Near the ground (< 220 m, < 45 m/s)
+      a 160 m disc at 2 m resolution is built in 2 ms slices (double-buffered), coloured by the same
+      `moonVertex()`; the coarse Moon sinks 4 m inside it in its vertex shader (no discard: keeps the
+      GPU's early depth rejection). Drawn surface vs physics under the feet: ≤ 0.04 m
+- [x] Slope: best-fit plane through the ground under the four feet (diagonal cross product); ≤ 12° lands
+      (the ship settles on the slope), 12–22° skids downhill with a "too steep" toast, > 22° tips over
+- [x] Oleo reach: each leg extends up to 1.9 m to its own ground (saddle-shaped terrain under the footprint)
+- [x] HUD: Ground slope row; pad distance shown as information (neutral) when any ground will do; the
+      minimap stays top-right while landing (it was covering the landing panel)
+- [x] Moonwalk 0.85 → 1.25 m/s, lope 2.0 → 3.0 m/s (lope gait above 1.7 m/s)
+### Review
+- EVA/landing suite 35/35 (HEAD baseline: 25/34, its harness was stale: imposed motion now runs in FREE so the
+  hover hold doesn't cancel it; off-pad cases moved to ground that is actually level, plus a 40° crater-wall tip-over)
+- M-07 scripted run: 3 stars. Off-pad fine landing 520 m out: 0.5 m/s, feet on the drawn ground, EVA walk 1.25 / lope 3.0
+- Terrain patch cost at 5K: within noise (16.5 vs 16.7 ms, 25.1 vs 24.8 ms)

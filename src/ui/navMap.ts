@@ -44,7 +44,7 @@ const CSS = `
 .navmap .nm-k{position:absolute;right:8px;top:5px;font-size:10px;color:var(--muted)}
 .navmap .nm-k kbd{font-family:var(--text);font-size:9px;border:1px solid var(--hair);border-radius:3px;padding:0 4px;color:var(--ink)}
 .navmap.big{top:50%;right:50%;transform:translate(50%,-50%);width:min(620px,80vh);height:min(620px,80vh)}
-#hud.dock .navmap:not(.big),#hud.land .navmap:not(.big){top:auto;bottom:26px}
+#hud.dock .navmap:not(.big){top:auto;bottom:26px}
 `;
 
 export class NavMap {

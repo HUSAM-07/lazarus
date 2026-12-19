@@ -15,6 +15,7 @@ import {
 import { SHIP, WORLD } from "./config";
 import { Input } from "./engine/input";
 import { MoonShape, createMoon } from "./world/moon";
+import { TerrainPatch } from "./world/terrainPatch";
 import { createShardGeometry, DebrisField, type Collider } from "./world/debris";
 import { createEarth } from "./world/earth";
 import { createSky } from "./world/sky";
@@ -113,6 +114,10 @@ function boot() {
   const moonShape = new MoonShape();
   const moon = createMoon(moonShape);
   scene.add(moon.mesh);
+  // 2 m terrain under whoever is near the ground (the whole-Moon mesh has a vertex every ~14 m).
+  const terrainPatch = new TerrainPatch(moonShape, moon.material);
+  scene.add(terrainPatch.mesh);
+  const patchDir = new Vector3();
   const debris = new DebrisField();
   scene.add(debris.group);
   const earth = createEarth();
@@ -228,12 +233,14 @@ function boot() {
     lazBinding = want;
     if (want === "moon") {
       lazSim.bind();
-      lazRcs.precisionKey = null; // P is the landing autopilot
+      lazRcs.precisionKey = "KeyH"; // fine control (P is the landing autopilot)
     } else {
       lazRcs.gravity = null;
       lazRcs.reference = (out) => out.set(0, 0, 0);
       lazRcs.levelHold = false;
       lazRcs.precisionKey = null;
+      lazRcs.precision = false; // docking has its own rate limits
+      lazRcs.altitude = null;
     }
   }
   /** The RCS craft being flown, if any (the Ranger, or the Lazarus in landing mode). */
@@ -421,6 +428,7 @@ function boot() {
   }
 
   function launch(id: string) {
+    terrainPatch.reset();
     const def = missionById(id);
     if (!def) return;
     currentId = id;
@@ -619,7 +627,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
+      __saad: { terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -698,7 +706,7 @@ function boot() {
       __ablate: (name: string, on: boolean) => {
         if (on) ablated.delete(name);
         else ablated.add(name);
-        const vis: Record<string, { visible: boolean }> = { moon: moon.mesh, earth: earth.group, sky: sky.group, debris: debris.group, ship: model.root, dust: dust.object };
+        const vis: Record<string, { visible: boolean }> = { moon: moon.mesh, earth: earth.group, sky: sky.group, debris: debris.group, ship: model.root, dust: dust.object, patch: terrainPatch.mesh };
         if (vis[name]) vis[name].visible = on;
         if (name === "msaa") composer.multisampling = on ? 4 : 0;
         if (name === "rt") rtUniforms.rtEnabled.value = on ? 1 : 0;
@@ -1101,6 +1109,15 @@ function boot() {
     sky.update(camera, time);
     earth.update(time, dt);
     moon.material.userData.uniforms.uTime.value = time;
+    {
+      const walker = eva.onFoot;
+      const focus = walker ? eva.astro.position : craft.position;
+      const v = walker ? eva.astro.velocity : craft.velocity;
+      patchDir.copy(focus).normalize();
+      const alt = focus.length() - moonShape.surfaceRadius(patchDir);
+      const hs = Math.sqrt(Math.max(0, v.lengthSq() - v.dot(patchDir) ** 2));
+      terrainPatch.update(focus, alt, hs, mode === "paused" ? 1 : 2);
+    }
     dust.update(camera, relativeVelocity(relVel));
     const rcs = rcsCraft();
     const jets = !!rcs && active && !rcs.locked;
@@ -1300,7 +1317,7 @@ function boot() {
   // ---------------------------------------------------------------- context
   const KEYS: Record<string, KeyHint[]> = {
     flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["N", "Shot"]],
-    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["N", "Shot"]],
     landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["N", "Shot"]],
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
     dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["N", "Shot"]],
