@@ -57,6 +57,8 @@ export class NavMap {
   private size = 0;
   private a = new Vector3();
   private b = new Vector3();
+  private u = new Vector3();
+  private n = new Vector3();
 
   constructor(
     parent: HTMLElement,
@@ -116,8 +118,9 @@ export class NavMap {
     this.title.textContent = "Cislunar";
     const g = this.g;
     // Plane: Earth to the right, the horizontal perpendicular down.
-    const u = this.a.copy(this.earthPos).normalize();
-    const n = this.b.set(0, 1, 0).cross(u).normalize();
+    // (Own vectors: the ship marker below uses the a/b scratch vectors.)
+    const u = this.u.copy(this.earthPos).normalize();
+    const n = this.n.set(0, 1, 0).cross(u).normalize();
     const P = (p: Vector3) => [p.dot(u), p.dot(n)] as const;
     const [hx, hy] = P(this.harborPos);
     const [sx, sy] = P(s.ship);
@@ -144,7 +147,7 @@ export class NavMap {
     // The Earth: off the map, an arrow at the edge.
     g.fillStyle = "#6fb6ff";
     tri(g, W - 10, c, 0, 6);
-    label(g, "Earth", W - 18, c - 8, "#6fb6ff", "right");
+    label(g, "Earth", W - 8, c + 18, "#6fb6ff", "right");
     // Harbor.
     diamond(g, X(hx), Y(hy), 4, INK);
     label(g, "Harbor", X(hx) + 7, Y(hy) - 6, INK, "left");
