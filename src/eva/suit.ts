@@ -196,6 +196,8 @@ const bone = (parent: Object3D, x: number, y: number, z: number) => {
 
 // Segment sizes (m).
 const DIMS = { pelvis: 1.0, thigh: 0.45, shin: 0.43, ankle: 0.1 };
+/** Between the eyes, in the neck bone's frame: where a first-person camera belongs, and what the head turns about. */
+export const EYES_FROM_NECK = new Vector3(0, 0.168, -0.075);
 
 export function createSuit(): Suit {
   const mats = suitMaterials();
@@ -328,6 +330,7 @@ export function createSuit(): Suit {
   const envMats = [mats.visor, mats.bubble, mats.bearing, mats.blue, mats.shell];
   const restPose = () => {
     for (const b of Object.values(bones)) b.rotation.set(0, 0, 0);
+    pelvis.position.set(0, DIMS.pelvis, 0); // undoes a pose that shifted the body (the flight deck's)
     shoulderL.rotation.z = -0.18;
     shoulderR.rotation.z = 0.18;
     // Rotation signs: +x on a hip / shoulder / elbow swings the limb forward

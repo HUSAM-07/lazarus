@@ -69,6 +69,8 @@ const COCKPITS: Record<"lazarus" | "ranger" | "lander", Cockpit> = {
 const NEAR = 1;
 /** How far the camera stays above the ground (the near plane is 1 m, and the coarse Moon mesh can sit ~1 m proud). */
 const CLEAR = 3;
+/** The eyes, seen from the joint the head turns on (the top of the neck): a little up and forward. */
+const PIVOT_TO_EYES = new Vector3(0, 0.07, -0.08);
 const AXIS_Y = new Vector3(0, 1, 0);
 const AXIS_X = new Vector3(1, 0, 0);
 
@@ -123,7 +125,7 @@ export class ChaseCamera {
     this.looking = true;
     if (this.firstPerson) {
       this.headYaw = Math.max(-2.3, Math.min(2.3, this.headYaw - dx));
-      this.headPitch = Math.max(-0.9, Math.min(1.0, this.headPitch - dy));
+      this.headPitch = Math.max(-0.75, Math.min(1.0, this.headPitch - dy));
     } else if (!this.views[this.view].rigid) {
       this.orbitYaw -= dx;
       this.orbitPitch = Math.max(-1.2, Math.min(1.2, this.orbitPitch - dy));
@@ -131,6 +133,11 @@ export class ChaseCamera {
   }
 
   /** True while the first-person head is turned away from the front (the HUD aids hide). */
+  /** How far the pilot's head is turned left (+) or right (−), radians. */
+  get headTurn() {
+    return this.headYaw;
+  }
+
   get headTurned() {
     return this.firstPerson && Math.hypot(this.headYaw, this.headPitch) > 0.3;
   }
@@ -297,19 +304,21 @@ export class ChaseCamera {
       this.headPitch *= k;
     }
     this.looking = false;
-    // Turning the head also moves the eye a little: the neck pivots behind it, and leaning
-    // to look back shifts it sideways.
     const yaw = this.headYaw, pitch = this.headPitch;
-    this.probe.set(Math.sin(yaw) * -0.12, Math.sin(pitch) * 0.05, (1 - Math.cos(yaw)) * 0.1);
-    cam.position.copy(c.eye).add(this.sway).add(this.probe).applyQuaternion(ship.quaternion).add(ship.position);
+    cam.position.copy(c.eye).add(this.sway).applyQuaternion(ship.quaternion).add(ship.position);
     this.up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     this.lookAt.copy(c.look).applyQuaternion(ship.quaternion).add(ship.position);
     this.m.lookAt(cam.position, this.lookAt, this.up);
     cam.quaternion.setFromRotationMatrix(this.m);
     if (yaw !== 0 || pitch !== 0) {
+      // The head turns on the top of the neck, just behind and below the eyes, so the eyes
+      // swing a little as a real head's do (the torso takes the rest of a look back: Cockpit).
+      this.probe.copy(PIVOT_TO_EYES).applyQuaternion(cam.quaternion);
+      cam.position.sub(this.probe);
       this.qa.setFromAxisAngle(AXIS_Y, yaw);
       this.qb.setFromAxisAngle(AXIS_X, pitch);
       cam.quaternion.multiply(this.qa).multiply(this.qb);
+      cam.position.add(this.probe.copy(PIVOT_TO_EYES).applyQuaternion(cam.quaternion));
     }
     cam.up.copy(this.up);
     if (this.shake > 0.001) {

@@ -1,4 +1,6 @@
 import {
+  MixOperation,
+  BackSide,
   AdditiveBlending,
   BoxGeometry,
   BufferGeometry,
@@ -94,8 +96,8 @@ export interface ShipModel {
   turrets?: Turret[];
   /** Lazarus only: landing legs and the boarding ramp. */
   belly?: BellyHardware;
-  /** Lazarus only: the low-detail flight deck seen through the canopy from outside. */
-  simpleCockpit?: Object3D;
+  /** Lazarus only: first person from the pilot's seat. Swaps the low-detail deck seen from outside for the canopy seen from inside. */
+  flightDeck?(on: boolean): void;
   /** Lazarus only: the pilot (sits in the cockpit until they go outside). */
   crew?: Suit;
   /** Lazarus only: put the pilot back in the seat (after an EVA). */
@@ -314,7 +316,7 @@ export function createShipModel(): ShipModel {
   }
 
   // --- Canopy: dark smoked glass, a faceted gem on top of the nose
-  mesh(
+  const canopy = mesh(
     loft([
       { z: -31.6, a: 0.45, b: 0.3, c: 0.15, y: 2.85 },
       { z: -28, a: 2.2, b: 1.1, c: 0.9, y: 3.9 },
@@ -583,6 +585,13 @@ export function createShipModel(): ShipModel {
   mats.glass.transparent = true;
   mats.glass.opacity = 0.55;
   mats.glass.depthWrite = false;
+  // From the pilot's seat the canopy is seen from inside, where one-sided glass draws nothing and
+  // the deck looks open to space. An inner face: the same reflections, far less smoke, so the
+  // view out stays clear but you can tell you are under glass. Unlit (it fills the screen, so a
+  // physical shader here costs milliseconds), its reflections from the environment map.
+  const innerGlass = new MeshBasicMaterial({ color: 0x2a3440, transparent: true, opacity: 0.16, side: BackSide, depthWrite: false, combine: MixOperation, reflectivity: 0.5 });
+  const canopyInner = mesh(canopy.geometry, innerGlass);
+  canopyInner.visible = false;
 
   const shipGuns: ShipGuns = {
     muzzles: guns.map((g) => g.muzzle),
@@ -608,11 +617,16 @@ export function createShipModel(): ShipModel {
     belly,
     crew,
     seatCrew,
-    simpleCockpit,
+    flightDeck(on) {
+      simpleCockpit.visible = !on;
+      canopyInner.visible = on;
+    },
     shadowRadius: 15 * SHIP_SCALE,
     hideFromReflections: [root],
     setEnvMap(tex, intensity = 1) {
       crew.setEnvMap(tex);
+      innerGlass.envMap = tex;
+      innerGlass.needsUpdate = true;
       for (const m of shaded) {
         m.envMap = tex;
         m.envMapIntensity = m === mats.glass ? 2.4 * intensity : intensity;

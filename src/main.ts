@@ -12,6 +12,7 @@ import {
   WebGLRenderer,
   Object3D,
 } from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { SHIP, WORLD } from "./config";
 import { Input } from "./engine/input";
 import { MoonShape, createMoon } from "./world/moon";
@@ -111,6 +112,11 @@ function boot() {
   const envScene = new Scene();
   envScene.add(sky.group);
   const env = pmrem.fromScene(envScene, 0.02, 1, WORLD.cameraFar);
+  // The flight deck's fill light. Lit only by space, every face turned from the Sun and the Moon
+  // is black and reads as a hole; a soft room stands in for the cabin floodlights.
+  const cabinRoom = new RoomEnvironment();
+  const cabinEnv = pmrem.fromScene(cabinRoom, 0.04).texture;
+  cabinRoom.dispose();
   scene.add(sky.group);
 
   const moonShape = new MoonShape();
@@ -440,7 +446,7 @@ function boot() {
     rtUniforms.rtEnabled.value = high ? 1 : 0;
     reflections.enabled = high;
     ship.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
-    cockpit?.setEnvMap(env.texture, 0.8);
+    cockpit?.setEnvMap(cabinEnv, 0.4);
     rangerModel.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
   }
 
@@ -1114,7 +1120,7 @@ function boot() {
         cockpit.setActive(deck);
         // The flight deck's own screens show what the HTML panels would: hide those.
         hudRoot.classList.toggle("cockpit", deck);
-        ship.simpleCockpit!.visible = !deck;
+        ship.flightDeck!(deck);
       }
       ship.crew.root.visible = true;
       ship.crew.bones.neck.visible = !(eva.onFoot && eva.astro.firstPerson) && !deck;
@@ -1203,7 +1209,7 @@ function boot() {
       hud.update(hs);
       if (cockpit?.active) {
         const near = craft.position.length() < moonShape.radius + 20000;
-        cockpit.update(dt, { hud: hs, craft, up: near ? cockpitUp.copy(craft.position).normalize() : null, gear: ship.belly?.gear ?? 1, stick: input.stick });
+        cockpit.update(dt, { hud: hs, craft, up: near ? cockpitUp.copy(craft.position).normalize() : null, gear: ship.belly?.gear ?? 1, head: chase.headTurn, stick: input.stick });
       }
       context.update(contextState(lastAltitude));
       const m = mapState;

@@ -379,3 +379,14 @@ Added mid-way (user): lift-off from the pad, a nav map, an enterable lunar cabin
       under the pilot's gloved hands, padded sidewalls, sill rails, seat and rear bulkhead. Built on first use,
       drawn only in first person, ~8 draw calls; screens in one canvas at 8 Hz, HUD at 20 Hz. The HTML
       panels it duplicates hide in first person
+
+## Flight deck: looking around (2026-12-19)
+- [x] Inner canopy glass: the hull's canopy is one-sided, so from inside it drew nothing and the deck looked
+      open to space; a faint back-face copy (`ShipModel.flightDeck`) shows the glass from the seat
+- [x] Tub closed to the sill on all four sides with a floor; the rear slab that floated mid-canopy is gone
+- [x] Pilot fitted to the camera: body moved so its eyes are at the eye (it sat 16 cm low, 19 cm ahead), seat
+      built under the hips; `rest()` resets the shift on leaving first person
+- [x] Head turns on the top of the neck (eyes swing a few cm); past ~50° the torso twists too, so a look back
+      doesn't stare into your own backpack; look-down limit 43° so the eye never meets the chest pack
+- [x] Cabin fill light (RoomEnvironment) for the deck: shadowed seat/panels were pure black in vacuum
+- Check: view map over yaw ±180 / pitch −80..60 — no hull seen from inside; sweep screenshots at the limits

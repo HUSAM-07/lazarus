@@ -21,7 +21,7 @@ import {
   type Texture,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Suit } from "../eva/suit";
+import { EYES_FROM_NECK, type Suit } from "../eva/suit";
 import type { HudState } from "../ui/hud";
 import type { Craft } from "./craft";
 
@@ -50,6 +50,8 @@ export interface CockpitData {
   up: Vector3 | null;
   /** 0 = gear up .. 1 = down. */
   gear: number;
+  /** The pilot's head turn, radians, left positive: a look back twists the torso too. */
+  head: number;
   /** Mouse stick (−1..1) and the craft's thrust inputs, to move the controls. */
   stick: { x: number; y: number };
 }
@@ -191,6 +193,10 @@ export class Cockpit {
   private vloc = new Vector3();
   private qi = new Quaternion();
   private worldUp = new Vector3();
+  /** How far the pilot's body moves so their own eyes are at the camera (suit-root frame). */
+  private seatShift = new Vector3();
+  /** Torso twist for a look over the shoulder (radians, left positive). */
+  private twist = 0;
 
   constructor(
     eye: Vector3,
@@ -239,6 +245,28 @@ export class Cockpit {
     b.elbowR.rotation.set(1.2, 0, 0);
     b.wristL.rotation.set(-0.35, 0, 0);
     b.wristR.rotation.set(-0.35, 0, 0);
+    b.pelvis.position.set(0, this.suit.dims.pelvis, 0).add(this.seatShift);
+    // Past about 50° the neck has done its share: the shoulders turn too, so a look back sees
+    // past your shoulder, not into your own backpack. The hands come off the controls meanwhile.
+    b.spine.rotation.y = this.twist;
+  }
+
+  /**
+   * Moves the pilot so their eyes are where the camera is. Otherwise the view is from a hand's
+   * width above and behind their head: look down and you see your chest from overhead, look
+   * back and your own shoulders are in the way.
+   */
+  private fitPilot() {
+    this.seatShift.set(0, 0, 0);
+    this.posePilot();
+    const root = this.suit.root;
+    (root.parent ?? root).updateMatrixWorld(true);
+    this.group.updateMatrixWorld(true);
+    const eyes = root.worldToLocal(this.suit.bones.neck.localToWorld(EYES_FROM_NECK.clone()));
+    const camera = root.worldToLocal(this.group.localToWorld(new Vector3()));
+    this.seatShift.copy(camera).sub(eyes);
+    this.posePilot();
+    root.updateMatrixWorld(true);
   }
 
   /** Where a hand grips, in the cockpit frame (after posePilot). */
@@ -254,7 +282,7 @@ export class Cockpit {
 
   private build() {
     this.built = true;
-    this.posePilot(); // the consoles are sized to where the hands fall
+    this.fitPilot(); // the seat and consoles are sized to where the body and hands fall
     this.atlas = document.createElement("canvas");
     this.atlas.width = CELL * 4;
     this.atlas.height = CELL * 2;
@@ -272,6 +300,7 @@ export class Cockpit {
       dark: std(0x24282d, 0.5, 0.35), // bezels, console tops, glare shield
       steel: std(0x9aa0a8, 0.3, 0.9), // rails, toggles, the stick's shaft
       rubber: std(0x141619, 0.95), // grips, bumpers, seams
+      seat: std(0x4a5058, 0.92), // charcoal padded fabric: dark, but it still shows its shape in shadow
       label: std(0x3b4148, 0.7, 0.1), // engraved switch plates
       lamp: new MeshBasicMaterial({ vertexColors: true }),
       screen: new MeshBasicMaterial({ map: this.atlasTex, color: new Color(1.35, 1.35, 1.35) }),
@@ -394,15 +423,28 @@ export class Cockpit {
     this.stick.position.set(gripR.x, top + 0.06, gripR.z);
     this.buildControls(gripL.y - (top + 0.04), gripR.y - (top + 0.06));
 
+    // ---- The tub: sidewalls, rear wall and floor closed up to the canopy sill, so every way you
+    // look below the glass there is cockpit, never the inside of the hull.
+    const SILL = -0.5, FRONT = -1.1, REAR = 0.95;
+    const len = REAR - FRONT, mid = (REAR + FRONT) / 2;
+    k.box("rubber", 1.72, 0.02, len, [0, DECK - 0.01, mid]); // floor mat
+    for (let i = 0; i < 9; i++) k.box("dark", 0.5, 0.004, 0.03, [0, DECK + 0.002, FRONT + 0.45 + i * 0.16]); // heel treads
+    k.box("trim", 1.78, SILL - DECK, 0.06, [0, (DECK + SILL) / 2, REAR + 0.03]); // rear wall
+    for (let i = 0; i < 6; i++) k.box("rubber", 1.7, 0.008, 0.062, [0, DECK + 0.1 + i * 0.09, REAR + 0.03]);
+    k.box("dark", 1.78, 0.03, 0.1, [0, SILL + 0.015, REAR + 0.02]); // rear coaming
+    for (let i = 0; i < 3; i++) k.box("dark", 0.36, 0.24, 0.12, [-0.45 + i * 0.45, DECK + 0.42, REAR - 0.06]); // avionics bays
+    k.put("lamp", new CylinderGeometry(0.06, 0.06, 0.4, 10), [0.66, DECK + 0.3, REAR - 0.08], undefined, new Color(0.9, 0.06, 0.04)); // fire extinguisher
+    k.box("lamp", 0.1, 0.02, 0.02, [0.66, DECK + 0.53, REAR - 0.08], undefined, LAMP.off);
     // ---- Sidewalls: padded sills outboard of the consoles, ribbed, with grab handles.
     for (const s of [-1, 1]) {
       const x = s * 0.86;
-      k.box("trim", 0.06, -0.5 - DECK, 1.7, [x, (DECK - 0.5) / 2, -0.25]);
-      for (let i = 0; i < 6; i++) k.box("rubber", 0.062, 0.008, 1.7, [x, DECK + 0.1 + i * 0.09, -0.25]);
+      k.box("trim", 0.06, SILL - DECK, len, [x, (DECK + SILL) / 2, mid]);
+      for (let i = 0; i < 6; i++) k.box("rubber", 0.062, 0.008, len, [x, DECK + 0.1 + i * 0.09, mid]);
+      k.box("dark", 0.1, 0.03, len, [x, SILL + 0.015, mid]); // coaming along the top
       k.rod("steel", [x - s * 0.04, -0.56, 0.2], [x - s * 0.04, -0.56, -0.5], 0.012); // grab handle
       for (const z of [0.2, -0.5]) k.box("steel", 0.04, 0.02, 0.02, [x - s * 0.02, -0.56, z]);
-      // Canopy sill rail: runs forward and in to meet the glare shield.
-      k.rod("steel", [x, -0.48, 0.55], [x, -0.48, -0.75], 0.018);
+      // Canopy sill rail: runs from the rear wall forward and in to meet the glare shield.
+      k.rod("steel", [x, -0.47, REAR], [x, -0.47, -0.75], 0.018);
       k.rod("steel", [x, -0.48, -0.75], [s * 0.68, -0.43, -1.02], 0.018);
       // Circuit-breaker panel on the sill, low and outboard.
       k.push([x - s * 0.031, -0.78, 0.15], [0, -s * Math.PI / 2, 0]);
@@ -411,18 +453,18 @@ export class Cockpit {
       k.pop();
     }
 
-    // ---- The seat (the pilot sits in it; you see it looking down and back) and the bulkhead.
-    k.box("rubber", 0.58, 0.1, 0.56, [0, -1.11, -0.1]);
-    k.box("rubber", 0.56, 0.9, 0.12, [0, -0.62, 0.28], [0.14, 0, 0]);
+    // ---- The seat, built under the pilot: cushion just below the hips, back and headrest behind.
+    const hips = this.group.worldToLocal(this.suit.bones.pelvis.getWorldPosition(new Vector3()));
+    const cy = hips.y - 0.1, cz = hips.z; // cushion top, under the hips
+    k.box("seat", 0.58, 0.1, 0.56, [0, cy - 0.05, cz + 0.06]);
+    k.box("dark", 0.4, cy - 0.1 - DECK, 0.4, [0, (cy - 0.1 + DECK) / 2, cz + 0.06]); // pedestal
+    k.box("seat", 0.56, 0.9, 0.12, [0, cy + 0.44, cz + 0.44], [0.14, 0, 0]);
     for (const s of [-1, 1]) {
-      k.box("rubber", 0.1, 0.62, 0.16, [s * 0.3, -0.7, 0.26], [0.14, 0, 0]); // bolsters
-      k.box("steel", 0.03, 0.03, 0.5, [s * 0.3, -1.16, -0.08]); // seat rails
+      k.box("seat", 0.1, 0.62, 0.16, [s * 0.3, cy + 0.36, cz + 0.42], [0.14, 0, 0]); // bolsters
+      k.box("rubber", 0.012, 0.86, 0.124, [s * 0.12, cy + 0.44, cz + 0.44], [0.14, 0, 0]); // seams
+      k.box("steel", 0.03, 0.03, 0.5, [s * 0.3, DECK + 0.015, cz + 0.08]); // seat rails
     }
-    k.box("rubber", 0.3, 0.24, 0.1, [0, 0.02, 0.36], [0.14, 0, 0]); // headrest
-    k.box("trim", 1.7, 1.6, 0.06, [0, -0.36, 0.78]);
-    for (let i = 0; i < 3; i++) k.box("dark", 0.36, 0.24, 0.22, [-0.45 + i * 0.45, -0.25, 0.68]); // avionics bays
-    k.put("lamp", new CylinderGeometry(0.06, 0.06, 0.4, 10), [0.62, -0.7, 0.66], undefined, new Color(0.9, 0.06, 0.04)); // fire extinguisher
-    k.box("lamp", 0.1, 0.02, 0.02, [0.62, -0.47, 0.66], undefined, LAMP.off);
+    k.box("seat", 0.3, 0.24, 0.1, [0, cy + 1.08, cz + 0.52], [0.14, 0, 0]); // headrest
 
     k.bake(this.mats, this.group);
     this.group.add(this.stick, this.throttle, this.gearLever);
@@ -452,6 +494,7 @@ export class Cockpit {
   update(dt: number, d: CockpitData) {
     if (!this.group.visible) return;
     this.time += dt;
+    this.twist = Math.sign(d.head) * Math.max(0, Math.abs(d.head) - 0.9) * 0.65;
     this.posePilot();
     // The controls follow the inputs (a few degrees: these are short-throw, force-sensing).
     this.stick.rotation.set(d.stick.y * 0.22, 0, -d.stick.x * 0.22);
