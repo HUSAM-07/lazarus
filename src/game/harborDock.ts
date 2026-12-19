@@ -46,11 +46,17 @@ export const rateLimit = (range: number) => Math.max(0.3, 0.02 * Math.max(0, ran
 
 export type HarborPhase = "off" | "requesting" | "toA" | "approach" | "final" | "capture" | "docked" | "waveoff" | "departing";
 
-/** The Lazarus's hull for station collisions: spheres along the keel (ship-root metres; x, y, z, r). */
+/**
+ * The Lazarus's hull for station collisions (ship-root metres; x, y, z, r):
+ * three spheres along the keel and one on each wing, reaching the 25 m
+ * half-span, so a wing can't slice through a solar array or radiator unnoticed.
+ */
 const HULL: [number, number, number, number][] = [
   [0, 0.5, -32, 9],
   [0, 0, -8, 14],
   [0, 0, 20, 15],
+  [-17, 0, 6, 8],
+  [17, 0, 6, 8],
 ];
 
 const DEG = 180 / Math.PI;
@@ -70,6 +76,8 @@ export class HarborDock {
   waveOffs = 0;
   /** The docking autopilot is flying. */
   autopilot = false;
+  /** The autopilot flew at some point since the last reset (an assisted dock scores one star at most). */
+  assisted = false;
   readonly read: DockReadout = {
     kind: "dock",
     range: 0,
@@ -145,7 +153,7 @@ export class HarborDock {
     this.phase = "off";
     this.goApproach = this.goCapture = false;
     this.waveOffs = 0;
-    this.autopilot = false;
+    this.autopilot = this.assisted = false;
     this.craft.auto = null;
     this.craft.locked = false;
     this.harbor.ring = this.harbor.ringTarget = 0;
@@ -195,6 +203,7 @@ export class HarborDock {
   setAutopilot(on: boolean) {
     const can = this.phase === "toA" || this.phase === "approach" || this.phase === "final" || this.phase === "waveoff";
     this.autopilot = on && can;
+    if (this.autopilot) this.assisted = true;
     if (!this.autopilot) this.craft.auto = null;
   }
 

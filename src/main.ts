@@ -489,7 +489,9 @@ function boot() {
     const def = runner.def!;
     const ok = runner.state === "complete";
     const time = runner.elapsed;
-    const stars = ok ? starsFor(time, def.par) : 0;
+    // A dock the autopilot flew (any part of) earns one star: the stars are for flying it yourself.
+    const assisted = ok && def.id === "m8" && harborDock.assisted;
+    const stars = ok ? (assisted ? 1 : starsFor(time, def.par)) : 0;
     const newBest = ok ? save.submit(def.id, time, stars) : false;
     input.releaseLock();
     hud.show(false);
@@ -505,6 +507,7 @@ function boot() {
       kills,
       newBest,
       hasNext: i >= 0 && i < MISSIONS.length - 1,
+      note: assisted ? "Autopilot-assisted dock: one star. Fly it yourself for three." : undefined,
     });
   }
 

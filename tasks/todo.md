@@ -239,3 +239,28 @@ Verification
 - Known: entering docking mode costs one ~70 ms frame (CPU/layout, not shaders; the program count doesn't change).
 - Not verified by this session: the other v0.8 items above (guns, turrets, bay doors, gear, cockpit, landing mode,
   lunar base, EVA, suit sounds) beyond a no-error smoke run of M-07. The scripted EVA/landing runs and the bench against v0.7 are still to do.
+
+### Follow-up verification (2026-12-19, on 5aad1ea)
+
+- M-07 scripted landing + EVA (`?mission=m7&warp=4`): lands on the pad, climbs out, lopes 92 m,
+  plants the flag, walks back, boards at the ramp, mission complete. Same result as before the commit.
+- Bench, v0.7 (7e586bd) vs v0.8 (5aad1ea), both dev builds, 1440×900 @1x, three alternating rounds.
+  Median frame total in ms, with the per-round medians:
+
+  | Scene | v0.7 | v0.8 | Draw calls 0.7 → 0.8 | Programs |
+  |---|---|---|---|---|
+  | menu | 20.1 (16.6–23.2) | 24.3 (14.3–25.7) | 127 → 237–349 | 72 → 133 |
+  | m1-lazarus | 26.2 (22.3–26.5) | 23.7 (17.5–32.9) | 160 → 275 | 88 → 160 |
+  | m5-station | 21.3 (16.5–22.4) | 17.8 (16.7–27.0) | 141–195 → 187–226 | 112 → 182 |
+  | m6-landing | 24.5 (18.6–26.9) | 19.8 (16.7–29.6) | 103–130 → 190–288 | 91 → 158 |
+
+  Run-to-run noise on this machine (±40 %) is bigger than any v0.7/v0.8 difference, so there is no
+  measurable frame-time regression. The structural cost is real, though: about 2× draw calls and 1.8× shader
+  programs, from the turrets, pilot, gear, bay doors and lunar base. Merging the static ship kit into fewer
+  meshes is the first lever if a slower GPU struggles.
+
+### Follow-up: wing collisions and autopilot scoring (2026-12-19)
+- The hull collision proxies gain a sphere on each wing (±17 m, r 8, reaching the 25 m half-span). Before, a wing could slice through the truss or the arrays unnoticed.
+  Test: with the ship rolled 90° and only its wing in the truss, `collide()` pushes it out 1.0 m and reflects −3 m/s to +1.2 m/s. The same spot flown level leaves it untouched.
+- M-08 completed with any autopilot use since launch scores 1 star, and the results screen says why. Only a mission launch clears the flag, so aborting and re-requesting doesn't reset it.
+- Re-verified: the autopilot M-08 still docks (contact 0.08 m/s, on axis, hull 100 %) and shows 1 star. 17/17 scenarios pass, at the suite's calibrated warp 4; at warp 8 the 40 m/s placement decays below 20 m/s before K lands.

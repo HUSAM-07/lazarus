@@ -29,6 +29,8 @@ export interface ResultInfo {
   kills: number;
   newBest: boolean;
   hasNext: boolean;
+  /** A line that replaces the usual subtitle on success (e.g. why the stars were capped). */
+  note?: string;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -147,7 +149,7 @@ export class Menus {
     $("results").classList.toggle("failed", !r.ok);
     $("r-code").textContent = r.def.code;
     $("r-title").textContent = r.ok ? "Mission complete" : "Mission failed";
-    $("r-reason").textContent = r.ok ? (r.newBest ? "New best time." : r.def.title) : r.reason;
+    $("r-reason").textContent = r.ok ? r.note ?? (r.newBest ? "New best time." : r.def.title) : r.reason;
     $("r-stars").innerHTML = starsHtml(r.stars);
     $("r-stars").setAttribute("aria-label", `${r.stars} of 3 stars`);
     $("r-time").textContent = formatTime(r.time);
