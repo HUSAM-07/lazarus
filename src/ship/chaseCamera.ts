@@ -60,12 +60,17 @@ interface Cockpit {
 const COCKPITS: Record<"lazarus" | "ranger" | "lander", Cockpit> = {
   // The Lazarus seat is at (0, 4.62, −22.4) × 1.2; the eye sits a seated head-height above it.
   lazarus: { eye: new Vector3(0, 6.6, -26.7), look: new Vector3(0, 2, -200), fov: 74, near: 0.08, label: "Cockpit" },
-  lander: { eye: new Vector3(0, 6.6, -26.7), look: new Vector3(0, -12, -200), fov: 74, near: 0.08, label: "Cockpit" },
+  // Landing: the view tipped ~10° down, so the ground ahead and the whole panel are in it.
+  lander: { eye: new Vector3(0, 6.6, -26.7), look: new Vector3(0, -24, -200), fov: 74, near: 0.08, label: "Cockpit" },
   // The Ranger's cabin windows run along its spine, ahead of the docking collar.
   ranger: { eye: new Vector3(0, 2.05, -17.2), look: new Vector3(0, 1.4, -200), fov: 74, near: 0.08, label: "Cockpit" },
 };
 /** Near plane for the third-person shots (the 450 km far plane needs it this far out). */
 const NEAR = 1;
+/** How far the camera stays above the ground (the near plane is 1 m, and the coarse Moon mesh can sit ~1 m proud). */
+const CLEAR = 3;
+const AXIS_Y = new Vector3(0, 1, 0);
+const AXIS_X = new Vector3(1, 0, 0);
 
 export class ChaseCamera {
   /** First person (cockpit) instead of a chase shot. */
@@ -84,6 +89,21 @@ export class ChaseCamera {
   private swayV = new Vector3();
   private lastVel = new Vector3();
   private accel = new Vector3();
+  /**
+   * Ground under a point: the surface's distance from the Moon's centre (the origin) along it,
+   * or null where there is no ground to worry about. The chase shots never go below it.
+   */
+  ground: ((p: Vector3) => number | null) | null = null;
+  /** Third person: the shot swung around the ship (Alt + mouse), kept until the shot changes. */
+  private orbitYaw = 0;
+  private orbitPitch = 0;
+  /** First person: the head turned (Alt + mouse); it eases back to the front on release. */
+  private headYaw = 0;
+  private headPitch = 0;
+  private looking = false;
+  private qa = new Quaternion();
+  private qb = new Quaternion();
+  private probe = new Vector3();
 
   constructor(readonly camera: PerspectiveCamera) {}
 
@@ -91,12 +111,59 @@ export class ChaseCamera {
   cycleView() {
     if (this.firstPerson) this.firstPerson = false;
     else this.view = (this.view + 1) % this.views.length;
+    this.orbitYaw = this.orbitPitch = 0;
     return this.views[this.view].label;
+  }
+
+  /**
+   * Look around (Alt + mouse): in first person the head turns, within what a seated, belted
+   * pilot can see; in third person the shot swings around the ship. dx/dy are radians.
+   */
+  lookAround(dx: number, dy: number) {
+    this.looking = true;
+    if (this.firstPerson) {
+      this.headYaw = Math.max(-2.3, Math.min(2.3, this.headYaw - dx));
+      this.headPitch = Math.max(-0.9, Math.min(1.0, this.headPitch - dy));
+    } else if (!this.views[this.view].rigid) {
+      this.orbitYaw -= dx;
+      this.orbitPitch = Math.max(-1.2, Math.min(1.2, this.orbitPitch - dy));
+    }
+  }
+
+  /** True while the first-person head is turned away from the front (the HUD aids hide). */
+  get headTurned() {
+    return this.firstPerson && Math.hypot(this.headYaw, this.headPitch) > 0.3;
+  }
+
+  /**
+   * Keep `p` out of the ground: compress the boom from `anchor` (a point known to be above it)
+   * toward `p` until `p` clears it by CLEAR. Returns true if it had to.
+   */
+  private keepAboveGround(p: Vector3, anchor: Vector3) {
+    if (!this.ground) return false;
+    const h = (q: Vector3) => {
+      const g = this.ground!(q);
+      return g === null ? Infinity : q.length() - g;
+    };
+    if (h(p) >= CLEAR) return false;
+    // Bisect along anchor → p for the furthest point that is still clear.
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 7; i++) {
+      const mid = (lo + hi) / 2;
+      if (h(this.probe.lerpVectors(anchor, p, mid)) >= CLEAR) lo = mid;
+      else hi = mid;
+    }
+    p.lerpVectors(anchor, p, lo);
+    // Last resort (the anchor itself is low): straight up to CLEAR.
+    const g = this.ground(p);
+    if (g !== null && p.length() < g + CLEAR) p.multiplyScalar((g + CLEAR) / p.length());
+    return true;
   }
 
   /** First ↔ third person. */
   togglePerson() {
     this.firstPerson = !this.firstPerson;
+    this.headYaw = this.headPitch = 0;
     return this.firstPerson ? COCKPITS[this.rig].label : this.views[this.view].label;
   }
 
@@ -160,13 +227,26 @@ export class ChaseCamera {
       this.camera.updateProjectionMatrix();
     }
     const v = this.views[this.view];
-    this.desired.copy(v.offset).applyQuaternion(ship.quaternion).add(ship.position);
-    this.lookAt.copy(v.look).applyQuaternion(ship.quaternion).add(ship.position);
+    // The shot, swung around the ship's own up and right axes by the orbit (Alt + mouse).
+    this.qa.setFromAxisAngle(AXIS_Y, v.rigid ? 0 : this.orbitYaw);
+    this.qb.setFromAxisAngle(AXIS_X, v.rigid ? 0 : this.orbitPitch);
+    this.qa.multiply(this.qb).premultiply(ship.quaternion);
+    this.desired.copy(v.offset).applyQuaternion(this.qa).add(ship.position);
+    this.lookAt.copy(v.look).applyQuaternion(this.qa).add(ship.position);
+    // Near the ground the boom shortens instead of passing through it.
+    if (!v.rigid) this.keepAboveGround(this.desired, ship.position);
+    this.looking = false;
 
     // Position spring. Stiffer at speed so the ship never leaves the frame.
     const stiffness = 7 + ship.speed * 0.01;
     if (v.rigid) this.camera.position.copy(this.desired);
     else this.camera.position.lerp(this.desired, 1 - Math.exp(-stiffness * dt));
+    // The spring can still cut through a hill on its way: never below the ground.
+    if (!v.rigid && this.ground) {
+      const g = this.ground(this.camera.position);
+      const r = this.camera.position.length();
+      if (g !== null && r < g + CLEAR) this.camera.position.multiplyScalar((g + CLEAR) / r);
+    }
 
     // Orientation: look at the target with the ship's "up", smoothed with slerp
     // so rolls feel weighty instead of glued on.
@@ -210,11 +290,27 @@ export class ChaseCamera {
       this.sway.addScaledVector(this.swayV, dt).clampLength(0, 0.12);
     }
     this.lastVel.copy(ship.velocity);
-    cam.position.copy(c.eye).add(this.sway).applyQuaternion(ship.quaternion).add(ship.position);
+    // Head-look eases back to the front when Alt is let go.
+    if (!this.looking && dt > 0) {
+      const k = Math.exp(-4 * dt);
+      this.headYaw *= k;
+      this.headPitch *= k;
+    }
+    this.looking = false;
+    // Turning the head also moves the eye a little: the neck pivots behind it, and leaning
+    // to look back shifts it sideways.
+    const yaw = this.headYaw, pitch = this.headPitch;
+    this.probe.set(Math.sin(yaw) * -0.12, Math.sin(pitch) * 0.05, (1 - Math.cos(yaw)) * 0.1);
+    cam.position.copy(c.eye).add(this.sway).add(this.probe).applyQuaternion(ship.quaternion).add(ship.position);
     this.up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     this.lookAt.copy(c.look).applyQuaternion(ship.quaternion).add(ship.position);
     this.m.lookAt(cam.position, this.lookAt, this.up);
     cam.quaternion.setFromRotationMatrix(this.m);
+    if (yaw !== 0 || pitch !== 0) {
+      this.qa.setFromAxisAngle(AXIS_Y, yaw);
+      this.qb.setFromAxisAngle(AXIS_X, pitch);
+      cam.quaternion.multiply(this.qa).multiply(this.qb);
+    }
     cam.up.copy(this.up);
     if (this.shake > 0.001) {
       const s = this.shake * 0.12;

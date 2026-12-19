@@ -36,6 +36,8 @@ import type { Craft } from "./ship/craft";
 import type { Input as InputT } from "./engine/input";
 import type { createAutopilot } from "./dev/autopilot";
 import { ChaseCamera } from "./ship/chaseCamera";
+import { Cockpit } from "./ship/cockpit";
+import { seatedPose } from "./eva/suit";
 import { ShipTilt } from "./ship/tilt";
 import { CONVERGENCE, GROUP_NAMES, Weapons, type WeaponGroup } from "./ship/weapons";
 import { ImpactFX } from "./fx/impacts";
@@ -140,6 +142,20 @@ function boot() {
   const flight = new FlightModel();
   const tilt = new ShipTilt();
   const chase = new ChaseCamera(camera);
+  // The Lazarus flight deck (built the first time you look from the seat).
+  const cockpit = ship.crew ? new Cockpit(chase.cockpitEye, ship.crew) : null;
+  if (cockpit) ship.root.add(cockpit.group);
+  const cockpitUp = new Vector3();
+  const hudRoot = document.getElementById("hud")!;
+  // The chase shots never go below the Moon's surface or the pad's deck (far from the Moon: nothing to hit).
+  const camGround = new Vector3();
+  chase.ground = (p) => {
+    const r = p.length();
+    if (r > moonShape.radius + 600) return null;
+    let g = moonShape.surfaceRadius(camGround.copy(p).divideScalar(r));
+    if (base.pad.horizontalDistance(p) <= base.pad.radius) g = Math.max(g, base.pad.center.length());
+    return g;
+  };
   camera.position.copy(flight.position).add(new Vector3(0, 60, 140));
 
   // The Ranger: docking/landing craft. Its own Newtonian RCS physics and model.
@@ -424,6 +440,7 @@ function boot() {
     rtUniforms.rtEnabled.value = high ? 1 : 0;
     reflections.enabled = high;
     ship.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
+    cockpit?.setEnvMap(env.texture, 0.8);
     rangerModel.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
   }
 
@@ -1079,6 +1096,8 @@ function boot() {
         camera.updateProjectionMatrix();
       }
     } else if (mode === "flying" || mode === "paused") {
+      // Alt + mouse: look around the cockpit, or swing the chase shot around the ship.
+      if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);
       // Back aboard: cut straight to the chase position (a large step settles its springs).
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, craft);
       wasOnFoot = false;
@@ -1087,8 +1106,18 @@ function boot() {
     // First person: hide the pilot in the seat (the camera is their head), or the helmet on foot.
     if (ship.crew) {
       const seated = !eva.active;
-      ship.crew.root.visible = !(seated && vehicle === "lazarus" && chase.firstPerson && mode !== "menu");
-      ship.crew.bones.neck.visible = !(eva.onFoot && eva.astro.firstPerson);
+      // First person in the Lazarus: the detailed flight deck, and the pilot's own body in it
+      // (arms on the controls, knees, boots) with the head hidden (the camera is their eyes).
+      const deck = seated && vehicle === "lazarus" && chase.firstPerson && mode !== "menu" && !aboard.inside;
+      if (cockpit) {
+        if (!deck && cockpit.active) seatedPose(ship.crew);
+        cockpit.setActive(deck);
+        // The flight deck's own screens show what the HTML panels would: hide those.
+        hudRoot.classList.toggle("cockpit", deck);
+        ship.simpleCockpit!.visible = !deck;
+      }
+      ship.crew.root.visible = true;
+      ship.crew.bones.neck.visible = !(eva.onFoot && eva.astro.firstPerson) && !deck;
     }
     // Dev: __photo(azimuth°, elevation°, distance) parks the camera around the craft, in its own frame.
     if (import.meta.env.DEV && photoLocal) {
@@ -1170,7 +1199,12 @@ function boot() {
     reflections.update(craft.position);
     timing?.push(performance.now());
     if (mode === "flying") {
-      hud.update(hudState(lastAltitude, lastNearest));
+      const hs = hudState(lastAltitude, lastNearest);
+      hud.update(hs);
+      if (cockpit?.active) {
+        const near = craft.position.length() < moonShape.radius + 20000;
+        cockpit.update(dt, { hud: hs, craft, up: near ? cockpitUp.copy(craft.position).normalize() : null, gear: ship.belly?.gear ?? 1, stick: input.stick });
+      }
       context.update(contextState(lastAltitude));
       const m = mapState;
       m.mode = aboard.floating ? "station" : eva.active || lazSim.landed || lastAltitude < 4000 ? "surface" : "orbit";
@@ -1316,14 +1350,14 @@ function boot() {
 
   // ---------------------------------------------------------------- context
   const KEYS: Record<string, KeyHint[]> = {
-    flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["N", "Shot"]],
-    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["N", "Shot"]],
-    landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
-    dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["N", "Shot"]],
-    docked: [["G", "Board Harbor"], ["K", "Undock"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    docked: [["G", "Board Harbor"], ["K", "Undock"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Use"], ["V", "1st · 3rd person"]],
-    ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     none: [],
   };
   const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };

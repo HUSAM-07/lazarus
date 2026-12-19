@@ -94,6 +94,8 @@ export interface ShipModel {
   turrets?: Turret[];
   /** Lazarus only: landing legs and the boarding ramp. */
   belly?: BellyHardware;
+  /** Lazarus only: the low-detail flight deck seen through the canopy from outside. */
+  simpleCockpit?: Object3D;
   /** Lazarus only: the pilot (sits in the cockpit until they go outside). */
   crew?: Suit;
   /** Lazarus only: put the pilot back in the seat (after an EVA). */
@@ -536,14 +538,17 @@ export function createShipModel(): ShipModel {
   // Main panel: low and raked back toward the pilot, so it sits under the view out of the canopy.
   const PANEL = { y: SEAT.y + 0.1, z: SEAT.z - 1.45, tilt: -0.9 };
   seatKit.add(new BoxGeometry(2.1, 0.55, 0.5), [0, PANEL.y, PANEL.z], [PANEL.tilt, 0, 0]);
-  mesh(seatKit.bake(), mats.metal);
+  // The outside view's stand-in for the flight deck (first person swaps in ship/cockpit.ts).
+  const simpleCockpit = add(new Group());
+  simpleCockpit.name = "simple-cockpit";
+  mesh(seatKit.bake(), mats.metal, simpleCockpit);
   const screenMat = new MeshBasicMaterial({ map: cockpitScreens(), color: new Color(1.6, 1.6, 1.6) });
-  const screens = mesh(new BoxGeometry(1.8, 0.4, 0.01), screenMat);
+  const screens = mesh(new BoxGeometry(1.8, 0.4, 0.01), screenMat, simpleCockpit);
   // On the panel's face (its +Z normal, tipped up toward the pilot).
   screens.position.set(0, PANEL.y + 0.26 * Math.sin(-PANEL.tilt), PANEL.z + 0.26 * Math.cos(PANEL.tilt));
   screens.rotation.x = PANEL.tilt;
   for (const side of [-1, 1]) {
-    const side_ = mesh(new BoxGeometry(0.4, 0.01, 0.5), screenMat);
+    const side_ = mesh(new BoxGeometry(0.4, 0.01, 0.5), screenMat, simpleCockpit);
     side_.position.set(side * 1.02, SEAT.y + 0.33, SEAT.z - 0.35);
     side_.rotation.z = side * 0.3;
   }
@@ -603,6 +608,7 @@ export function createShipModel(): ShipModel {
     belly,
     crew,
     seatCrew,
+    simpleCockpit,
     shadowRadius: 15 * SHIP_SCALE,
     hideFromReflections: [root],
     setEnvMap(tex, intensity = 1) {

@@ -44,7 +44,7 @@ const CSS = `
 .navmap .nm-k{position:absolute;right:8px;top:5px;font-size:10px;color:var(--muted)}
 .navmap .nm-k kbd{font-family:var(--text);font-size:9px;border:1px solid var(--hair);border-radius:3px;padding:0 4px;color:var(--ink)}
 .navmap.big{top:50%;right:50%;transform:translate(50%,-50%);width:min(620px,80vh);height:min(620px,80vh)}
-#hud.dock .navmap:not(.big){top:auto;bottom:26px}
+
 `;
 
 export class NavMap {
@@ -190,7 +190,9 @@ export class NavMap {
     g.arc(X(0), Y(0), b.pad.radius * sc, 0, Math.PI * 2);
     g.fill();
     g.stroke();
-    label(g, "Pad", X(0), Y(0) + 3, ICE, "center");
+    // Zoomed out (the whole base a few pixels across): one "Base" label, not a pile of names.
+    const tiny = 100 * sc < 24;
+    label(g, tiny ? "Base" : "Pad", tiny ? X(0) + 7 : X(0), Y(0) + (tiny ? -6 : 3), ICE, tiny ? "left" : "center");
     // Landmarks.
     for (const m of b.landmarks) {
       const x = X(m.x), y = Y(m.z);
@@ -205,7 +207,7 @@ export class NavMap {
         g.fillRect(-1.3 * sc, -6.2 * sc, 2.6 * sc, 3 * sc);
         g.restore();
       } else dot(g, x, y, Math.max(2, m.r * sc), g.fillStyle as string);
-      label(g, m.label, x + Math.max(4, m.r * sc) + 3, y + 3, MUTED, "left");
+      if (!tiny) label(g, m.label, x + Math.max(4, m.r * sc) + 3, y + 3, MUTED, "left");
     }
     // The base off the map: an arrow to it.
     if (toBase > extent) edgeArrow(g, W, X(0), Y(0), ICE, `Base ${fmtDist(toBase)}`);

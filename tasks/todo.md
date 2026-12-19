@@ -364,3 +364,18 @@ Added mid-way (user): lift-off from the pad, a nav map, an enterable lunar cabin
   hover hold doesn't cancel it; off-pad cases moved to ground that is actually level, plus a 40° crater-wall tip-over)
 - M-07 scripted run: 3 stars. Off-pad fine landing 520 m out: 0.5 m/s, feet on the drawn ground, EVA walk 1.25 / lope 3.0
 - Terrain patch cost at 5K: within noise (16.5 vs 16.7 ms, 25.1 vs 24.8 ms)
+
+## Cockpit, camera and map (2026-12-19)
+- [x] Deployed land-anywhere first (f6ed072b), live bundle checked
+- [x] Map stays top-right in every mode (dock mode still moved it over the range panel); zoomed out, the
+      base is one "Base" label instead of a pile of names
+- [x] Chase camera never goes inside the Moon: the boom compresses toward the ship until the camera clears
+      the ground by 3 m (bisection on MoonShape.surfaceRadius + the pad deck), plus a radial floor after the spring
+- [x] Alt + mouse: in first person the head turns (±130°, eases back on release); in third person the shot
+      orbits the ship (kept until N)
+- [x] First-person flight deck (`ship/cockpit.ts`, Ranger-style after looking at Elite / Interstellar references):
+      wraparound panel with 4 live screens (ADI, nav, systems, landing/altitude), HUD pane (ladder, flight-path
+      marker, heading, speed, altitude), annunciators, toggle banks, side consoles with throttle and side-stick
+      under the pilot's gloved hands, padded sidewalls, sill rails, seat and rear bulkhead. Built on first use,
+      drawn only in first person, ~8 draw calls; screens in one canvas at 8 Hz, HUD at 20 Hz. The HTML
+      panels it duplicates hide in first person

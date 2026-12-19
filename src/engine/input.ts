@@ -24,7 +24,7 @@ export class Input {
     addEventListener("keydown", (e) => {
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
-      if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+      if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "AltLeft", "AltRight"].includes(e.code)) e.preventDefault();
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.keys.clear());
@@ -52,6 +52,8 @@ export class Input {
       if (!this.locked) return;
       this.look.x += e.movementX * 0.0024 * this.sensitivity;
       this.look.y += e.movementY * 0.0024 * this.sensitivity * (this.invertY ? -1 : 1);
+      // Alt held: the mouse looks around (head / camera) and leaves the stick where it is.
+      if (this.freeLook) return;
       const scale = this.sensitivity / (Math.min(innerWidth, innerHeight) * 0.3);
       this.stick.x += e.movementX * scale;
       this.stick.y += e.movementY * scale * (this.invertY ? -1 : 1);
@@ -85,6 +87,11 @@ export class Input {
 
   releaseLock() {
     if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** Alt held: mouse movement is free-look only (see Input.look). */
+  get freeLook() {
+    return this.keys.has("AltLeft") || this.keys.has("AltRight");
   }
 
   down(...codes: string[]) {
