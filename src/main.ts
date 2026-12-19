@@ -1,6 +1,7 @@
 import "./ui/styles.css";
 import {
   AmbientLight,
+  Color,
   DirectionalLight,
   NoToneMapping,
   PerspectiveCamera,
@@ -14,7 +15,7 @@ import {
 import { SHIP, WORLD } from "./config";
 import { Input } from "./engine/input";
 import { MoonShape, createMoon } from "./world/moon";
-import { DebrisField } from "./world/debris";
+import { createShardGeometry, DebrisField, type Collider } from "./world/debris";
 import { createEarth } from "./world/earth";
 import { createSky } from "./world/sky";
 import { createShipModel, type ShipModel } from "./ship/shipModel";
@@ -28,6 +29,12 @@ import { ChaseCamera } from "./ship/chaseCamera";
 import { ShipTilt } from "./ship/tilt";
 import { CONVERGENCE, Weapons } from "./ship/weapons";
 import { ImpactFX } from "./fx/impacts";
+import { Chips, panelGeometry } from "./fx/chips";
+import { DamageMarks } from "./fx/hullDamage";
+import { bakeRockTexture, rockTarget } from "./world/rockTexture";
+import { FX_LAYER } from "./render/layers";
+import { Explosions } from "./fx/explosions";
+import { BLAST_RADIUS, Missiles } from "./ship/missiles";
 import { createSpaceDust } from "./fx/spaceDust";
 import { createPostFX } from "./fx/post";
 import { EffectPass } from "postprocessing";
@@ -68,9 +75,12 @@ function boot() {
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = NoToneMapping; // tone mapping happens in post
+  // The rock surface tile is baked on the GPU once, before anything draws.
+  bakeRockTexture(renderer);
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(62, innerWidth / innerHeight, 1, WORLD.cameraFar);
+  camera.layers.enable(FX_LAYER); // effects: seen by the player, not by the reflection probe
 
   // --- Lighting: one hard sun (shadowed by ray tracing, see render/raytrace) + earthshine
   const sunLight = new DirectionalLight(0xfff0dd, 3.4);
@@ -155,13 +165,58 @@ function boot() {
   let kills = 0;
   const weapons = new Weapons(scene, ship.guns, debris, moonShape, impacts, {
     onFire: () => audio.laser(),
-    onHit: (destroyed, target) => {
+    onHit: (destroyed, target, at, normal) => {
       hud.hit(destroyed);
+      // Every bolt knocks chips off whatever it hits.
+      if (destroyed && target) shatter(target);
+      else rockChips.spawn(at, normal, null, 3, 22, 0.35, 2.5);
       if (destroyed) {
         kills++;
         audio.explosion(target ? debris.group.localToWorld(new Vector3().copy(target.local)) : undefined);
         chase.addShake(0.25);
         if (target) runner.onRockDestroyed(target);
+      }
+    },
+  });
+
+  // Solid fragments: rock chips (same material as the small rocks, so the
+  // same shader) and hull panels torn off in collisions.
+  const rockChips = new Chips(scene, createShardGeometry(4242, 1, 0.25), debris.materials[1], 500, new Color(1, 1, 1));
+  const hullChips = new Chips(scene, panelGeometry(), ship.hullMaterial!, 80);
+  const hullDamage = new DamageMarks(ship.root);
+  const chipDir = new Vector3();
+  const noDir = new Vector3();
+  /** A small rock shatters: chunks sized to the rock, flung out of its centre. */
+  function shatter(c: Collider, energy = 1) {
+    const at = debris.group.localToWorld(chipDir.copy(c.local));
+    const n = Math.min(26, Math.round((8 + c.radius * 0.6) * energy));
+    rockChips.spawn(at, noDir, null, n, 18 + c.radius * 1.4 * energy, Math.max(0.6, c.radius * 0.16), 6);
+  }
+
+  // Missiles: six on the wing pylons (right mouse or Z).
+  const explosions = new Explosions(scene, WORLD.sunDirection, impacts);
+  const missiles = new Missiles(scene, ship.rack!, debris, moonShape, explosions, {
+    onLaunch: (_at, side) => {
+      audio.missileLaunch(side);
+      chase.addShake(0.06);
+    },
+    onLock: () => audio.missileLock(),
+    onBlast: (at, killed) => {
+      audio.missileBlast(at);
+      const d = at.distanceTo(craft.position);
+      chase.addShake(1.1 / (1 + d / 220));
+      for (const c of killed) {
+        shatter(c, 1.6);
+        kills++;
+        runner.onRockDestroyed(c);
+      }
+      if (killed.length) hud.hit(true);
+      // Too close: the blast reaches the hull.
+      const reach = BLAST_RADIUS + 35;
+      if (d < reach && vehicle === "lazarus") {
+        hurt(20 * (1 - d / reach), 0.4);
+        hullDamage.add(tmp2.copy(at).sub(craft.position).setLength(12).add(craft.position), 3);
+        hullChips.spawn(craft.position, tmp2.copy(craft.position).sub(at).normalize(), craft.velocity, 4, 14, 1);
       }
     },
   });
@@ -244,6 +299,11 @@ function boot() {
     weapons.heat = 0;
     weapons.overheated = false;
     weapons.shots = weapons.hits = 0;
+    missiles.reset();
+    explosions.clear();
+    rockChips.clear();
+    hullChips.clear();
+    hullDamage.clear();
     kills = 0;
     hull = 100;
     dead = false;
@@ -326,15 +386,56 @@ function boot() {
     });
   }
 
+  /** Mission-scripted hits (Ranger docking / landing): impact speed in m/s. */
   function damage(impact: number) {
     if (impact < 6 || dead) return;
-    hull -= (impact - 6) * 0.5;
+    audio.impact(impact);
+    hurt((impact - 6) * 0.5, impact / 60);
+  }
+
+  function hurt(points: number, shake: number) {
+    if (points <= 0 || dead) return;
+    hull -= points;
     lastDamage = time;
     hud.damage();
-    chase.addShake(impact / 60);
-    audio.impact(impact);
+    chase.addShake(shake);
     if (hull > 0) return;
     crash("Hull breach. The ship broke apart.");
+  }
+
+  let lastScrapeFx = 0;
+  /**
+   * The Lazarus hit something (the Moon, or a rock when `rock` is set) at `vn`
+   * m/s into its surface. Damage follows the energy of the hit, so it grows
+   * with the square of the speed: brushing a rock at 10 m/s scuffs the paint,
+   * ramming one at 60 is half the hull. Then everything a real impact makes:
+   * sparks, rock chips and dust from the surface, panels off the hull, and
+   * small rocks break if hit hard enough.
+   */
+  function collide(vn: number, rock: Collider | null) {
+    if (vn <= 0 || dead) return;
+    const at = flight.contact;
+    const n = flight.contactNormal;
+    const energy = Math.max(0, vn * vn - 36) / 72 + (vn > 3 ? flight.scrape * 0.03 : 0);
+    if (vn > 3 || flight.scrape > 15) {
+      audio.impact(Math.max(vn, flight.scrape * 0.4));
+      if (time - lastScrapeFx > 0.06) {
+        lastScrapeFx = time;
+        impacts.spawn(at, n, vn > 25);
+        rockChips.spawn(at, n, null, Math.min(18, 2 + Math.round(vn * 0.35)), 5 + vn * 0.6, 0.45 + Math.min(1.2, vn * 0.02), 4);
+        explosions.dust(at, n, 1 + vn * 0.15);
+      }
+    }
+    if (energy > 1) hullDamage.add(at, 1.2 + Math.min(3.5, energy * 0.18));
+    if (energy > 2.5) hullChips.spawn(at, n, craft.velocity, Math.min(12, 1 + Math.round(energy * 0.4)), 6 + vn * 0.4, 1 + Math.min(1, energy * 0.03), 6);
+    hurt(energy, Math.min(1.2, vn / 50));
+    // Small rocks break when rammed hard enough.
+    if (rock && rock.smallIndex !== undefined && vn > 18 && debris.damage(rock, Math.ceil(vn / 12))) {
+      shatter(rock, 1.2);
+      kills++;
+      audio.explosion(at);
+      runner.onRockDestroyed(rock);
+    }
   }
 
   /** Lose the craft: explosion, then fail the mission (or respawn in free flight). */
@@ -357,7 +458,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, get craft() { return craft; } },
+      __saad: { flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -605,7 +706,7 @@ function boot() {
         if (d < surface + 1.5) crash("Flew into the Moon.");
       } else if (d < surface + SHIP.radius) {
         worldCenter.set(0, 0, 0);
-        damage(craft.resolveSphere(worldCenter, surface));
+        collide(craft.resolveSphere(worldCenter, surface), null);
       }
       nearest = altitude - craft.radius;
 
@@ -617,7 +718,9 @@ function boot() {
         if (gap < nearest) nearest = gap;
         if (gap < 0) {
           debris.group.localToWorld(worldCenter.copy(c.local));
-          damage(craft.resolveSphere(worldCenter, c.radius));
+          const vn = craft.resolveSphere(worldCenter, c.radius);
+          if (craft === flight) collide(vn, c);
+          else damage(vn);
         }
       }
       craft.resolveSphere(earth.center, earth.radius * 1.01);
@@ -655,6 +758,10 @@ function boot() {
     const guns = vehicle === "lazarus" && active;
     weapons.update(guns ? dt : 0, guns && (input.fireHeld || input.down("KeyX")), flight);
     impacts.update(mode === "paused" ? 0 : dt);
+    rockChips.update(mode === "paused" ? 0 : dt);
+    hullChips.update(mode === "paused" ? 0 : dt);
+    if (guns && (input.justPressed("Mouse2") || input.justPressed("KeyZ"))) missiles.trigger();
+    missiles.update(mode === "paused" ? 0 : dt, flight, camera, guns);
 
     // Missions
     if (mode === "flying") {
@@ -672,7 +779,16 @@ function boot() {
 
     if (mode === "flying" || mode === "paused") chase.update(mode === "paused" ? 0 : dt, craft);
     else chase.updateAttract(dt, flight);
+    // Dev: __photo(azimuth°, elevation°, distance) parks the camera around the craft, in its own frame.
+    if (import.meta.env.DEV && photo) {
+      const [az, el, d] = photo.map((v, i) => (i < 2 ? (v * Math.PI) / 180 : v));
+      tmp.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(d).applyQuaternion(craft.quaternion);
+      camera.position.copy(craft.position).add(tmp);
+      camera.up.set(0, 1, 0).applyQuaternion(craft.quaternion);
+      camera.lookAt(craft.position);
+    }
 
+    explosions.update(mode === "paused" ? 0 : dt, camera);
     sky.update(camera, time);
     earth.update(time, dt);
     moon.material.userData.uniforms.uTime.value = time;
@@ -708,10 +824,13 @@ function boot() {
     if (draw) render(dt);
   }
 
+  let photo: number[] | null = null;
+  if (import.meta.env.DEV) Object.assign(window, { __photo: (az: number, el: number, d: number) => (photo = [az, el, d]) });
   let lastAltitude = 0;
   let lastNearest = Infinity;
   /** Draw one frame: ray-traced shadow casters, live reflections, HUD, then the post-processed scene. */
   function render(dt: number, timing?: number[]) {
+    hullDamage.update(dt);
     setOccluders({ position: craft.position, radius: model.shadowRadius }, debris.bigOccluders());
     timing?.push(performance.now());
     reflections.update(craft.position);
@@ -835,7 +954,22 @@ function boot() {
       readout: runner.stage?.readout?.() ?? null,
       pro,
       retro,
+      missiles: vehicle === "lazarus" ? missileHud() : null,
     };
+  }
+
+  const lockPt = { x: 0, y: 0, t: 0, locked: false };
+  const missileState = { loaded: missiles.loaded, reload: 0, lock: null as typeof lockPt | null };
+  function missileHud() {
+    missileState.reload = missiles.reload;
+    const at = missiles.lockPosition();
+    const p = at && toScreen(at, lockPt);
+    if (p) {
+      lockPt.t = missiles.lockT;
+      lockPt.locked = missiles.locked;
+    }
+    missileState.lock = p ? lockPt : null;
+    return missileState;
   }
 
   requestAnimationFrame((t) => {

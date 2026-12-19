@@ -22,7 +22,7 @@ import { createRockMaterial, type RockMaterial } from "./rockMaterial";
  * faces, exactly what a broken-off piece of a moon looks like. Vertices that
  * were sliced are marked as "fresh fracture" so they can glow with heat.
  */
-function createShardGeometry(seed: number, detail: number, hotness: number): BufferGeometry {
+export function createShardGeometry(seed: number, detail: number, hotness: number): BufferGeometry {
   const rand = mulberry32(seed);
   const noise = new Simplex3(seed);
   let geo: BufferGeometry = new IcosahedronGeometry(1, detail);

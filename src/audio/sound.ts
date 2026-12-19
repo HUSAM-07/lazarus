@@ -272,6 +272,68 @@ export class Sound {
     thump(ctx, pan, t, 130, 48, 0.12, 0.16);
   }
 
+  /**
+   * Missile away: the pylon's release latch, a hiss as the ejector kicks it
+   * clear, then the motor lights and roars past on its side, rising in pitch
+   * as it accelerates and fading as it leaves.
+   */
+  missileLaunch(side: number) {
+    const mix = this.mix;
+    if (!mix) return;
+    const ctx = mix.ctx;
+    const t = this.t;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = side * 0.55;
+    pan.connect(mix.sfx);
+    metal(ctx, pan, t, { size: 0.9, strength: 0.45, brightness: 0.55 });
+    thump(ctx, pan, t, 140, 70, 0.14, 0.35);
+    burst(ctx, pan, t + 0.02, { freq: 3200, freqEnd: 1200, q: 0.8, peak: 0.08, attack: 0.01, decay: 0.25 });
+    // Ignition at +0.32 s: a crack, then the roar.
+    const ign = t + 0.32;
+    burst(ctx, pan, ign, { type: "highpass", freq: 1800, peak: 0.28, attack: 0.002, decay: 0.08 });
+    thump(ctx, pan, ign, 110, 40, 0.5, 0.55);
+    const roar = noise(ctx, "brown", false, ign);
+    const bp = filter(ctx, "bandpass", 220, 0.9);
+    bp.frequency.setValueAtTime(220, ign);
+    bp.frequency.exponentialRampToValueAtTime(900, ign + 1.6);
+    const hiss = noise(ctx, "pink", false, ign);
+    const hp = filter(ctx, "bandpass", 2400, 0.7);
+    const g = gain(ctx);
+    g.gain.setValueAtTime(1e-4, ign);
+    g.gain.exponentialRampToValueAtTime(0.55, ign + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.18, ign + 0.7);
+    g.gain.exponentialRampToValueAtTime(1e-4, ign + 2.6);
+    roar.connect(bp).connect(g);
+    hiss.connect(hp).connect(g);
+    g.connect(pan);
+    roar.stop(ign + 2.7);
+    hiss.stop(ign + 2.7);
+    pan.pan.setValueAtTime(side * 0.55, ign);
+    pan.pan.linearRampToValueAtTime(side * 0.15, ign + 1.2);
+  }
+
+  /** Seeker lock: the classic rising two-tone. */
+  missileLock() {
+    const mix = this.mix;
+    if (!mix) return;
+    const t = this.t;
+    tone(mix.ctx, mix.ui, t, 1175, 0.07, 0.045, "square");
+    tone(mix.ctx, mix.ui, t + 0.08, 1568, 0.16, 0.045, "square");
+  }
+
+  /** A warhead: everything a rock shattering has, plus a sharper crack and a longer, deeper tail. */
+  missileBlast(at?: Vector3) {
+    const mix = this.mix;
+    if (!mix) return;
+    this.explosion(at);
+    const ctx = mix.ctx;
+    const t = this.t;
+    const out = this.spot(at, 320);
+    burst(ctx, out, t, { type: "highpass", freq: 2600, peak: 0.6, attack: 0.001, decay: 0.05 });
+    thump(ctx, out, t + 0.01, 70, 22, 1.8, 1);
+    burst(ctx, out, t + 0.05, { color: "brown", type: "lowpass", freq: 90, peak: 1, attack: 0.05, decay: 3.4 });
+  }
+
   private overheat() {
     const mix = this.mix!;
     const t = this.t;

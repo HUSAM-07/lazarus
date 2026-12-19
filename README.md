@@ -9,7 +9,7 @@ npm run build     # type-check + production build → dist/
 npm run deploy    # build + deploy to Cloudflare (needs `npx cf auth login` once)
 ```
 
-**Controls:** click LAUNCH (locks the mouse). Mouse steers (virtual joystick), `W`/`S` thrust/brake, `Shift` boost, `A`/`D` strafe, `Space`/`C` up/down, `Q`/`E` roll, `G` fan the wings + arm cannons / fold for cruise (faster boost), left click (or `X`) fire, `V` camera, `M` mute, `Esc` releases the mouse.
+**Controls:** click LAUNCH (locks the mouse). Mouse steers (virtual joystick), `W`/`S` thrust/brake, `Shift` boost, `A`/`D` strafe, `Space`/`C` up/down, `Q`/`E` roll, `G` fan the wings + arm cannons / fold for cruise (faster boost), left click (or `X`) fire, right click (or `Z`) launch a missile at the locked rock (hold the reticle on a rock to lock), `V` camera, `M` mute, `Esc` releases the mouse.
 
 Cannons overheat if you hold the trigger too long. Small rocks shatter after a few hits; the huge moon shards are indestructible.
 
@@ -64,12 +64,13 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/config.ts` | World scale: relative sizes matter more than real ones |
 | `src/engine/noise.ts` | Seeded RNG + **simplex noise / fBm**: the backbone of procedural generation |
 | `src/world/moon.ts` | A planet as a **height function**: used to build the mesh *and* for collision |
-| `src/world/rockMaterial.ts` | Patching a built-in PBR material with `onBeforeCompile`: lava glow + procedural bump mapping |
+| `src/world/rockTexture.ts` | A tileable rock texture **baked once on the GPU** (fBm, ridged noise, open-ended Voronoi cracks): slope, height and albedo in one RGBA image |
+| `src/world/rockMaterial.ts` | **Triplanar** rock with whiteout normal blending, a distance-adaptive scale ladder (detail at 2 m and at 2 km), **parallax occlusion** up close, and lava glow; planes that carry no weight are skipped |
 | `src/world/debris.ts` | Slicing noisy spheres with planes to make fracture shards; **GPU instancing** for 1,300 rocks in 5 draw calls |
 | `src/world/earth.ts` | A whole planet in a fragment shader: oceans, clouds, city lights, atmosphere ray math |
 | `src/world/sky.ts` | Skybox that follows the camera (infinitely far away), star points, sun; the fBm nebula is **baked once into a cube map** instead of recomputed per pixel per frame |
-| `src/ship/shipModel.ts` | Modelling from primitives (extruded outlines, cylinders, tori), canvas textures, exhaust shader |
-| `src/ship/flight.ts` | Arcade-Newtonian flight model, **quaternions** (no gimbal lock), frame-rate-independent smoothing |
+| `src/ship/shipModel.ts` | Modelling from primitives (extruded outlines, cylinders, tori), canvas textures, exhaust shader; ~150 small parts baked into a few merged meshes (`Kit`) |
+| `src/ship/flight.ts` | Arcade-Newtonian flight model, **quaternions** (no gimbal lock), frame-rate-independent smoothing; collisions push the ship out, take energy-based damage and spin it from off-centre hits |
 | `src/render/raytrace.ts` | **Analytic ray-traced soft shadows**: one ray per pixel toward the sun vs sphere proxies, patched into three's light loop |
 | `src/render/reflections.ts` | Live cube-map reflections: one face per frame, and the PMREM pre-filter spread one mip level per frame |
 | `src/render/adaptive.ts` | Adaptive resolution with hysteresis: lowers the pixel ratio only when frames are really being dropped |
@@ -80,6 +81,12 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/ship/tilt.ts` | Damped springs for cosmetic banking/pitching: why springs feel heavier than lerps |
 | `src/ship/weapons.ts` | Projectile pooling, **segment-vs-sphere** hit tests (no tunnelling at 2.4 km/s), heat/overheat |
 | `src/fx/impacts.ts` | Pooled sparks and flashes; zero allocations while firing |
+| `src/ship/missiles.ts` | Six missiles: drop, ignition, turn-rate-limited pursuit, a seeker with lock hysteresis and line-of-sight, proximity fuse, blast damage |
+| `src/fx/particles.ts` | Instanced billboard smoke and fire in one draw call each: sun-lit puffs, black-body fire, near-camera culling |
+| `src/fx/explosions.ts` | Explosions as layers (flash, shock ring, fireball, embers, billowing smoke), missile trails, dust |
+| `src/fx/chips.ts` | Flying fragments: rock chips and torn hull panels, instanced and tumbling |
+| `src/fx/hullDamage.ts` | Persistent scorch marks on the Lazarus: impact points snapped onto the hull by raycast, painted by the hull shader, glowing hot then cooling |
+| `src/render/layers.ts` | Render layers: effects are seen by the player but not by the reflection probe (a nearby smoke puff would wash the hull out) |
 | `src/ship/chaseCamera.ts` | Spring camera, FOV kick, screen shake |
 | `src/fx/spaceDust.ts` | Wrapping particles that make speed visible |
 | `src/fx/post.ts` | HDR rendering, bloom, god rays (skipped while the sun is off-screen), AgX tone mapping |

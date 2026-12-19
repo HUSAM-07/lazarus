@@ -36,6 +36,12 @@ export class Input {
     });
     addEventListener("mousedown", (e) => {
       if (e.button === 0 && this.locked) this.fireHeld = true;
+      // Right button: a one-shot "key" (missiles), read with justPressed("Mouse2").
+      if (e.button === 2 && this.locked) this.pressed.add("Mouse2");
+    });
+    // In flight the right button belongs to the game, not the browser's menu.
+    addEventListener("contextmenu", (e) => {
+      if (this.locked || e.target === this.element) e.preventDefault();
     });
     addEventListener("mouseup", (e) => {
       if (e.button === 0) this.fireHeld = false;

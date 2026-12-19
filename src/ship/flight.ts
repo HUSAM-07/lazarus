@@ -22,6 +22,12 @@ export class FlightModel implements Craft {
   readonly velocity = new Vector3();
   /** Local angular velocity: x = pitch, y = yaw, z = roll (rad/s). */
   readonly angular = new Vector3();
+  /**
+   * Spin from collisions (local rad/s), on top of the pilot's rates. Flight
+   * assist fights it back down over a second or so, so a clipped wingtip
+   * really slews the ship instead of twitching for one frame.
+   */
+  readonly tumble = new Vector3();
   throttle = 0;
   boosting = false;
   /** Raw control inputs this frame (-1..1), read by the cosmetic tilt + engine gimbal. */
@@ -31,6 +37,11 @@ export class FlightModel implements Craft {
   /** Cruise configuration (wings folded) streamlines the boost: ×1.0–1.25. */
   speedScale = 1;
   readonly radius = SHIP.radius;
+  /** Where the last collision touched the hull (world) and the push-out normal. */
+  readonly contact = new Vector3();
+  readonly contactNormal = new Vector3();
+  /** Sliding speed along the surface at the last collision (m/s): scrapes. */
+  scrape = 0;
 
   private tmpQ = new Quaternion();
   private tmpV = new Vector3();
@@ -49,6 +60,7 @@ export class FlightModel implements Craft {
     if (velocity) this.velocity.copy(velocity);
     else this.velocity.set(0, 0, 0);
     this.angular.set(0, 0, 0);
+    this.tumble.set(0, 0, 0);
     this.throttle = 0;
     this.boosting = false;
   }
@@ -82,10 +94,13 @@ export class FlightModel implements Craft {
     // Exponential smoothing: frame-rate independent "lerp towards".
     this.angular.lerp(target, 1 - Math.exp(-SHIP.angularResponse * dt));
 
+    this.tumble.multiplyScalar(Math.exp(-1.4 * dt));
+    const spin = this.axis.copy(this.angular).add(this.tumble);
+
     // Integrate rotation in the ship's *local* frame (post-multiply).
-    const angle = this.angular.length() * dt;
+    const angle = spin.length() * dt;
     if (angle > 1e-6) {
-      this.axis.copy(this.angular).normalize();
+      this.axis.normalize();
       this.tmpQ.setFromAxisAngle(this.axis, angle);
       this.quaternion.multiply(this.tmpQ).normalize();
     }
@@ -123,7 +138,11 @@ export class FlightModel implements Craft {
     this.position.addScaledVector(this.velocity, dt);
   }
 
-  /** Push the ship out of a sphere and bounce. Returns impact speed. */
+  /**
+   * Push the ship out of a sphere and bounce. Returns impact speed (m/s into
+   * the surface). A hit that lands off the centre of mass (a wingtip, the
+   * nose) also kicks the ship into a spin: torque = contact arm × impulse.
+   */
   resolveSphere(center: Vector3, radius: number): number {
     const n = this.tmpV.subVectors(this.position, center);
     const dist = n.length();
@@ -133,8 +152,27 @@ export class FlightModel implements Craft {
     this.position.addScaledVector(n, minDist - dist);
     const vn = this.velocity.dot(n);
     if (vn >= 0) return 0;
+    // Sliding speed along the surface, before friction takes it.
+    this.scrape = Math.sqrt(Math.max(0, this.velocity.lengthSq() - vn * vn));
     this.velocity.addScaledVector(n, -vn * 1.5); // 0.5 restitution
     this.velocity.multiplyScalar(0.85); // scrape friction
+
+    // Contact arm in the ship's frame: the point of the hull's box facing the obstacle.
+    const nl = this.axis.copy(n).applyQuaternion(this.tmpQ.copy(this.quaternion).invert());
+    const h = SHIP.halfExtents;
+    // The box's support point toward the obstacle (a soft "sign" so a hit
+    // straight on lands mid-face, a glancing one out on the wing).
+    const soft = (v: number) => Math.max(-1, Math.min(1, v * 3));
+    const rx = -h.x * soft(nl.x);
+    const ry = -h.y * soft(nl.y);
+    const rz = -h.z * soft(nl.z);
+    // Δω = I⁻¹ (r × J): a box-ish inertia, scaled so a 40 m/s wingtip clip is a violent half-turn per second.
+    const k = (-vn * 0.9) / (SHIP.radius * SHIP.radius);
+    this.tumble.x += Math.max(-2, Math.min(2, (ry * nl.z - rz * nl.y) * k));
+    this.tumble.y += Math.max(-2, Math.min(2, (rz * nl.x - rx * nl.z) * k));
+    this.tumble.z += Math.max(-2, Math.min(2, (rx * nl.y - ry * nl.x) * k));
+    this.contact.set(rx, ry, rz).applyQuaternion(this.quaternion).add(this.position);
+    this.contactNormal.copy(n);
     return -vn;
   }
 }

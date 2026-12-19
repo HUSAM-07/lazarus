@@ -12,6 +12,7 @@ import {
   Vector3,
   type Scene,
 } from "three";
+import { FX_LAYER } from "../render/layers";
 
 /**
  * Hit effects, built from pools so firing never allocates memory mid-game
@@ -73,6 +74,7 @@ export class ImpactFX {
       }),
     );
     points.frustumCulled = false;
+    points.layers.set(FX_LAYER);
     scene.add(points);
 
     const tex = flashTexture();
@@ -87,22 +89,23 @@ export class ImpactFX {
         }),
       );
       sprite.visible = false;
+      sprite.layers.set(FX_LAYER);
       scene.add(sprite);
       this.flashes.push({ sprite, life: 0, max: 1, size: 1 });
     }
     scene.add(this.light);
   }
 
-  /** big = rock destroyed (bigger flash, more sparks, longer light). */
-  spawn(at: Vector3, normal: Vector3, big: boolean) {
+  /** big = rock destroyed (bigger flash, more sparks, longer light); scale grows it further (missile warheads). */
+  spawn(at: Vector3, normal: Vector3, big: boolean, scale = 1) {
     const f = this.flashes[this.nextFlash++ % MAX_FLASHES];
     f.sprite.position.copy(at);
     f.sprite.visible = true;
     f.max = f.life = big ? 0.55 : 0.18;
-    f.size = big ? 90 : 18;
+    f.size = (big ? 90 : 18) * scale;
 
-    const count = big ? 90 : 18;
-    const speed = big ? 160 : 90;
+    const count = Math.round((big ? 90 : 18) * Math.min(scale, 3));
+    const speed = (big ? 160 : 90) * Math.sqrt(scale);
     for (let i = 0; i < count; i++) {
       const s = this.nextSpark++ % MAX_SPARKS;
       // Random direction biased away from the surface we hit.
@@ -119,7 +122,7 @@ export class ImpactFX {
     }
 
     this.light.position.copy(at).addScaledVector(normal, 20);
-    this.light.intensity = Math.max(this.light.intensity, big ? 6e4 : 1.2e4);
+    this.light.intensity = Math.max(this.light.intensity, (big ? 6e4 : 1.2e4) * scale);
   }
 
   update(dt: number) {

@@ -20,13 +20,16 @@ import {
   SpriteMaterial,
   TorusGeometry,
   Vector2,
+  Vector3,
   type Material,
   type MeshPhysicalMaterial,
   type Texture,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mulberry32 } from "../engine/noise";
 import { createShipMaterials } from "./hullMaterial";
 import { createExhaust } from "./exhaust";
+import { createMissileMesh } from "./missileMesh";
 
 /**
  * The hero ship, modelled in code from the concept art (by Gabriel Björk
@@ -62,9 +65,25 @@ export interface ShipGuns {
   setHeat(h: number): void;
 }
 
+/**
+ * Six missiles on swing-wing pylons under the upper wings. Like the pylons of
+ * an F-14 or Tornado, they pivot as the wings sweep so the missiles always
+ * point straight ahead.
+ */
+export interface MissileRack {
+  /** The missile on each pylon, in firing order (alternating sides, inboard first). */
+  slots: Object3D[];
+  /** A new missile mesh for one in flight (shares geometry and materials). */
+  create(): Group;
+}
+
 export interface ShipModel {
   root: Group;
   guns: ShipGuns;
+  /** Lazarus only. */
+  rack?: MissileRack;
+  /** Lazarus only: the painted hull, for panels torn off in collisions. */
+  hullMaterial?: Material;
   /** Bounding sphere radius used as the ship's shadow-casting proxy. */
   shadowRadius: number;
   /** Everything the reflection camera must not photograph (the ship + plumes). */
@@ -199,6 +218,82 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/**
+ * A bag of small parts that all share one material, baked into a single
+ * mesh. The Lazarus is ~150 little boxes, pipes and fins; as separate meshes
+ * that's ~150 draw calls, merged it's a handful, with identical pixels.
+ */
+class Kit {
+  private parts: BufferGeometry[] = [];
+  private t = new Object3D();
+  /** Add `geo` placed at `pos`, rotated by Euler `rot` (radians, XYZ). */
+  add(geo: BufferGeometry, pos: [number, number, number], rot: [number, number, number] = [0, 0, 0]) {
+    this.t.position.set(...pos);
+    this.t.rotation.set(...rot);
+    this.t.updateMatrix();
+    this.parts.push(geo.applyMatrix4(this.t.matrix));
+    return this;
+  }
+  /** A rod (cylinder) from a to b. */
+  rod(a: [number, number, number], b: [number, number, number], r: number, sides = 8) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const len = Math.hypot(dx, dy, dz);
+    const geo = new CylinderGeometry(r, r, len, sides);
+    geo.translate(0, len / 2, 0);
+    // Point the cylinder's +Y along (dx, dy, dz).
+    this.t.position.set(...a);
+    this.t.quaternion.setFromUnitVectors(UP, this.dir.set(dx / len, dy / len, dz / len));
+    this.t.updateMatrix();
+    this.parts.push(geo.applyMatrix4(this.t.matrix));
+    this.t.quaternion.identity();
+    return this;
+  }
+  private dir = new Vector3();
+  bake(): BufferGeometry {
+    const out = mergeGeometries(this.parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+    for (const g of this.parts) g.dispose();
+    this.parts.length = 0;
+    return out;
+  }
+  get empty() {
+    return this.parts.length === 0;
+  }
+}
+const UP = new Vector3(0, 1, 0);
+
+/**
+ * Wing hardware, in the wing's own frame (span +X, chord +Z, leading edge -Z):
+ * a raised leading-edge rail, the flap hinge line, root actuators, a tip fin
+ * and a few inspection hatches. Built for the starboard wing; mirrored by
+ * the same scale.x = -1 as the panel itself.
+ */
+function wingKit(length: number, rootChord: number, tipChord: number, upper: boolean): BufferGeometry {
+  const rc = rootChord / 2, tc = tipChord / 2;
+  const k = new Kit();
+  const leadZ = (x: number) => -(rc + (tc + 0.3 - rc) * (x / (length - 3.2)));
+  const trailZ = (x: number) => rc + (tc - rc) * (x / (length - 2.2));
+  // Leading-edge rail, set just behind the edge on the top skin.
+  k.rod([1.5, 0.52, leadZ(1.5) + 0.55], [length - 3.6, 0.52, leadZ(length - 3.6) + 0.55], 0.16, 6);
+  // Flap hinge line, with fairings every few metres.
+  k.rod([2, 0.38, trailZ(2) - 1.3], [length - 3, 0.38, trailZ(length - 3) - 1.3], 0.13, 6);
+  for (let x = 4; x < length - 3; x += 5.5) k.add(new BoxGeometry(0.5, 0.32, 1.6), [x, 0.5, trailZ(x) - 1.1]);
+  // Root actuators: hydraulic rams from the knuckle into the panel.
+  for (const z of [-rc * 0.45, rc * 0.35]) {
+    k.rod([0.4, 0.7, z], [6.5, 0.62, z * 0.92], 0.3, 8);
+    k.rod([0.4, 0.7, z], [3.4, 0.68, z * 0.96], 0.42, 8);
+  }
+  // Tip fin: a stubby vertical vane, up on the top wings, down on the bottom.
+  const fy = upper ? 1.1 : -1.1;
+  k.add(new BoxGeometry(0.22, 1.7, tc * 1.1), [length - 1.6, fy, 0.3]);
+  // Inspection hatches, slightly proud of the skin.
+  const rand = mulberry32(upper ? 7 : 8);
+  for (let i = 0; i < 5; i++) {
+    const x = 7 + rand() * (length - 12);
+    k.add(new BoxGeometry(1 + rand() * 1.4, 0.07, 0.7 + rand() * 0.8), [x, 0.53, (rand() - 0.5) * tc]);
+  }
+  return k.bake();
+}
+
 // Wing poses, measured off the concept art (degrees swept back from straight out).
 const WINGS = [
   // upper pair: nearly perpendicular; lower pair: raked back
@@ -257,18 +352,47 @@ export function createShipModel(): ShipModel {
   ]), mats.hull);
   spine.name = "spine";
 
-  // Greebles: the little boxes that make a model read as a machine
+  // Greebles: the little boxes that make a model read as a machine. All the
+  // small static parts go into two kits (metal, paint), baked at the end.
+  const metalKit = new Kit();
+  const hullKit = new Kit();
   const greebleRand = mulberry32(11);
   for (let i = 0; i < 22; i++) {
     const z = -11 + greebleRand() * 10;
     const side = greebleRand() < 0.5 ? -1 : 1;
-    const g = mesh(new BoxGeometry(0.5 + greebleRand() * 1.4, 0.4 + greebleRand() * 0.9, 0.6 + greebleRand() * 2.2), greebleRand() < 0.7 ? mats.metal : mats.hull);
+    const geo = new BoxGeometry(0.5 + greebleRand() * 1.4, 0.4 + greebleRand() * 0.9, 0.6 + greebleRand() * 2.2);
+    const kit = greebleRand() < 0.7 ? metalKit : hullKit;
     const top = greebleRand() < 0.5;
-    g.position.set(top ? (greebleRand() - 0.5) * 3.4 : side * 2.9, top ? 2.6 : 0.4 + (greebleRand() - 0.5) * 2.4, z);
+    kit.add(geo, [top ? (greebleRand() - 0.5) * 3.4 : side * 2.9, top ? 2.6 : 0.4 + (greebleRand() - 0.5) * 2.4, z]);
   }
-  for (let i = 0; i < 4; i++) {
-    const vent = mesh(new BoxGeometry(1.8, 0.2, 0.5), mats.metal);
-    vent.position.set(0, 4.3, 6 + i * 1.6);
+  for (let i = 0; i < 4; i++) metalKit.add(new BoxGeometry(1.8, 0.2, 0.5), [0, 4.3, 6 + i * 1.6]);
+
+  // Conduits: bundles of pipe running down the exposed neck, clamped.
+  for (const side of [-1, 1]) {
+    for (const [y, r] of [[0.15, 0.22], [0.7, 0.17], [-0.4, 0.14]] as const) {
+      metalKit.rod([side * 2.95, y, -11.2], [side * 2.85, y, -2.2], r, 7);
+    }
+    for (let z = -10.5; z < -2; z += 2.1) metalKit.add(new BoxGeometry(0.35, 1.7, 0.28), [side * 3.0, 0.15, z]);
+  }
+  // Sensor dish on a short mast behind the canopy, tipped forward-up.
+  metalKit.rod([0, 2.6, -9.6], [0, 3.9, -9.8], 0.14, 6);
+  const dish = new LatheGeometry([new Vector2(0.05, 0), new Vector2(0.55, 0.12), new Vector2(0.95, 0.38), new Vector2(1.0, 0.42)], 18);
+  metalKit.add(dish, [0, 3.9, -9.8], [-0.6, 0, 0]);
+  // Comms masts on the spine: a tall whip and a short blade.
+  metalKit.rod([0.55, 4.1, 14], [0.75, 7.6, 15.2], 0.07, 5);
+  metalKit.rod([-0.5, 4.1, 10], [-0.6, 5.7, 10.8], 0.05, 5);
+  metalKit.add(new BoxGeometry(0.12, 1.1, 1.6), [0, 4.7, 19.2], [0.35, 0, 0]);
+  // Reaction-control quads: little nozzle clusters at the nose and tail corners.
+  const rcs = (x: number, y: number, z: number, side: number, aft: boolean) => {
+    metalKit.add(new BoxGeometry(0.7, 0.9, 1.1), [x, y, z]);
+    metalKit.rod([x + side * 0.3, y, z], [x + side * 0.75, y, z], 0.14, 6); // out
+    metalKit.rod([x, y + 0.4, z], [x, y + 0.85, z], 0.14, 6); // up
+    metalKit.rod([x, y - 0.4, z], [x, y - 0.85, z], 0.14, 6); // down
+    metalKit.rod([x, y, z + (aft ? 0.5 : -0.5)], [x, y, z + (aft ? 0.95 : -0.95)], 0.14, 6); // fore/aft
+  };
+  for (const side of [-1, 1]) {
+    rcs(side * 3.7, 1.3, -27.5, side, false);
+    rcs(side * 6.35, 1.4, 22.4, side, true);
   }
 
   // --- Canopy: dark smoked glass, a faceted gem on top of the nose
@@ -307,9 +431,13 @@ export function createShipModel(): ShipModel {
   for (const side of [-1, 1]) {
     const eng = mesh(lathe(enginePts), mats.hull);
     eng.position.set(side * 3.9, -1.3, 3);
-    for (const z of [9, 15.5]) {
-      const band = mesh(new TorusGeometry(3.14, 0.22, 6, 28), mats.metal, eng);
-      band.position.z = z;
+    for (const z of [9, 15.5]) metalKit.add(new TorusGeometry(3.14, 0.22, 6, 28), [side * 3.9, -1.3, 3 + z]);
+    // Heat-sink fins between the bands, on the outboard half only (the
+    // inboard half is buried in the fuselage).
+    for (const deg of [-75, -40, -5, 30, 65, 100]) {
+      const a = (deg * Math.PI) / 180;
+      const ox = Math.cos(a) * side, oy = Math.sin(a);
+      metalKit.add(new BoxGeometry(0.16, 0.6, 4.6), [side * 3.9 + ox * 3.35, -1.3 + oy * 3.35, 15.2], [0, 0, Math.atan2(oy, ox) - Math.PI / 2]);
     }
     // Gimballed nozzle assembly: bell, glowing throat, plume
     const nozzle = add(new Group());
@@ -334,8 +462,8 @@ export function createShipModel(): ShipModel {
   const block = mesh(new BoxGeometry(12.5, 4.6, 5), mats.metal);
   block.position.set(0, -0.6, 23.5);
   for (let i = 0; i < 10; i++) {
-    const g = mesh(new BoxGeometry(0.6 + greebleRand() * 1.6, 0.4 + greebleRand() * 1, 0.5 + greebleRand() * 1.5), mats.metal);
-    g.position.set((greebleRand() - 0.5) * 11, -0.6 + (greebleRand() - 0.5) * 4.6, 26 + greebleRand() * 0.6);
+    const geo = new BoxGeometry(0.6 + greebleRand() * 1.6, 0.4 + greebleRand() * 1, 0.5 + greebleRand() * 1.5);
+    metalKit.add(geo, [(greebleRand() - 0.5) * 11, -0.6 + (greebleRand() - 0.5) * 4.6, 26 + greebleRand() * 0.6]);
   }
   const engineLight = add(new PointLight(BLUE, 0, 160, 2));
   engineLight.position.set(0, -1, 36);
@@ -344,12 +472,14 @@ export function createShipModel(): ShipModel {
   const wings: { hinge: Group; side: number; spec: (typeof WINGS)[number] }[] = [];
   for (const spec of WINGS) {
     const geo = wingGeometry(spec.length, spec.rootChord, spec.tipChord);
+    const kitGeo = wingKit(spec.length, spec.rootChord, spec.tipChord, spec === WINGS[0]);
     for (const side of [-1, 1]) {
       const hinge = add(new Group());
       hinge.position.set(side * spec.root[0], spec.root[1], spec.root[2]);
       hinge.rotation.z = side * (spec.dihedral * Math.PI) / 180;
       const w = mesh(geo, mats.wing, hinge);
       w.scale.x = side; // mirror for the port side (three flips the winding for us)
+      mesh(kitGeo, mats.metal, hinge).scale.x = side;
       // Hinge knuckle
       const knuckle = mesh(new CylinderGeometry(1.1, 1.1, 2.2, 10), mats.metal, hinge);
       knuckle.position.set(side * 0.6, 0, 0);
@@ -360,6 +490,27 @@ export function createShipModel(): ShipModel {
       wings.push({ hinge, side, spec });
     }
   }
+
+  // --- Missile pylons under the upper wings: three a side.
+  const pivots: { pivot: Group; hinge: Group }[] = [];
+  const bySide: Object3D[][] = [[], []];
+  for (const w of wings) {
+    if (w.spec !== WINGS[0]) continue;
+    for (const span of [9.5, 15, 20.5]) {
+      const pivot = add(new Group(), w.hinge);
+      pivot.position.set(w.side * span, -0.5, 0.8);
+      const pylon = mesh(new BoxGeometry(0.24, 0.62, 3.2), mats.metal, pivot);
+      pylon.position.y = -0.3;
+      const missile = add(createMissileMesh(mats.hull, mats.metal), pivot);
+      missile.position.y = -0.98;
+      pivots.push({ pivot, hinge: w.hinge });
+      bySide[w.side < 0 ? 0 : 1].push(missile);
+    }
+  }
+  const rack: MissileRack = {
+    slots: [0, 1, 2].flatMap((i) => [bySide[0][i], bySide[1][i]]),
+    create: () => createMissileMesh(mats.hull, mats.metal),
+  };
 
   // --- Cannons along the cockpit flanks (the concept shows one firing from
   // the right; we mount a twin on the left so shots can alternate).
@@ -401,6 +552,15 @@ export function createShipModel(): ShipModel {
   // --- Lights: strobe on the spine, cockpit glow
   const strobe = mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshBasicMaterial({ color: new Color(9, 9, 9) }));
   strobe.position.set(0, 4.5, 20);
+  // Red anti-collision beacons: whip-antenna tip and belly, out of phase with the strobe.
+  const beaconMat = new MeshBasicMaterial({ color: new Color(8, 0.35, 0.2) });
+  const beaconGeo = new BoxGeometry(0.34, 0.34, 0.34);
+  const beacons = [mesh(beaconGeo, beaconMat), mesh(beaconGeo, beaconMat)];
+  beacons[0].position.set(0.75, 7.7, 15.2);
+  beacons[1].position.set(0, -3.05, 6);
+
+  mesh(metalKit.bake(), mats.metal).name = "detail-metal";
+  mesh(hullKit.bake(), mats.hull).name = "detail-hull";
 
   let deploy = 1;
   const coolColor = new Color(0.15, 0.04, 0.02);
@@ -425,6 +585,8 @@ export function createShipModel(): ShipModel {
   return {
     root,
     guns: shipGuns,
+    rack,
+    hullMaterial: mats.hull,
     shadowRadius: 15,
     hideFromReflections: [root],
     setEnvMap(tex, intensity = 1) {
@@ -443,6 +605,9 @@ export function createShipModel(): ShipModel {
         const sweep = lerp(w.spec.cruise, w.spec.combat, lag) + w.side * c.yaw * 4;
         w.hinge.rotation.y = (-w.side * sweep * Math.PI) / 180;
       }
+
+      // Swing pylons: cancel the wing's sweep so missiles stay aligned with the hull.
+      for (const p of pivots) p.pivot.quaternion.copy(p.hinge.quaternion).invert();
 
       // Thrust vectoring: nozzles gimbal with the stick.
       const k = 1 - Math.exp(-8 * dt);
@@ -468,6 +633,8 @@ export function createShipModel(): ShipModel {
       for (const p of plumes) p.update(time, power, boosting);
       engineLight.intensity = 600 + power * 2600;
       strobe.visible = time % 1.5 < 0.08;
+      const b = (time + 0.75) % 1.5;
+      beaconMat.color.setRGB(8, 0.35, 0.2).multiplyScalar(b < 0.35 ? Math.sin((b / 0.35) * Math.PI) : 0.04);
     },
   };
 }

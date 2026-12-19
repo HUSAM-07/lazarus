@@ -1,9 +1,11 @@
 import {
   CanvasTexture,
   Color,
+  Matrix4,
   MeshPhysicalMaterial,
   RepeatWrapping,
   SRGBColorSpace,
+  Vector4,
   type MeshPhysicalMaterialParameters,
   type Texture,
 } from "three";
@@ -173,6 +175,18 @@ function finish(c: HTMLCanvasElement, rx: number, ry: number): Texture {
 }
 
 /**
+ * Battle damage, shared by every Lazarus hull material: up to 8 marks, each a
+ * point in the ship's own frame (xyz) with a radius in metres (w), plus how
+ * hot it still is. Set by game code (see DamageMarks in fx/hullDamage.ts).
+ */
+export const DAMAGE_SLOTS = 8;
+export const damageUniforms = {
+  uDamage: { value: Array.from({ length: DAMAGE_SLOTS }, () => new Vector4(0, 0, 0, 0)) },
+  uDamageHeat: { value: new Array<number>(DAMAGE_SLOTS).fill(0) },
+  uShipInv: { value: new Matrix4() },
+};
+
+/**
  * Procedural weathering: soot streaks that run aft (+Z, as if blasted by
  * dust at speed) plus patchy grime. Computed in OBJECT space so it sticks to
  * the ship as it moves; raises roughness where dirty so grime isn't shiny.
@@ -182,15 +196,40 @@ export function weathered(
   amount: number,
   key: string,
   rt: { skipShip?: boolean; skipMoon?: boolean } = { skipShip: true },
+  damageable = false,
 ) {
   const mat = new MeshPhysicalMaterial(params);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrime = { value: amount };
+    if (damageable) Object.assign(shader.uniforms, damageUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vShipPos;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShipPos = position;");
+      .replace("#include <common>", `#include <common>\nvarying vec3 vShipPos;\n${damageable ? "uniform mat4 uShipInv;\nvarying vec3 vDmgPos;" : ""}`)
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+         vShipPos = position;
+         ${
+           damageable
+             ? `vec4 dmgW = vec4(transformed, 1.0);
+                #ifdef USE_INSTANCING
+                  dmgW = instanceMatrix * dmgW;
+                #endif
+                vDmgPos = (uShipInv * modelMatrix * dmgW).xyz;`
+             : ""
+         }`,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uGrime;\nvarying vec3 vShipPos;\n${GLSL_NOISE}`)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uGrime;\nvarying vec3 vShipPos;\n${GLSL_NOISE}
+         ${
+           damageable
+             ? `uniform vec4 uDamage[${DAMAGE_SLOTS}];
+                uniform float uDamageHeat[${DAMAGE_SLOTS}];
+                varying vec3 vDmgPos;`
+             : ""
+         }`,
+      )
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
@@ -200,14 +239,51 @@ export function weathered(
          float grime = smoothstep(0.15, 0.95, patches * 0.5 + 0.5) * 0.7
                      + smoothstep(0.35, 0.9, streaks) * 0.45;
          grime = clamp(grime * uGrime, 0.0, 1.0);
-         diffuseColor.rgb *= mix(1.0, 0.58, grime);`,
+         diffuseColor.rgb *= mix(1.0, 0.58, grime);
+         float dmg = 0.0, dmgHot = 0.0, scratch = 0.0;
+         ${
+           damageable
+             ? `for (int i = 0; i < ${DAMAGE_SLOTS}; i++) {
+                  vec4 d = uDamage[i];
+                  if (d.w <= 0.0) continue;
+                  vec3 o = vDmgPos - d.xyz;
+                  float r = length(o) / d.w;
+                  if (r > 1.8) continue;
+                  // Ragged burn: a scorched core, a soot halo fading out from
+                  // it, and bare-metal gouges raked along the ship's length.
+                  float edge = r + snoise(vDmgPos * 0.9) * 0.3 + snoise(vDmgPos * 2.6) * 0.12;
+                  float core = 1.0 - smoothstep(0.35, 0.8, edge);
+                  float halo = 1.0 - smoothstep(0.5, 1.6, edge);
+                  float g = smoothstep(0.45, 0.85, snoise(vec3(vDmgPos.x * 2.2, vDmgPos.y * 2.2, vDmgPos.z * 0.35)));
+                  dmg = max(dmg, max(core, halo * 0.6));
+                  scratch = max(scratch, g * core);
+                  dmgHot = max(dmgHot, uDamageHeat[i] * core);
+                }
+                // Scorched black-brown paint, with bright bare metal in the gouges.
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.015, 0.012), dmg);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.43, 0.45), scratch * 0.7);`
+             : ""
+         }`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
-        "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.88, grime * 0.8);",
+        "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.88, grime * 0.8);\nroughnessFactor = mix(roughnessFactor, 0.8, dmg);",
+      )
+      .replace(
+        "#include <metalnessmap_fragment>",
+        "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, scratch * 0.8);",
+      )
+      .replace(
+        "#include <lights_physical_fragment>",
+        // Burnt paint has lost its lacquer: no clearcoat sheen over a scorch.
+        "#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= 1.0 - dmg;\n#endif",
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += dmgHot * dmgHot * vec3(2.6, 0.7, 0.16);",
       );
   };
-  mat.customProgramCacheKey = () => `weathered-${key}`;
+  mat.customProgramCacheKey = () => `weathered-${key}${damageable ? "-dmg" : ""}`;
   return withRayTracedShadows(mat, rt);
 }
 
@@ -216,13 +292,17 @@ export function createShipMaterials() {
     { color: 0xffffff, map: makeHullTexture(), roughness: 0.46, metalness: 0.06, clearcoat: 0.45, clearcoatRoughness: 0.32 },
     0.9,
     "hull",
+    undefined,
+    true,
   );
   const wing = weathered(
     { color: 0xffffff, map: makeWingTexture(), roughness: 0.52, metalness: 0.08, clearcoat: 0.3, clearcoatRoughness: 0.4 },
     1.0,
     "wing",
+    undefined,
+    true,
   );
-  const metal = weathered({ color: 0x30343a, roughness: 0.42, metalness: 0.75 }, 0.5, "metal");
+  const metal = weathered({ color: 0x30343a, roughness: 0.42, metalness: 0.75 }, 0.5, "metal", undefined, true);
   const glass = withRayTracedShadows(
     new MeshPhysicalMaterial({
       color: 0x04070c,

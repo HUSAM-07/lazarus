@@ -33,7 +33,8 @@ interface Bolt {
 
 export interface WeaponEvents {
   onFire(): void;
-  onHit(destroyed: boolean, target: Collider | null): void;
+  /** `at` / `normal`: where the bolt struck (reused vectors: copy if kept). */
+  onHit(destroyed: boolean, target: Collider | null, at: Vector3, normal: Vector3): void;
 }
 
 /**
@@ -177,7 +178,7 @@ export class Weapons {
       if (r < surface) {
         this.hit.copy(this.normal).multiplyScalar(surface);
         this.fx.spawn(this.hit, this.normal, false);
-        this.events.onHit(false, null);
+        this.events.onHit(false, null, this.hit, this.normal);
         return true;
       }
     }
@@ -219,7 +220,7 @@ export class Weapons {
       this.fx.spawn(this.hit, this.normal, false);
     }
     this.hits++;
-    this.events.onHit(destroyed, best);
+    this.events.onHit(destroyed, best, this.hit, this.normal);
     return true;
   }
 }

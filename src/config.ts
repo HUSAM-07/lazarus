@@ -22,6 +22,8 @@ export const WORLD = {
 
 export const SHIP = {
   radius: 22, // collision sphere
+  /** Half-size of the hull's box (wingspan, height, length) in metres: where a hit lands, for spin. */
+  halfExtents: new Vector3(21, 6, 18),
   spawn: new Vector3(260, 240, 4300),
   thrust: 90, // m/s² forward
   boostMultiplier: 3.2,

@@ -146,3 +146,23 @@ The bench serialises CPU and GPU with a readPixels per frame, so real (pipelined
 Lesson: measure before optimising. The two biggest costs (a sky shader re-computing a static nebula,
 god rays rendering an all-black mask) were invisible work, so removing them cost zero pixels. The usual
 suspects (draw calls, CPU, allocations) were already under 1 ms.
+
+
+## v0.7 (2026-12-19): missiles, rock detail, collision physics, ship detail
+- [x] New logo, favicon, apple-touch-icon, OG image; deployed and verified first
+- [x] Missions panel: inconsistent card fixed
+- [x] Missiles: six on swing pylons, right click / Z; seeker lock (5° cone, 8° hold, 0.5 s), line-of-sight test, smoke trail, blast with flash, shock ring, fireball, embers and smoke; 14 s reload; HUD pips and lock diamond; sound
+- [x] Rock and moon surface: GPU-baked rock texture, triplanar with whiteout blending, scale ladder, parallax occlusion within 170 m
+- [x] Collisions: energy-based damage, angular kick from off-centre hits (decays over ~1 s), rock chips, dust, torn hull panels, rammed small rocks break
+- [x] Persistent hull scorch marks (8 slots), snapped onto the hull by raycast; hot glow cools over seconds
+- [x] Effects moved to a render layer the reflection probe skips (fixed the ship washing out white after impacts)
+- [x] Ship detail: neck conduits, sensor dish, comms masts with red beacons, RCS quads, engine heat-sink fins, wing rails, flap hinges, actuators, tip fins, hatches; greebles merged into kits (fewer draw calls)
+- [x] Rock shader skips zero-weight planes and rungs (textureGrad with precomputed gradients)
+
+### Review (v0.7)
+- M-05 (dock) and M-06 (land) autopilot runs: both complete, hull 100%.
+- Six-missile salvo at 1×: median 16.7 ms, same as idle; blast frame 33–37 ms (one frame). No new shader compiles at the first blast.
+- Same-machine A/B against v0.6 (committed tree served side by side): M-01 16.4 ms vs 16.4 ms (`__bench`, 1×).
+  The v0.6 table above was recorded under different GPU conditions, so compare only side-by-side runs.
+- Lesson: a regression table needs a same-session baseline. Re-running v0.6 from a worktree turned an apparent 2× slowdown into no change.
+- Lesson: anything big and close to a reflection probe (smoke) poisons every reflective surface; keep transient effects out of the probe.

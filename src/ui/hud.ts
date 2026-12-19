@@ -40,6 +40,8 @@ export interface HudState {
   /** Relative-velocity markers (screen px), null when off screen or ~stationary. */
   pro: ScreenPoint | null;
   retro: ScreenPoint | null;
+  /** Lazarus missiles: what's on the pylons, reload progress and the seeker. */
+  missiles: { loaded: readonly boolean[]; reload: number; lock: (ScreenPoint & { t: number; locked: boolean }) | null } | null;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -65,6 +67,8 @@ export class Hud {
     warning: $("warning"),
     stick: $("stick"),
     reticle: $("reticle"),
+    lock: $("lock"),
+    pips: Array.from(document.querySelectorAll<HTMLElement>("#pips i")),
     hitmarker: $("hitmarker"),
     wpanel: document.querySelector(".hud-weapons") as HTMLElement,
     wstatus: $("wstatus"),
@@ -325,6 +329,33 @@ export class Hud {
       const d = wp.dist >= 1000 ? `${(wp.dist / 1000).toFixed(1)} km` : `${Math.round(wp.dist)} m`;
       this.set("wpdist", d, text(e.wpDist));
     }
+
+    // Missiles: six pips (the next one refilling), and the seeker box that
+    // closes in on a rock as it locks.
+    const m = s.missiles;
+    if (m) {
+      for (let i = 0; i < e.pips.length; i++) {
+        const next = !m.loaded[i] && m.loaded.indexOf(false) === i;
+        this.set(`pip${i}`, m.loaded[i] ? "1" : next ? `r${Math.floor(m.reload * 20)}` : "0", (v) => {
+          const pip = e.pips[i];
+          pip.classList.toggle("on", v === "1");
+          pip.style.setProperty("--r", v.startsWith("r") ? `${+v.slice(1) * 5}%` : "0%");
+        });
+      }
+    }
+    const lk = m?.lock;
+    this.set(
+      "lock",
+      lk ? `${lk.locked ? "L" : "S"}${(lk.locked ? 1 : lk.t).toFixed(2)} ${lk.x.toFixed(0)} ${lk.y.toFixed(0)}` : "off",
+      (v) => {
+        e.lock.classList.toggle("on", v !== "off");
+        if (v === "off" || !lk) return;
+        // Seeking: a wide box that shrinks and steadies; locked: tight and solid.
+        const size = lk.locked ? 1 : 2.2 - 1.2 * lk.t;
+        e.lock.classList.toggle("locked", lk.locked);
+        e.lock.style.transform = `translate(${lk.x.toFixed(0)}px, ${lk.y.toFixed(0)}px) rotate(${lk.locked ? 45 : (1 - lk.t) * 90}deg) scale(${size.toFixed(2)})`;
+      },
+    );
 
     // Target brackets
     for (let i = 0; i < MAX_BRACKETS; i++) {
