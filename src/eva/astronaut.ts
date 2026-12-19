@@ -79,6 +79,8 @@ export class Astronaut {
   readonly camHeading = new Vector3(0, 0, -1);
   camPitch = 0.32;
   camDistance = 5.2;
+  /** First person: the camera is the helmet; the body turns with the view. */
+  firstPerson = false;
   onGround = true;
   gait: "idle" | "walk" | "lope" | "air" = "idle";
   /** Distance walked this EVA (m). */
@@ -91,6 +93,16 @@ export class Astronaut {
   private lastStep = 0;
   private airTime = 0;
   private lean = 0;
+  /**
+   * Secondary motion. The suit and PLSS are ~120 kg on a 75 kg person: the
+   * torso answers acceleration late and overshoots (a damped spring in pitch
+   * and roll), and a landing sinks the body into the knees before it rises.
+   */
+  private sway = { pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
+  private crouch = 0;
+  private crouchV = 0;
+  private lastVH = new Vector3();
+  private accel = new Vector3();
   private plantT = -1;
   private tmp = new Vector3();
   private tmp2 = new Vector3();
@@ -135,7 +147,11 @@ export class Astronaut {
     // ---------------------------------------------------------------- look
     if (input) {
       this.camHeading.applyAxisAngle(up, -input.look.x);
-      this.camPitch = Math.min(1.25, Math.max(-0.35, this.camPitch + input.look.y));
+      // Third person: camPitch lifts the camera over the shoulder. First person: it is the
+      // head's downward tilt, so the range runs from looking at your boots to the sky.
+      this.camPitch = this.firstPerson
+        ? Math.min(1.35, Math.max(-1.2, this.camPitch + input.look.y))
+        : Math.min(1.25, Math.max(-0.35, this.camPitch + input.look.y));
     }
 
     // ---------------------------------------------------------------- intent
@@ -187,7 +203,10 @@ export class Astronaut {
     const ground = this.world.groundRadius(this.position, EVA.stepUp);
     if (r <= ground + 0.002 || (this.onGround && r - ground < 0.25)) {
       // Touchdown (or stepping down a small ledge while walking).
-      if (!this.onGround && this.airTime > 0.25) this.events.land(Math.max(0, -vUp));
+      if (!this.onGround && this.airTime > 0.25) {
+        this.events.land(Math.max(0, -vUp));
+        this.crouchV += Math.min(4, Math.max(0, -vUp) * 1.6);
+      }
       if (!this.onGround) this.lastStep = 0;
       this.position.multiplyScalar(ground / r);
       if (vUp < 0) this.velocity.addScaledVector(up, -this.velocity.dot(up));
@@ -200,7 +219,11 @@ export class Astronaut {
 
     // ---------------------------------------------------------------- body
     const speed = vH.length();
-    if (speed > 0.15 && (moving || this.scripted)) {
+    if (this.firstPerson && !this.scripted && this.plantT < 0) {
+      // First person: the body turns with the head (a quick pivot, so walking backwards stays possible).
+      const ang = Math.atan2(this.tmp2.crossVectors(this.facing, this.camHeading).dot(up), this.facing.dot(this.camHeading));
+      this.facing.applyAxisAngle(up, Math.sign(ang) * Math.min(Math.abs(ang), 6 * dt));
+    } else if (speed > 0.15 && (moving || this.scripted)) {
       // Turn the body toward travel — slowly, like a 90 kg suit does.
       const dir = this.tmp.copy(vH).normalize();
       const ang = Math.atan2(this.tmp2.crossVectors(this.facing, dir).dot(up), this.facing.dot(dir));
@@ -227,7 +250,11 @@ export class Astronaut {
       if (this.plantT > 1.6) this.plantT = -1;
     }
 
+    // Horizontal acceleration (smoothed), for the torso's lag.
+    if (dt > 0) this.accel.lerp(this.tmp.copy(vH).sub(this.lastVH).divideScalar(dt), Math.min(1, dt * 12));
+    this.lastVH.copy(vH);
     this.orient(up);
+    this.secondary(dt, up);
     this.pose(speed, time);
   }
 
@@ -255,6 +282,28 @@ export class Astronaut {
     this.suit.root.position.copy(this.position);
   }
 
+  /** Springs: torso sway from acceleration, knee compression from landings. */
+  private secondary(dt: number, up: Vector3) {
+    if (dt <= 0) return;
+    const h = Math.min(dt, 1 / 30);
+    const right = this.tmp2.crossVectors(this.facing, up);
+    const aF = this.accel.dot(this.facing);
+    const aR = this.accel.dot(right);
+    // Lean into acceleration (forward when speeding up, back when braking, into turns), sluggishly.
+    const w = 7, z = 0.42;
+    const sw = this.sway;
+    const tP = Math.max(-0.28, Math.min(0.28, -0.07 * aF));
+    const tR = Math.max(-0.22, Math.min(0.22, -0.06 * aR));
+    sw.pitchV += (w * w * (tP - sw.pitch) - 2 * z * w * sw.pitchV) * h;
+    sw.rollV += (w * w * (tR - sw.roll) - 2 * z * w * sw.rollV) * h;
+    sw.pitch += sw.pitchV * h;
+    sw.roll += sw.rollV * h;
+    // Landing: knees take the hit, then the legs press back up (stiffer, well damped).
+    const wc = 11, zc = 0.6;
+    this.crouchV += (-wc * wc * this.crouch - 2 * zc * wc * this.crouchV) * h;
+    this.crouch = Math.max(-0.05, Math.min(0.9, this.crouch + this.crouchV * h));
+  }
+
   /** Procedural gait: joint angles from the gait phase. */
   private pose(speed: number, time: number) {
     const b = this.suit.bones;
@@ -262,9 +311,15 @@ export class Astronaut {
     const φ = this.phase;
     const targetLean = this.gait === "lope" ? -0.32 : this.gait === "walk" ? -0.12 - 0.08 * s : this.gait === "air" ? -0.22 : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, 4 * (1 / 60));
-    b.spine.rotation.x = this.lean * 0.6;
-    b.chest.rotation.x = this.lean * 0.4 + Math.sin(time * 1.7) * 0.015; // breathing
-    b.neck.rotation.x = -this.lean * 0.7; // keep the visor on the horizon
+    const sw = this.sway;
+    b.spine.rotation.x = this.lean * 0.6 + sw.pitch * 0.6;
+    b.spine.rotation.z = sw.roll * 0.7;
+    b.chest.rotation.x = this.lean * 0.4 + sw.pitch * 0.4 + Math.sin(time * 1.7) * 0.015; // breathing
+    b.chest.rotation.z = sw.roll * 0.3;
+    b.neck.rotation.x = -(this.lean + sw.pitch) * 0.7; // keep the visor on the horizon
+    // The head turns toward where you're looking (third person: the camera's heading).
+    const look = Math.atan2(this.tmp.crossVectors(this.facing, this.camHeading).dot(this.up), this.facing.dot(this.camHeading));
+    b.neck.rotation.y += (Math.max(-0.6, Math.min(0.6, this.firstPerson ? 0 : look)) - b.neck.rotation.y) * 0.12;
 
     let hipL = 0, hipR = 0, kneeL = -0.05, kneeR = -0.05, shL = 0, shR = 0;
     if (this.gait === "walk") {
@@ -289,6 +344,11 @@ export class Astronaut {
       kneeR = -0.25;
       shL = shR = 0.35;
     }
+    const c = Math.max(0, this.crouch);
+    hipL += c * 0.55;
+    hipR += c * 0.55;
+    kneeL -= c * 1.05;
+    kneeR -= c * 1.05;
     b.hipL.rotation.x = hipL - this.lean * 0.4;
     b.hipR.rotation.x = hipR - this.lean * 0.4;
     b.kneeL.rotation.x = kneeL;
@@ -300,7 +360,12 @@ export class Astronaut {
     b.elbowL.rotation.x = b.elbowR.rotation.x = 0.35 + 0.25 * s;
     // Pelvis bob: lowest mid-stance.
     const bob = this.gait === "walk" ? -0.025 * s * Math.abs(Math.cos(φ)) : this.gait === "lope" ? -0.05 : 0;
-    b.pelvis.position.y = this.suit.dims.pelvis + bob - (this.gait === "lope" ? 0.04 : 0);
+    b.pelvis.position.y = this.suit.dims.pelvis + bob - (this.gait === "lope" ? 0.04 : 0) - c * 0.2;
+    // Arms hang from the shoulders, so they swing behind the torso's sway.
+    b.shoulderL.rotation.x -= sw.pitch * 0.8;
+    b.shoulderR.rotation.x -= sw.pitch * 0.8;
+    b.shoulderL.rotation.z -= Math.max(0, sw.roll) * 0.6 + c * 0.15;
+    b.shoulderR.rotation.z += Math.max(0, -sw.roll) * 0.6 + c * 0.15;
 
     if (this.plantT >= 0) {
       // Both hands on the staff, driving it down in three shoves.
@@ -313,10 +378,18 @@ export class Astronaut {
     }
   }
 
-  /** Third-person camera: orbits behind the astronaut, kept above the ground. */
   /** Third-person camera: behind and above, never under the ground; `keepOut` may move it clear of solid things. */
   cameraPose(cam: Object3D, groundRadius: (p: Vector3) => number, keepOut?: (p: Vector3) => void) {
     const up = this.up;
+    if (this.firstPerson) {
+      // The eye: inside the helmet bubble, a little ahead of the neck bone (it follows the gait's lean).
+      this.suit.bones.neck.getWorldPosition(cam.position);
+      cam.position.addScaledVector(up, 0.17).addScaledVector(this.facing, 0.06);
+      const look = this.tmp2.copy(this.camHeading).multiplyScalar(Math.cos(this.camPitch)).addScaledVector(up, -Math.sin(this.camPitch));
+      cam.up.copy(up);
+      cam.lookAt(this.tmp.copy(cam.position).add(look));
+      return;
+    }
     const head = this.tmp.copy(this.position).addScaledVector(up, 1.55);
     const back = this.tmp2.copy(this.camHeading).negate();
     const dir = back.multiplyScalar(Math.cos(this.camPitch)).addScaledVector(up, Math.sin(this.camPitch));

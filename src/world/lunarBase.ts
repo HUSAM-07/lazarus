@@ -14,6 +14,7 @@ import {
 import { WORLD } from "../config";
 import { LandingPad } from "../game/landing";
 import { weathered } from "../ship/hullMaterial";
+import { Habitat } from "./habitat";
 import type { MoonShape } from "./moon";
 
 /** Pad radius: the Lazarus's feet span ~46 m, so the deck is ~100 m across. */
@@ -39,6 +40,10 @@ export class LunarBase {
   readonly flagRadius = 6;
   /** Solid props the astronaut can't walk through: world centre + radius. */
   readonly obstacles: { at: Vector3; r: number }[] = [];
+  /** For the map: what stands where, in pad metres (x east, z south); angle of the long axis. */
+  readonly landmarks: { label: string; kind: string; x: number; z: number; r: number; angle?: number }[] = [];
+  /** The habitat's inside (built when someone walks toward it). */
+  readonly habitat: Habitat;
   private beacon: Mesh;
 
   constructor(
@@ -65,6 +70,7 @@ export class LunarBase {
     const hab = this.place(70, -34, 0.35);
     const body = part(new CylinderGeometry(3.4, 3.4, 15, 24), white, hab, [0, 4.6, 0], [0, 0, Math.PI / 2]);
     body.name = "hab";
+    this.habitat = new Habitat(hab);
     for (const x of [-7.5, 7.5]) part(new SphereGeometry(3.4, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), white, hab, [x, 4.6, 0], [0, 0, x > 0 ? -Math.PI / 2 : Math.PI / 2]);
     for (const x of [-5, 0, 5]) for (const z of [-1, 1]) part(new CylinderGeometry(0.18, 0.24, 2.6, 8), steel, hab, [x, 1.3, z * 2.4]);
     part(new CylinderGeometry(3.55, 3.55, 3, 24, 1, true), gold, hab, [0, 4.6, 0], [0, 0, Math.PI / 2]);
@@ -73,6 +79,8 @@ export class LunarBase {
     part(new BoxGeometry(1.2, 2, 0.1), window_, hab, [0, 2.2, -6.22]);
     part(new BoxGeometry(2.6, 0.2, 2), steel, hab, [0, 1.0, -6.8], [0.5, 0, 0]);
     this.obstacles.push({ at: this.world(70, -34, 0), r: 9 });
+    const axis = new Vector3(1, 0, 0).applyQuaternion(hab.quaternion);
+    this.landmarks.push({ label: "Habitat", kind: "hab", x: 70, z: -34, r: 10.9, angle: Math.atan2(axis.dot(this.south), axis.dot(this.east)) });
 
     // --- Comms mast: lattice-ish tower, a dish aimed at Earth, a red beacon.
     const mast = this.place(-72, 30, 0);
@@ -86,6 +94,7 @@ export class LunarBase {
     part(new CylinderGeometry(0.05, 0.05, 3, 4), steel, mast, [0, 23.4, 2.9], [-1.1 + Math.PI / 2, 0, 0]);
     this.beacon = part(new SphereGeometry(0.5, 10, 8), red, mast, [0, 26.4, 0]);
     this.obstacles.push({ at: this.world(-72, 30, 0), r: 2 });
+    this.landmarks.push({ label: "Comms", kind: "mast", x: -72, z: 30, r: 2 });
 
     // --- Solar array: two wings on a sun-tracking post.
     const solar = this.place(-58, -62, 0);
@@ -95,12 +104,14 @@ export class LunarBase {
       part(new BoxGeometry(9.2, 0.16, 0.12), steel, solar, [side * 5, 6, 0], [0.45, 0, 0]);
     }
     this.obstacles.push({ at: this.world(-58, -62, 0), r: 1.5 });
+    this.landmarks.push({ label: "Solar", kind: "solar", x: -58, z: -62, r: 3 });
 
     // --- Cargo: a stack of crates and a pallet by the pad's rim.
     const cargo = this.place(56, 38, 0);
     const crates: [number, number, number, number][] = [[0, 0, 0, 0.1], [2.3, 0, 0.2, -0.05], [1.1, 1.8, 0.1, 0.2], [-1.2, 0, 2.6, 0.4], [3.6, 0, 2.8, 0.7]];
     for (const [x, y, z, r] of crates) part(new BoxGeometry(2.1, 1.75, 2.1), crate, cargo, [x, y + 0.88, z], [0, r, 0]);
     this.obstacles.push({ at: this.world(57, 39.5, 0), r: 4.5 });
+    this.landmarks.push({ label: "Cargo", kind: "cargo", x: 57, z: 39.5, r: 3.5 });
 
     // --- Floodlight towers at the pad's four corners.
     for (let k = 0; k < 4; k++) {
@@ -119,6 +130,7 @@ export class LunarBase {
     const fx = -18;
     const fz = 92;
     this.world(fx, fz, 0, this.flagSite);
+    this.landmarks.push({ label: "Flag site", kind: "flag", x: fx, z: fz, r: 2 });
     const site = this.place(fx, fz, 0);
     const marker = new MeshBasicMaterial({ color: new Color(0.6, 2.6, 3.4), toneMapped: false });
     const ring = part(new TorusGeometry(this.flagRadius, 0.06, 4, 64), marker, site, [0, 0.05, 0], [Math.PI / 2, 0, 0]);

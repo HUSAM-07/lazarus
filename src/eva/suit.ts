@@ -17,6 +17,7 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
+  ConeGeometry,
   TubeGeometry,
   Vector3,
   type Material,
@@ -142,6 +143,13 @@ function suitMaterials() {
       depthWrite: false,
       envMapIntensity: 2,
     }),
+    // The wearer: skin with a little subsurface warmth (sheen), the brown-and-white comm cap.
+    skin: new MeshPhysicalMaterial({ color: 0xc89478, roughness: 0.62, sheen: 0.5, sheenColor: new Color(1, 0.55, 0.45), sheenRoughness: 0.4 }),
+    cap: new MeshPhysicalMaterial({ color: 0xe9e4da, roughness: 0.9, sheen: 0.5, sheenColor: new Color(1, 1, 1) }),
+    capDark: new MeshPhysicalMaterial({ color: 0x4a3a2c, roughness: 0.75 }),
+    eye: new MeshPhysicalMaterial({ color: 0x1b1512, roughness: 0.15, clearcoat: 1 }),
+    // The AxEMU's display-and-control module: a tan box on the chest.
+    dcm: shaded(new MeshPhysicalMaterial({ color: 0xcdb98f, roughness: 0.55, clearcoat: 0.3 })),
     screen: new MeshBasicMaterial({ color: new Color(0.35, 1.6, 2.2) }),
     lamp: new MeshBasicMaterial({ color: new Color(6, 6, 5.4) }),
   };
@@ -229,7 +237,8 @@ export function createSuit(): Suit {
   // ---- hard upper torso, DCM, umbilicals
   R(chest, mats.shell, capsule(0.205, 0.2), [0, 0.12, 0], [0, 0, 0], [1.42, 1, 1.06]);
   R(chest, mats.shell, new SphereGeometry(0.17, 20, 12, 0, Math.PI * 2, 0, HALF_PI), [0, 0.26, 0], [0, 0, 0], [1.6, 0.55, 1.15]);
-  R(chest, mats.shell, new BoxGeometry(0.27, 0.13, 0.1), [0, 0.02, -0.24]);
+  R(chest, mats.dcm, new BoxGeometry(0.27, 0.13, 0.1, 2, 2, 1), [0, 0.02, -0.24]);
+  R(chest, mats.dcm, new BoxGeometry(0.05, 0.05, 0.05), [-0.115, -0.065, -0.25]); // purge valve housing
   R(chest, mats.dark, new BoxGeometry(0.2, 0.08, 0.012), [0, 0.04, -0.293]);
   R(chest, mats.screen, new BoxGeometry(0.075, 0.045, 0.004), [-0.05, 0.045, -0.3]);
   for (let i = 0; i < 4; i++) R(chest, mats.bearing, new CylinderGeometry(0.013, 0.013, 0.025, 10), [0.01 + i * 0.03, 0.04, -0.302], [HALF_PI, 0, 0]);
@@ -253,9 +262,21 @@ export function createSuit(): Suit {
   R(chest, mats.red, new SphereGeometry(0.014, 8, 6), [0.2, 0.83, 0.39]);
 
   // ---- helmet: shell, gold visor, clear bubble, lamps, a face in the shadows
-  R(neck, mats.dark, new SphereGeometry(0.1, 16, 12), [0, 0.15, -0.01], [0, 0, 0], [0.9, 1.15, 1]);
+  // The face behind the bubble: skull, jaw, nose, brows, eyes, under the comm cap with its ear cups and mic booms.
+  R(neck, mats.skin, new SphereGeometry(0.085, 20, 14), [0, 0.15, -0.012], [0, 0, 0], [0.86, 1.12, 1]);
+  R(neck, mats.skin, new SphereGeometry(0.06, 16, 10), [0, 0.095, -0.045], [0, 0, 0], [1.05, 0.8, 0.95]); // jaw
+  R(neck, mats.skin, new ConeGeometry(0.014, 0.034, 8), [0, 0.145, -0.098], [-HALF_PI + 0.25, 0, 0]); // nose
+  for (const sd of [-1, 1]) {
+    R(neck, mats.eye, new SphereGeometry(0.0085, 10, 8), [sd * 0.028, 0.168, -0.081]);
+    R(neck, mats.capDark, new BoxGeometry(0.03, 0.006, 0.008), [sd * 0.028, 0.183, -0.083], [0, 0, sd * -0.12]); // brow
+    R(neck, mats.capDark, new CylinderGeometry(0.03, 0.03, 0.02, 14), [sd * 0.077, 0.15, -0.005], [0, 0, HALF_PI]); // ear cup
+    R(neck, mats.dark, new CylinderGeometry(0.004, 0.004, 0.07, 6), [sd * 0.06, 0.105, -0.06], [0.9, 0, sd * 0.4]); // mic boom
+  }
+  R(neck, mats.cap, new SphereGeometry(0.091, 20, 12, 0, Math.PI * 2, 0, 1.75), [0, 0.158, 0.004], [-0.35, 0, 0], [0.9, 1.05, 1.02]);
+  R(neck, mats.capDark, new SphereGeometry(0.0915, 20, 4, 0, Math.PI * 2, 0.9, 0.25), [0, 0.158, 0.004], [-0.35, 0, 0], [0.9, 1.05, 1.02]); // seam band
   R(neck, mats.shell, new SphereGeometry(0.212, 28, 18, HALF_PI - 1.7, 3.4, 0, 2.2), [0, 0.15, 0]);
-  R(neck, mats.visor, new SphereGeometry(0.205, 28, 16, Math.PI * 1.5 - 1.15, 2.3, 0.5, 1.05), [0, 0.15, 0]);
+  // Sun visor raised to the brow, as worn in the shade or indoors: the face stays visible.
+  R(neck, mats.visor, new SphereGeometry(0.205, 28, 16, Math.PI * 1.5 - 1.15, 2.3, 0.3, 0.62), [0, 0.15, 0]);
   R(neck, mats.bearing, ring(0.2, 0.012), [0, 0.15, 0], [0, 0, HALF_PI]); // visor pivot rail
   R(neck, mats.bubble, new SphereGeometry(0.195, 28, 18, 0, Math.PI * 2, 0, 2.3), [0, 0.15, 0]);
   for (const side of [-1, 1]) {
@@ -263,6 +284,7 @@ export function createSuit(): Suit {
     R(neck, mats.lamp, new CircleGeometry(0.021, 14), [side * 0.215, 0.2, -0.086], [0, Math.PI, 0]);
   }
   R(neck, mats.dark, new BoxGeometry(0.035, 0.035, 0.06), [0.225, 0.12, -0.02]); // camera
+
 
   // ---- arms
   for (const [s, sh, el, wr] of [[-1, shoulderL, elbowL, wristL], [1, shoulderR, elbowR, wristR]] as const) {
@@ -286,6 +308,10 @@ export function createSuit(): Suit {
     R(hp, mats.bearing, ring(0.11, 0.018), [0, -0.02, 0], [HALF_PI, 0, 0]);
     R(hp, mats.fabric, capsule(0.108, 0.27), [0, -0.23, 0]);
     R(hp, mats.red, band(0.112, 0.04), [0, -0.18, 0]);
+    // Thigh pocket with its dark flap, on the outside of each leg.
+    const sd = hp === hipL ? -1 : 1;
+    R(hp, mats.fabric, new BoxGeometry(0.03, 0.16, 0.13), [sd * 0.105, -0.27, -0.01]);
+    R(hp, mats.dark, new BoxGeometry(0.034, 0.05, 0.135), [sd * 0.107, -0.21, -0.01]);
     R(kn, mats.fabric, new SphereGeometry(0.097, 14, 10), [0, 0, 0]);
     for (const y of [-0.04, -0.015, 0.01, 0.035]) R(kn, mats.fabric, ring(0.094, 0.012), [0, y, 0], [HALF_PI, 0, 0]); // pleats
     R(kn, mats.fabric, capsule(0.09, 0.27), [0, -0.21, 0]);

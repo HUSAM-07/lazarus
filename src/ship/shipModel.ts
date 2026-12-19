@@ -326,7 +326,8 @@ export function createShipModel(): ShipModel {
   // Canopy frame: slim dark struts that follow the glass (a centre spine and
   // two hoops traced along the octagonal section), so the pilot shows between them.
   const lip = 0.07;
-  const ridgePts: [number, number, number][] = [[0, 3.3, -31.2], [0, 5.06, -28], [0, 6.1, -23], [0, 6.3, -18], [0, 5.35, -15], [0, 4.35, -13.6]];
+  // The spine starts behind the pilot's head: ahead of it, it would run down the middle of their view.
+  const ridgePts: [number, number, number][] = [[0, 6.14, -22.2], [0, 6.3, -18], [0, 5.35, -15], [0, 4.35, -13.6]];
   for (let i = 1; i < ridgePts.length; i++) metalKit.rod(ridgePts[i - 1], ridgePts[i], 0.09, 6);
   for (const h of [{ z: -25, a: 2.68, b: 1.34, c: 1.08, y: 4.29 }, { z: -19.5, a: 2.86, b: 1.5, c: 1.2, y: 4.69 }]) {
     const { a, b, c, y, z } = h;
@@ -532,12 +533,15 @@ export function createShipModel(): ShipModel {
     seatKit.add(new BoxGeometry(0.12, 0.12, 0.6), [side * 0.42, SEAT.y + 0.32, SEAT.z]);
     seatKit.add(new BoxGeometry(0.55, 0.5, 1.4), [side * 1.05, SEAT.y + 0.05, SEAT.z - 0.3], [0, 0, side * 0.3]); // side console
   }
-  seatKit.add(new BoxGeometry(2.1, 0.55, 0.5), [0, SEAT.y + 0.35, SEAT.z - 1.35], [-0.5, 0, 0]); // main panel
+  // Main panel: low and raked back toward the pilot, so it sits under the view out of the canopy.
+  const PANEL = { y: SEAT.y + 0.1, z: SEAT.z - 1.45, tilt: -0.9 };
+  seatKit.add(new BoxGeometry(2.1, 0.55, 0.5), [0, PANEL.y, PANEL.z], [PANEL.tilt, 0, 0]);
   mesh(seatKit.bake(), mats.metal);
   const screenMat = new MeshBasicMaterial({ map: cockpitScreens(), color: new Color(1.6, 1.6, 1.6) });
   const screens = mesh(new BoxGeometry(1.8, 0.4, 0.01), screenMat);
-  screens.position.set(0, SEAT.y + 0.42, SEAT.z - 1.2);
-  screens.rotation.x = -0.5;
+  // On the panel's face (its +Z normal, tipped up toward the pilot).
+  screens.position.set(0, PANEL.y + 0.26 * Math.sin(-PANEL.tilt), PANEL.z + 0.26 * Math.cos(PANEL.tilt));
+  screens.rotation.x = PANEL.tilt;
   for (const side of [-1, 1]) {
     const side_ = mesh(new BoxGeometry(0.4, 0.01, 0.5), screenMat);
     side_.position.set(side * 1.02, SEAT.y + 0.33, SEAT.z - 0.35);

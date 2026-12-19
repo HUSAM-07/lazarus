@@ -313,7 +313,7 @@ export class LandingSim {
       this.settle += dt;
       // Lift-off: hold the hover jets (Space) for a moment and she unsticks.
       this.lift = craft.liftInput > 0 && this.opts.liftOff ? this.lift + dt : 0;
-      if (this.lift > 0.35) {
+      if (this.lift > 0.25) {
         this.landed = read.landed = false;
         this.settle = 0;
         craft.locked = false;
@@ -357,7 +357,7 @@ export class LandingSim {
       craft.velocity.set(0, 0, 0);
       this.events.sound?.("touchdown");
       this.events.shake?.(0.3);
-      this.events.toast?.(padOk ? "Touchdown" : "Down on the regolith", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°`, true);
+      this.events.toast?.(padOk ? "Touchdown" : "Down on the regolith", `${vs.toFixed(2)} m/s · ${read.tilt.toFixed(1)}°${this.opts.liftOff ? " · hold Space to lift off" : ""}`, true);
       return;
     }
     // Hard or off-pad contact: the struts absorb most of it, the ship skips.

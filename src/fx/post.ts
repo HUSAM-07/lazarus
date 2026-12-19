@@ -39,7 +39,9 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     resolutionScale: 0.5,
     blur: true,
   });
-  skipWhenOffscreen(godRays, sun, camera);
+  // Indoors (Harbor's modules, the lunar habitat) the sun is behind a wall: no god rays.
+  const state = { indoors: false };
+  skipWhenOffscreen(godRays, sun, camera, state);
   const bloom = new BloomEffect({
     intensity: 1.3,
     luminanceThreshold: 0.75,
@@ -61,7 +63,18 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     }
     if (q.godRaysScale !== undefined) godRays.resolution.scale = q.godRaysScale;
   };
-  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality });
+  /**
+   * Indoor exposure: the 0.75 bloom threshold suits a sunlit Moon, but indoors
+   * every white wall crosses it and the room drowns in glow. Inside, only the
+   * light fixtures (HDR, unlit materials above 1) bloom.
+   */
+  const setIndoors = (on: boolean) => {
+    if (state.indoors === on) return;
+    state.indoors = on;
+    bloom.luminanceMaterial.threshold = on ? 1.05 : 0.75;
+    bloom.intensity = on ? 0.7 : 1.3;
+  };
+  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality, setIndoors });
 }
 
 export interface PostQuality {
@@ -79,7 +92,7 @@ export interface PostQuality {
  * while the sun is off-screen (its output is cleared once, so nothing stale
  * lingers). The picture is identical; the work is not done.
  */
-function skipWhenOffscreen(godRays: GodRaysEffect, sun: Mesh, camera: PerspectiveCamera) {
+function skipWhenOffscreen(godRays: GodRaysEffect, sun: Mesh, camera: PerspectiveCamera, state: { indoors: boolean }) {
   const frustum = new Frustum();
   const viewProj = new Matrix4();
   const sphere = new Sphere();
@@ -93,7 +106,7 @@ function skipWhenOffscreen(godRays: GodRaysEffect, sun: Mesh, camera: Perspectiv
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProj);
     sphere.copy(sun.geometry.boundingSphere!).applyMatrix4(sun.matrixWorld);
-    if (frustum.intersectsSphere(sphere) || (godRays as unknown as { alwaysUpdate?: boolean }).alwaysUpdate) {
+    if (!state.indoors && (frustum.intersectsSphere(sphere) || (godRays as unknown as { alwaysUpdate?: boolean }).alwaysUpdate)) {
       cleared = false;
       update(renderer, inputBuffer, deltaTime);
     } else if (!cleared) {

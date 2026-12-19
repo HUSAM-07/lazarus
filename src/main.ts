@@ -55,6 +55,8 @@ import { maxPixelRatio, postQualityFor } from "./render/resolution";
 import { LiveReflections } from "./render/reflections";
 import { rtUniforms, setOccluders } from "./render/raytrace";
 import { MissionRunner } from "./game/missionRunner";
+import { Aboard } from "./station/aboard";
+import { NavMap, type MapState } from "./ui/navMap";
 import { MISSIONS, missionById, starsFor, type MissionEnv } from "./game/missions";
 import { save, type Settings } from "./game/save";
 
@@ -239,7 +241,7 @@ function boot() {
   const landerModel = () => (vehicle === "ranger" ? rangerModel : ship.belly!);
   /** Docking/landing instruments: the mission's, else the Lazarus's own landing display. */
   const currentReadout = (): Readout | null =>
-    vehicle === "lazarus" && harborDock.engaged ? harborDock.read : vehicle === "lazarus" && lazMode === "rcs" && !eva.active ? lazSim.read : runner.stage?.readout?.() ?? null;
+    aboard.inside ? null : vehicle === "lazarus" && harborDock.engaged ? harborDock.read : vehicle === "lazarus" && lazMode === "rcs" && !eva.active ? lazSim.read : runner.stage?.readout?.() ?? null;
 
   // --- Combat
   const impacts = new ImpactFX(scene);
@@ -369,7 +371,17 @@ function boot() {
   const dockPilot = new DockAutopilot();
   // The landing autopilot: onto Tranquility Base's pad, from anywhere low over the Moon.
   const landPilot = new LandingAutopilot();
-  missionEnv.harbor = { dock: harborDock };
+  // Inside Harbor: built the first time anyone floats through the hatch.
+  const aboard = new Aboard(harbor, document.getElementById("hud")!, {
+    toast: (t, sub, big) => hud.toast(t, sub ?? "", big),
+    sound: (k) => (k === "click" ? audio.ui("click") : audio.event(k)),
+    shake: (a) => chase.addShake(a),
+  });
+  missionEnv.harbor = { dock: harborDock, aboard };
+  // The map, top right: orbit, the base from above, or Harbor's deck plan.
+  const navMap = new NavMap(document.getElementById("hud")!, base, harbor.root.position, moonShape.radius, earth.center, aboard);
+  const mapState: MapState = { mode: "orbit", ship: new Vector3(), shipFwd: new Vector3(), shipVel: new Vector3(), walker: null, walkerFwd: null, waypoint: null, altitude: 0 };
+  const walkerFwd = new Vector3();
   const context = new ContextHud(document.getElementById("hud")!);
   const evaCam = new PerspectiveCamera(); // a camera, so lookAt() aims its −Z
   /** The camera followed the astronaut last frame (hand-overs to and from the ship's chase camera are cuts). */
@@ -422,6 +434,7 @@ function boot() {
     } else {
       eva.reset();
       harborDock.reset();
+      aboard.reset();
       landPilot.reset(lazRcs);
       collar.extend = collar.target = 0;
       lazRcs.reset(spawn.position, spawn.lookAt, spawn.velocity);
@@ -432,6 +445,12 @@ function boot() {
       weapons.gearDown = !!spawn.gear;
       if (spawn.up) {
         lazRcs.setOrientation(spawn.lookAt.clone().sub(spawn.position), spawn.up);
+        flight.quaternion.copy(lazRcs.quaternion);
+      }
+      if (spawn.docked) {
+        harborDock.forceDocked();
+        collar.extend = collar.target = 1;
+        flight.position.copy(lazRcs.position);
         flight.quaternion.copy(lazRcs.quaternion);
       }
     }
@@ -600,7 +619,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { lazRcs, lazSim, eva, base, harbor, harborDock, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
+      __saad: { lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -827,11 +846,18 @@ function boot() {
     if (import.meta.env.DEV) (window as unknown as { __devTick?: (dt: number) => void }).__devTick?.(dt);
     const active = mode === "flying" && (input.locked || devActive) && !dead;
     if (mode === "flying") {
-      if (input.justPressed("KeyV")) {
-        const label = chase.cycleView();
-        if (vehicle === "ranger") hud.toast(label);
+      // V: first ↔ third person (ship, moonwalk or station). N: the next third-person shot.
+      if (input.justPressed("KeyV") && !aboard.inside) {
+        if (eva.onFoot) {
+          const a = eva.astro;
+          a.firstPerson = !a.firstPerson;
+          a.camPitch = a.firstPerson ? 0.08 : 0.32;
+          hud.toast(a.firstPerson ? "First person" : "Third person");
+        } else hud.toast(chase.firstPerson ? "Third person" : "First person", chase.togglePerson());
       }
+      if (input.justPressed("KeyN") && !eva.onFoot && !aboard.inside) hud.toast("Third person", chase.cycleView());
       if (input.justPressed("KeyM")) audio.toggleMute();
+      if (input.justPressed("Tab")) navMap.toggle();
       for (const n of [1, 2, 3] as WeaponGroup[]) {
         if (active && vehicle === "lazarus" && input.justPressed(`Digit${n}`) && weapons.group !== n) {
           weapons.group = n;
@@ -840,6 +866,7 @@ function boot() {
         }
       }
       // L: landing gear (and, near the Moon, landing mode). Not while sitting on it.
+      if (active && vehicle === "lazarus" && input.justPressed("KeyL") && lazSim.landed && !eva.active) hud.toast("Gear stays down on the ground", "Hold Space to lift off first");
       if (active && vehicle === "lazarus" && input.justPressed("KeyL") && !lazSim.landed && !eva.active) {
         const belly = ship.belly!;
         belly.gearTarget = belly.gearTarget > 0.5 ? 0 : 1;
@@ -847,7 +874,10 @@ function boot() {
         audio.ui("click");
       }
       // K: call Harbor (clearance), abort, or undock. P (docking): the autopilot.
-      if (active && vehicle === "lazarus" && input.justPressed("KeyK") && !eva.active && !lazSim.landed) harborDock.request();
+      if (active && vehicle === "lazarus" && input.justPressed("KeyK") && !eva.active && !lazSim.landed) {
+        if (aboard.inside) hud.toast("Crew aboard Harbor", "Float back to the IDA hatch first");
+        else harborDock.request();
+      }
       if (active && vehicle === "lazarus" && harborDock.engaged && input.justPressed("KeyP")) {
         harborDock.setAutopilot(!harborDock.autopilot);
         if (harborDock.autopilot) input.stick.x = input.stick.y = 0;
@@ -874,11 +904,15 @@ function boot() {
           // Down and settled: G opens the ramp and you climb out. On foot, the EVA handles G.
           if (lazSim.landed) {
             if (lazSim.settle > 1 && !eva.active) eva.exit();
-          } else weapons.toggle();
+          } else if (harborDock.docked) aboard.board();
+          else weapons.toggle();
         }
         else if (!ranger.locked) rangerModel.gearTarget = rangerModel.gearTarget > 0.5 ? 0 : 1;
       }
     }
+
+    // Aboard Harbor: the crew member moves; the ship stays on the hooks.
+    if (aboard.inside) aboard.update(active ? dt : 0, active ? input : null);
 
     let altitude = 0;
     let nearest = Infinity;
@@ -913,7 +947,7 @@ function boot() {
           } else landPilot.step(lazSim, lazRcs, moonShape);
         }
       }
-      craft.update(dt, controls);
+      if (!aboard.inside) craft.update(dt, controls);
       if (vehicle === "lazarus") harborDock.update(dt, craft);
       if (vehicle === "lazarus" && lazMode === "rcs") {
         if (!harborDock.engaged) lazSim.update({ dt, time, shipPrev, shipPos: craft.position });
@@ -993,7 +1027,7 @@ function boot() {
       rangerModel.update(time, dt, ranger.throttle, ranger.boosting && fire, { pitch: 0, yaw: 0, roll: 0, lift: 0, strafe: 0 });
     }
     base.update(time, lazSim.landed);
-    harbor.update(time, mode === "paused" ? 0 : dt);
+    harbor.update(time, mode === "paused" ? 0 : dt, camera.position);
     collar.target = vehicle === "lazarus" && harborDock.engaged ? 1 : 0;
     collar.update(mode === "paused" ? 0 : dt);
     const guns = vehicle === "lazarus" && active && lazMode === "flight";
@@ -1018,7 +1052,10 @@ function boot() {
       if (endTimer >= 0 && (endTimer -= dt) <= 0) finishMission();
     }
 
-    if (eva.onFoot && mode !== "menu") {
+    if (aboard.floating && mode !== "menu") {
+      aboard.cameraPose(camera);
+      wasOnFoot = true; // back in the seat: cut, don't glide
+    } else if (eva.onFoot && mode !== "menu") {
       // EVA camera: orbit the astronaut. Cut in from the chase camera (a glide from behind the
       // ship to under its belly would pass through the hull), then ease between EVA shots.
       eva.cameraPose(evaCam);
@@ -1027,12 +1064,24 @@ function boot() {
       camera.position.lerp(evaCam.position, k);
       camera.quaternion.slerp(evaCam.quaternion, k);
       camera.up.copy(evaCam.up);
+      // Indoors the walls are a metre away: a near plane for rooms, not for landscapes.
+      const near = eva.inHab ? 0.05 : 1;
+      if (camera.near !== near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
     } else if (mode === "flying" || mode === "paused") {
       // Back aboard: cut straight to the chase position (a large step settles its springs).
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, craft);
       wasOnFoot = false;
     }
     else chase.updateAttract(dt, flight);
+    // First person: hide the pilot in the seat (the camera is their head), or the helmet on foot.
+    if (ship.crew) {
+      const seated = !eva.active;
+      ship.crew.root.visible = !(seated && vehicle === "lazarus" && chase.firstPerson && mode !== "menu");
+      ship.crew.bones.neck.visible = !(eva.onFoot && eva.astro.firstPerson);
+    }
     // Dev: __photo(azimuth°, elevation°, distance) parks the camera around the craft, in its own frame.
     if (import.meta.env.DEV && photoLocal) {
       // __photoLocal([x,y,z], [tx,ty,tz]): camera and target in the craft's own frame.
@@ -1106,8 +1155,18 @@ function boot() {
     if (mode === "flying") {
       hud.update(hudState(lastAltitude, lastNearest));
       context.update(contextState(lastAltitude));
+      const m = mapState;
+      m.mode = aboard.floating ? "station" : eva.active || lazSim.landed || lastAltitude < 4000 ? "surface" : "orbit";
+      m.ship.copy(craft.position);
+      craft.forward(m.shipFwd);
+      m.shipVel.copy(craft.velocity);
+      m.walker = eva.onFoot ? eva.astro.position : null;
+      m.walkerFwd = eva.onFoot ? camera.getWorldDirection(walkerFwd) : null;
+      m.altitude = lastAltitude;
+      navMap.update(dt, m);
     }
     timing?.push(performance.now());
+    composer.setIndoors(aboard.floating || eva.inHab);
     composer.render(dt);
   }
 
@@ -1144,8 +1203,9 @@ function boot() {
 
     // Waypoint: on screen → diamond; off screen or behind → arrow on an ellipse.
     let waypoint: HudState["waypoint"] = null;
-    const from = eva.onFoot ? eva.astro.position : craft.position;
+    const from = aboard.floating ? camera.position : eva.onFoot ? eva.astro.position : craft.position;
     const wp = runner.waypoint(wpWorld, from) || (vehicle === "lazarus" && harborDock.engaged && !harborDock.docked && !!harborDock.waypoint(wpWorld));
+    mapState.waypoint = wp ? wpWorld : null;
     if (wp) {
       const v = tmp.copy(wpWorld).project(camera);
       const behind = v.z > 1;
@@ -1239,24 +1299,30 @@ function boot() {
 
   // ---------------------------------------------------------------- context
   const KEYS: Record<string, KeyHint[]> = {
-    flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "Camera"]],
-    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "Camera"]],
-    landed: [["G", "Climb out"], ["Space", "Lift off (hold)"], ["V", "Camera"]],
-    eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"]],
-    dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "Camera"]],
-    docked: [["K", "Undock"], ["V", "Camera"]],
-    ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "Camera"]],
+    flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
+    dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    docked: [["G", "Board Harbor"], ["K", "Undock"], ["V", "1st · 3rd person"], ["N", "Shot"]],
+    station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Use"], ["V", "1st · 3rd person"]],
+    ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["N", "Shot"]],
     none: [],
   };
-  const ctxState: ContextState = { keys: [], prompt: null, suit: null };
+  const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };
   function contextState(altitude: number): ContextState {
     ctxState.suit = eva.onFoot ? eva.telemetry : null;
+    ctxState.station = aboard.inside;
     ctxState.prompt = null;
     if (dead) ctxState.keys = KEYS.none;
+    else if (aboard.inside) {
+      ctxState.keys = aboard.floating ? KEYS.station : KEYS.none;
+      ctxState.prompt = aboard.prompt();
+    }
     else if (vehicle === "ranger") ctxState.keys = KEYS.ranger;
     else if (harborDock.engaged) {
       ctxState.keys = harborDock.docked ? KEYS.docked : KEYS.dock;
-      if (harborDock.docked) ctxState.prompt = { key: "K", text: "Undock from Harbor" };
+      if (harborDock.docked) ctxState.prompt = { key: "G", text: "Float into Harbor  ·  K  undock" };
       else if (harborDock.phase === "toA" && !harborDock.autopilot) ctxState.prompt = { key: "P", text: "Docking autopilot" };
     }
     else if (eva.active) {
@@ -1264,7 +1330,8 @@ function boot() {
       ctxState.prompt = eva.prompt;
     } else if (lazSim.landed) {
       ctxState.keys = KEYS.landed;
-      if (lazSim.settle > 1) ctxState.prompt = { key: "G", text: "Climb out onto the Moon" };
+      // Both ways out are on screen: up (hold Space) or outside (G).
+      if (lazSim.settle > 1) ctxState.prompt = { key: "Space", text: "Hold to lift off  ·  G  climb out onto the Moon" };
     } else if (lazMode === "rcs") {
       ctxState.keys = KEYS.lander;
       if (!landPilot.engaged && runner.def?.id === "m7") ctxState.prompt = { key: "P", text: "Landing autopilot" };

@@ -10,6 +10,8 @@ export interface ContextState {
   prompt: { key: string; text: string } | null;
   /** Suit telemetry while on foot (switches the HUD to EVA layout). */
   suit: SuitTelemetry | null;
+  /** Aboard Harbor (switches the HUD to the station layout). */
+  station?: boolean;
 }
 
 /**
@@ -22,7 +24,7 @@ export class ContextHud {
   private promptEl: HTMLElement;
   private suitEl: HTMLElement;
   private cells: Record<string, HTMLElement> = {};
-  private last = { keys: "", prompt: "", suit: false };
+  private last = { keys: "", prompt: "", suit: false, station: false };
 
   constructor(private hud: HTMLElement) {
     this.keysEl = el("div", "hud-keys");
@@ -62,6 +64,10 @@ export class ContextHud {
     if (eva !== this.last.suit) {
       this.last.suit = eva;
       this.hud.classList.toggle("eva", eva);
+    }
+    if (!!s.station !== this.last.station) {
+      this.last.station = !!s.station;
+      this.hud.classList.toggle("station", this.last.station);
     }
     if (s.suit) {
       const t = s.suit;

@@ -293,3 +293,53 @@ Scripted runs drive the game with the player's own keys (headless Chrome over CD
 - [x] **Landing autopilot** (`game/landingPilot.ts`, P on the Lazarus low over the Moon): great-circle transfer with terrain look-ahead, constant-decel braking, then P66-style vertical descent. Two runs (from spawn, and from 1.6 km away at 260 m): on the pad 0.0 m off centre, 0.70 m/s, 0.0°, 8–9 % RCS. Assisted M-07 scores one star, like M-08.
 - [x] **Base in a crater**: 620 m rim to rim, rim ~58 m above the pad floor, walls < 20°. M-07 by hand still 3 stars (touchdown 0.55 m/s, 0.1 m); EVA/flag/board fine.
 - [x] **Docking 2×**: range-rate rule 4 %/s (≥ 0.6 m/s), holds 1.5 s, faster autopilot profile, 2 s ring retraction. Autopilot dock 383 s → 199 s from clearance, no wave-offs, contact 0.14 m/s. Scenario suite 17/17 (two timing cases recalibrated to the faster rules). M-06 and other missions unaffected.
+
+## v0.9 (2026-12-19): Harbor detail, first/third person, station interior + crew missions
+Plan:
+- [x] Harbor exterior: more modules, structure, docked vehicles, IDSS hard-dock latches (12 hooks animate
+      at hard dock); pressurised hulls in their own group (hidden while you're inside); fine detail
+      only drawn within ~900 m (distance LOD)
+- [x] V = first ↔ third person everywhere (Lazarus cockpit, Ranger, moonwalk, station); N cycles
+      third-person shots. Near plane drops only when the camera is in a cockpit / inside
+- [x] Station interior at real ISS scale, in station space: PMA-2/IDA vestibule, Harmony, Columbus,
+      Kibo, Destiny, Unity, Quest, Tranquility, Cupola, PMA-1, Zarya, Zvezda
+  - built lazily (time-sliced, a few ms a frame) while the hatch procedure runs; never built if you
+    never board; hidden entirely when you're outside
+  - cell LOD: shells for every module, props/cables/labels only in your module and its neighbours
+  - baked vertex lighting (unlit materials, no per-pixel lights); per-module light level from the
+    power system, so a tripped breaker visibly darkens a module
+- [x] Zero-g crew movement: push/glide with drag, collision against the module volumes, 1st/3rd person
+- [x] Station systems sim: EPS (channels → RPCMs → loads), ECLSS (per-module pressure, ppO2, ppCO2,
+      temperature), hatches between volumes, caution & warning
+- [x] Interactions at physical panels (F), PCS laptop pages driven from the keyboard
+- [x] M-09 crew mission: equalise + open hatch, restore Destiny power, scrub CO2, find and isolate a leak
+      by closing hatches, photograph Earth from the Cupola, back to the ship
+- [x] Verify: frame time inside vs outside, every stage completed by a scripted run, tsc + build
+
+Added mid-way (user): lift-off from the pad, a nav map, an enterable lunar cabin, a more lifelike astronaut.
+- [x] Lift-off: hold threshold 0.25 s, toast hint
+- [x] Nav map (top right, Tab enlarges): orbit / surface / station deck-plan modes
+- [x] Tranquility Base habitat interior, through an airlock cycle
+- [x] Astronaut: references (Artemis AxEMU test photos); face, comm cap, raised visor, tan DCM, pockets; sprung secondary motion
+
+### Review (2026-12-19)
+- **Harbor exterior** (subagent): Zvezda/Progress/Poisk, Nauka + Prichal, Rassvet + Soyuz, Quest, Leonardo,
+  BEAM, Kibo (JEM + EF + arm), Columbus payloads, Z1, PMA-3/IDA-3 + Crew Dragon, Cygnus, ELCs, MBS,
+  Canadarm2, Dextre, iROSA. 22.7k → 69k triangles, 15 → ~22 draw calls. `hull` (pressurised shells) is hidden
+  while aboard; `detail` only within 900 m (main.ts passes the camera); 12 IDSS hook pairs (one InstancedMesh)
+  sweep closed at hard dock. Fixed in passing: radiator tilt sign, flared cones, aft strobe in Progress.
+- **Interior**: 12 modules in station space, built in 4 ms slices during the 3.2 s hatch procedure, detail
+  only in your module and its neighbours, baked vertex light (MeshBasic) dimmed by the power system.
+- **M-09 Workday**: scripted run completes all 6 stages (RPCM re-trip on a short, CDRA bed fault and
+  Vozdukh, Zvezda leak isolated by closing the Zvezda forward hatch, Cupola photo, egress). Offline sim:
+  bed swap reaches < 4 mmHg in 66 s, ignoring it fails at 136 s; nominal CO₂ 1.26 mmHg, P steady.
+- **Lunar habitat**: F at the outer door, 2.6 s airlock cycle, lunar-g walking on the deck with wall and
+  furniture collision, F-to-use items (bunk tops up the suit; suit is on the umbilical inside), shoulder
+  camera indoors, indoor exposure (bloom threshold 1.05, no god rays). Exit puts you back outside the door.
+- **Astronaut**: visible face under a comm cap (visor raised to the brow), tan DCM like the AxEMU, thigh
+  pockets. Physics: torso pitch/roll spring driven by horizontal acceleration (ω 7, ζ 0.42), landing
+  compression spring into the knees, head turns toward the camera heading, arms lag the sway.
+- **Bench**, 2880×1800 (DPR 2), median / p95 ms: menu 11.1/11.7, M-01 14.5/15.1, M-07 base 13.0/13.8,
+  EVA 18.2/19.2, Harbor approach 11.3/12.3, **aboard Harbor 9.3/10.2 (85 calls)**, **habitat 12.9/13.9**.
+  The new interiors are the cheapest scenes in the game.
+- tsc clean.

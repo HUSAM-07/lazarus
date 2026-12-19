@@ -408,3 +408,4 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .suit-rows span { color: var(--ink); font-feature-settings: "tnum"; }
 #hud.eva .hud-suit { display: block; }
 #hud.eva .hud-left, #hud.eva .hud-right, #hud.eva .hud-weapons, #hud.eva #reticle, #hud.eva #stick, #hud.eva .hud-aids, #hud.eva .hud-land, #hud.eva .hud-dock, #hud.eva .vmark, #hud.eva #lock, #hud.eva #warning { display: none !important; }
+#hud.station .hud-left, #hud.station .hud-right, #hud.station .hud-weapons, #hud.station #reticle, #hud.station #stick, #hud.station .hud-aids, #hud.station .hud-land, #hud.station .hud-dock, #hud.station .vmark, #hud.station #lock, #hud.station #warning { display: none !important; }

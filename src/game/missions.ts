@@ -13,6 +13,8 @@ import type { LunarBase } from "../world/lunarBase";
 import type { Eva } from "../eva/eva";
 import { ApproachBase, Egress, Ingress, LandOnBase, PlantFlag } from "./expedition";
 import { ClearanceHold, CorridorHold, HardDock, ReachHarbor, type HarborDock } from "./harborDock";
+import type { Aboard } from "../station/aboard";
+import { harborWorkday } from "../station/mission";
 
 /**
  * The campaign, as data. Each mission is a briefing plus a `build` function
@@ -30,7 +32,7 @@ export interface MissionEnv {
   /** The Lazarus's own landing judge, Tranquility Base and the EVA. */
   lazarus?: { sim: LandingSim; base: LunarBase; eva: Eva };
   /** Harbor's docking procedure (it lives in the game: free flight has the station too). */
-  harbor?: { dock: HarborDock };
+  harbor?: { dock: HarborDock; aboard: Aboard };
 }
 
 export interface Spawn {
@@ -42,6 +44,8 @@ export interface Spawn {
   up?: Vector3;
   /** Start with the landing gear down. */
   gear?: boolean;
+  /** Start hard-docked at Harbor (position and attitude come from the port). */
+  docked?: boolean;
 }
 
 export interface MissionDef {
@@ -353,6 +357,30 @@ export const MISSIONS: MissionDef[] = [
           new HardDock("Dock with Harbor", dock, 3, 4),
         ],
         spawn: { position, lookAt: h.root.position.clone(), up: dock.U.clone() },
+      };
+    },
+  },
+  {
+    id: "m9",
+    code: "M-09",
+    title: "Workday",
+    brief:
+      "Docked at Harbor, and the station needs hands. Float in, then work the faults the way ISS crews do: a tripped power module, a failed CO₂ scrubber bed, and a leak you find by closing hatches and watching which side keeps losing pressure. F uses whatever you float up to; the PCS laptops run the systems.",
+    objectives: [
+      "Float into Harbor",
+      "Restore Destiny's power",
+      "Bring CO₂ under 4 mmHg",
+      "Find and isolate the leak",
+      "Photograph the Earth from the Cupola",
+      "Back to the Lazarus",
+    ],
+    par: 600,
+    combat: false,
+    build(env) {
+      const { dock, aboard } = env.harbor!;
+      return {
+        stages: harborWorkday(aboard, env.events),
+        spawn: { position: dock.P.clone().addScaledVector(dock.N, 30), lookAt: dock.P.clone(), up: dock.U.clone(), docked: true },
       };
     },
   },

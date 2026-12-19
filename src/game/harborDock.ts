@@ -161,6 +161,7 @@ export class HarborDock {
     this.craft.auto = null;
     this.craft.locked = false;
     this.harbor.ring = this.harbor.ringTarget = 0;
+    this.latch(0);
     this.read.docked = false;
     this.timer = this.violation = this.cooldown = 0;
   }
@@ -216,6 +217,7 @@ export class HarborDock {
     this.craft.locked = false;
     this.craft.velocity.copy(this.N).multiplyScalar(0.3);
     this.harbor.ringTarget = 0;
+    this.latch(0);
     this.comms();
     this.events.sound?.("latch");
     this.events.toast?.("Undocking", "Hooks open · backing out at 0.3 m/s");
@@ -293,6 +295,7 @@ export class HarborDock {
         this.holdPose(dt);
         if (this.pullIn >= 1) {
           this.phase = "docked";
+          this.latch(1);
           ev.sound?.("latch");
           ev.shake?.(0.2);
           ev.toast?.("Hard dock", "Hooks closed · K to undock", true);
@@ -413,6 +416,26 @@ export class HarborDock {
     this.events.sound?.("capture");
     this.events.shake?.(0.35);
     this.events.toast?.("Soft capture", "Ring retracting…", true);
+  }
+
+  /** Start already hard-docked (a mission that begins aboard, or coming back from inside). */
+  forceDocked() {
+    this.phase = "docked";
+    this.autopilot = false;
+    this.craft.auto = null;
+    this.craft.locked = true;
+    this.attachPos.copy(this.idealPos);
+    this.attachQ.identity();
+    this.pullIn = 1;
+    this.harbor.ring = this.harbor.ringTarget = 1;
+    this.latch(1);
+    this.read.docked = true;
+    this.holdPose(0);
+  }
+
+  /** The station's twelve IDSS hooks: drive them shut (1) or open (0). */
+  private latch(t: number) {
+    this.harbor.latchTarget = t;
   }
 
   /** Captured or docked: the station owns the pose (the ideal local pose is the identity, nose in). */

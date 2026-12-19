@@ -1,4 +1,5 @@
-import { Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
+import { Quaternion, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
+import { HAB, type HabItem } from "../world/habitat";
 import type { Input } from "../engine/input";
 import type { MoonShape } from "../world/moon";
 import type { LunarBase } from "../world/lunarBase";
@@ -67,6 +68,14 @@ export class Eva {
   readonly flagAt = new Vector3();
   /** If set, the flag may only go in within `r` of `at` (a mission's marked site). */
   flagSite: { at: Vector3; r: number } | null = null;
+  /** Inside Tranquility Base's habitat (walking its deck), and the airlock cycle in progress. */
+  inHab = false;
+  private cycle: { t: number; into: boolean } | null = null;
+  private habFloorR = 0;
+  private habFocus: HabItem | null = null;
+  private habEye = new Vector3();
+  private habDir = new Vector3();
+  private habQ = new Quaternion();
   /** What G / F would do right now (for the HUD prompt), or null. */
   prompt: { key: string; text: string } | null = null;
   readonly telemetry: SuitTelemetry = { o2: 100, pressure: 4.3, co2: 1.2, heart: 82, battery: 100, range: 0, time: 0, gait: "idle", speed: 0 };
@@ -100,11 +109,13 @@ export class Eva {
     this.astro = new Astronaut(suit, world, {
       footstep: (s, at) => {
         hooks.sound.footstep(s);
+        if (this.inHab) return; // a deck, not regolith
         this.prints.add(at, this.astro.facing);
         this.dust.kick(at, this.astro.facing, 6 + Math.round(10 * s), 0.6 + this.astro.velocity.length() * 0.4);
       },
       land: (v) => {
         hooks.sound.landThud(v);
+        if (this.inHab) return;
         this.dust.kick(this.astro.position, this.astro.facing, 18, 0.8 + v * 0.4);
         this.prints.add(this.astro.position, this.astro.facing);
       },
@@ -138,6 +149,8 @@ export class Eva {
   reset() {
     if (this.state !== "aboard") this.hooks.seat();
     this.state = "aboard";
+    this.setInHab(false);
+    this.cycle = null;
     this.flagPlanted = false;
     this.flag.hide();
     this.prints.clear();
@@ -198,8 +211,14 @@ export class Eva {
     const tel = this.telemetry;
     tel.time += dt;
     tel.heart = this.heart;
-    tel.o2 = Math.max(0, tel.o2 - (dt / (7 * 3600)) * 20 * 100 * (0.7 + effort * 0.6));
-    tel.battery = Math.max(0, tel.battery - (dt / (7 * 3600)) * 20 * 100);
+    if (this.inHab) {
+      // On the habitat's umbilical: topping up instead of draining.
+      tel.o2 = Math.min(100, tel.o2 + dt * 2);
+      tel.battery = Math.min(100, tel.battery + dt * 2);
+    } else {
+      tel.o2 = Math.max(0, tel.o2 - (dt / (7 * 3600)) * 20 * 100 * (0.7 + effort * 0.6));
+      tel.battery = Math.max(0, tel.battery - (dt / (7 * 3600)) * 20 * 100);
+    }
     tel.co2 = 1.2 + effort * 2.4;
     tel.pressure = 4.3 + Math.sin(time * 0.4) * 0.02;
     tel.gait = a.gait;
@@ -220,6 +239,55 @@ export class Eva {
       this.prompt = null;
       return;
     }
+    // ------------------------------------------------------------ the habitat
+    const hab = this.base.habitat;
+    if (this.cycle) {
+      this.prompt = null;
+      a.velocity.set(0, 0, 0);
+      this.cycle.t += dt;
+      hab.pump(4);
+      if (this.cycle.t > 2.6 && hab.ready) {
+        const into = this.cycle.into;
+        this.cycle = null;
+        a.scripted = false;
+        this.setInHab(into);
+        const p = hab.toWorld(into ? hab.entry : this.tmp.copy(hab.outerDoor).setZ(hab.outerDoor.z - 0.8), new Vector3());
+        const look = hab.toWorld(this.tmp.copy(into ? hab.entry : hab.outerDoor).setZ(into ? 2 : -20), new Vector3());
+        if (!into) p.multiplyScalar(this.groundRadius(p, 1) / p.length());
+        a.place(p, look);
+        a.camPitch = into ? 0.12 : 0.32;
+        this.hooks.toast(into ? "Tranquility Base" : "Outside", into ? "Suit on the habitat's umbilical · F to use things" : "Airlock vented · outer door open");
+      }
+      return;
+    }
+    const doorDist = a.position.distanceTo(hab.toWorld(hab.outerDoor, this.tmp));
+    if (doorDist < 160) hab.prepare();
+    hab.pump(2.5);
+    if (this.inHab) {
+      // Walls and furniture (the deck itself is the ground, see groundRadius).
+      const local = hab.toLocal(a.position, this.tmp);
+      if (hab.clamp(local, 0.35)) {
+        hab.toWorld(local, a.position);
+        a.velocity.projectOnPlane(this.tmp2.copy(a.position).normalize()).multiplyScalar(0);
+      }
+      // What you're looking at: eye and view direction in the habitat's frame.
+      hab.group.getWorldQuaternion(this.habQ).invert();
+      this.suit.bones.neck.getWorldPosition(this.habEye);
+      hab.toLocal(this.habEye, this.habEye);
+      const up = this.tmp2.copy(a.position).normalize();
+      this.habDir.copy(a.camHeading).multiplyScalar(Math.cos(a.camPitch)).addScaledVector(up, -Math.sin(a.camPitch)).applyQuaternion(this.habQ);
+      this.habFocus = hab.pick(this.habEye, this.habDir);
+      const f = this.habFocus;
+      this.prompt = f ? { key: "F", text: f.id === "hatch" ? "Cycle the airlock · go outside" : f.label } : null;
+      if (input?.justPressed("KeyF") && f) this.useHab(f.id);
+      if (input?.justPressed("KeyG")) this.hooks.toast("Inside the habitat", "Cycle out through the airlock first (F at the hatch)");
+      return;
+    }
+    if (doorDist < 3.2 && a.onGround) {
+      this.prompt = { key: "F", text: "Enter the habitat (airlock)" };
+      if (input?.justPressed("KeyF")) this.startCycle(true);
+      return;
+    }
     // ------------------------------------------------------------ interactions
     const nearShip = tel.range < 4.5 || this.onRamp(a.position);
     const onDeck = this.base.pad.horizontalDistance(a.position) < this.base.pad.radius;
@@ -234,6 +302,46 @@ export class Eva {
       else if (onDeck) this.hooks.toast("Not on the pad", "Step off onto the regolith");
       else if (!atSite) this.hooks.toast("Not here", "Plant it inside the marked ring");
       else if (a.onGround) this.plant();
+    }
+  }
+
+  private startCycle(into: boolean) {
+    this.cycle = { t: 0, into };
+    this.astro.scripted = true;
+    this.astro.velocity.set(0, 0, 0);
+    this.base.habitat.prepare();
+    this.hooks.sound.quindar(true);
+    setTimeout(() => this.hooks.sound.quindar(false), 1200);
+    this.hooks.toast("Airlock", into ? "Outer door closed · repressurising to 10.2 psi" : "Inner hatch closed · venting to vacuum");
+  }
+
+  private setInHab(on: boolean) {
+    // Indoors, an over-the-shoulder camera: the outdoor 5 m boom would wedge into a corner.
+    if (on !== this.inHab) this.astro.camDistance = on ? 2.1 : 5.2;
+    this.inHab = on;
+    this.base.habitat.root.visible = on;
+    this.habFocus = null;
+    if (on) this.habFloorR = this.base.habitat.toWorld(this.tmp2.set(0, HAB.floor, 0), new Vector3()).length();
+  }
+
+  private useHab(id: string) {
+    const tel = this.telemetry;
+    switch (id) {
+      case "hatch":
+        return this.startCycle(false);
+      case "bunk":
+        tel.o2 = tel.battery = 100;
+        return this.hooks.toast("Rest", "Eight hours on the bunk (well, eight seconds) · suit topped up");
+      case "galley":
+        return this.hooks.toast("Galley", "Hot water at last · freeze-dried chili, 1/6 g makes it stay in the bowl");
+      case "laptop":
+        return this.hooks.toast("Base status", `Power 4.1 kW from the array · comms locked on Earth · O₂ ${tel.o2.toFixed(0)} %`);
+      case "window":
+        return this.hooks.toast("Out the window", "Grey to the horizon, black above it · the Earth doesn't move in this sky");
+      case "suits":
+        return this.hooks.toast("Suitports", "Two spare suits, charged and cold-soaked");
+      case "bike":
+        return this.hooks.toast("Exercise bike", "Thirty minutes a day keeps the bones from leaving");
     }
   }
 
@@ -300,6 +408,8 @@ export class Eva {
 
   /** Highest walkable surface under p: terrain, the pad deck, or the ramp. */
   groundRadius(p: Vector3, stepUp: number) {
+    // Inside the habitat the deck is the ground (it's flat across a 15 m module).
+    if (this.inHab) return this.habFloorR;
     const r = p.length();
     let ground = this.moon.surfaceRadius(this.gTmp.copy(p).divideScalar(r));
     if (this.base.pad.horizontalDistance(p) <= this.base.pad.radius) {
@@ -319,6 +429,7 @@ export class Eva {
 
   private obstacles() {
     this.obstacleList.length = 0;
+    if (this.inHab) return this.obstacleList; // walls and furniture: Habitat.clamp
     this.belly.feet.forEach((f, i) => {
       // The legs: a cylinder around each strut, centred over its foot.
       this.shipRoot.localToWorld(this.legs[i].at.copy(f));
@@ -330,7 +441,7 @@ export class Eva {
 
   /** Camera on the astronaut (call when `onFoot`). */
   cameraPose(cam: PerspectiveCamera) {
-    if (this.state === "descending" || this.state === "boarding") {
+    if (!this.astro.firstPerson && (this.state === "descending" || this.state === "boarding")) {
       const a = this.astro;
       const up = this.camTmp.copy(a.position).normalize();
       cam.position.copy(RAMP_SHOT);
@@ -342,6 +453,15 @@ export class Eva {
       return;
     }
     this.astro.cameraPose(cam, (p) => this.groundRadius(p, 0.2), (p) => this.underBelly(p));
+    if (this.inHab && !this.astro.firstPerson) {
+      // Third person indoors: keep the camera inside the deck, still looking at the astronaut.
+      const hab = this.base.habitat;
+      const l = hab.toLocal(cam.position, this.camTmp);
+      l.set(Math.max(-HAB.x + 0.2, Math.min(HAB.x - 0.2, l.x)), Math.max(HAB.floor + 0.4, Math.min(HAB.ceil - 0.2, l.y)), Math.max(-HAB.z + 0.2, Math.min(HAB.z - 0.2, l.z)));
+      hab.toWorld(l, cam.position);
+      const up = this.tmp2.copy(this.astro.position).normalize();
+      cam.lookAt(this.camTmp.copy(this.astro.position).addScaledVector(up, 1.45));
+    }
   }
 
   /** Inside the hull's footprint and below its top, the camera drops under the belly. */
