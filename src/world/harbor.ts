@@ -22,7 +22,7 @@ import {
   type Material,
 } from "three";
 import { WORLD } from "../config";
-import { weathered } from "../ship/hullMaterial";
+import { createDamageSet, weathered } from "../ship/hullMaterial";
 import { Kit, lathe } from "../ship/parts";
 import {
   HOOK_OPEN,
@@ -128,6 +128,14 @@ export class Harbor {
   latch = 0;
   latchTarget = 0;
   readonly inverse = new Matrix4();
+  /** Battle damage marks, in station-local coordinates (see world/harborDamage.ts). */
+  readonly damage = createDamageSet("harbor", 16, true);
+  /** Off when the station has lost power: no strobes, nav lights or guide lamps. */
+  powered = true;
+  /** Broken apart (world/harborDamage.ts draws the wreck): the station's own parts stay hidden. */
+  wrecked = false;
+  /** The white MLI material (torn-off panels use it). */
+  readonly panelMaterial: Material;
   private guideMat: MeshBasicMaterial;
   private strobes: Sprite[] = [];
   private navLights: Mesh[] = [];
@@ -152,19 +160,20 @@ export class Harbor {
     this.inverse.copy(this.root.matrixWorld).invert();
 
     const rt = { skipShip: false, skipMoon: true };
-    const steel = weathered({ color: 0x9aa1a8, roughness: 0.38, metalness: 0.8 }, 0.5, "harbor-steel", rt);
+    const steel = weathered({ color: 0x9aa1a8, roughness: 0.38, metalness: 0.8 }, 0.5, "harbor-steel", rt, this.damage);
     const mats: Record<MatName, Material> = {
-      white: weathered({ color: 0xe4e2dc, roughness: 0.62, metalness: 0.05 }, 0.55, "harbor-mli", rt),
-      foil: weathered({ color: 0xc9a24e, roughness: 0.3, metalness: 0.95 }, 0.25, "harbor-foil", rt),
+      white: weathered({ color: 0xe4e2dc, roughness: 0.62, metalness: 0.05 }, 0.55, "harbor-mli", rt, this.damage),
+      foil: weathered({ color: 0xc9a24e, roughness: 0.3, metalness: 0.95 }, 0.25, "harbor-foil", rt, this.damage),
       steel,
-      dark: weathered({ color: 0x2c3036, roughness: 0.5, metalness: 0.6 }, 0.4, "harbor-dark", rt),
-      radiator: weathered({ color: 0xf2f2ee, roughness: 0.35, metalness: 0.1 }, 0.3, "harbor-rad", rt),
+      dark: weathered({ color: 0x2c3036, roughness: 0.5, metalness: 0.6 }, 0.4, "harbor-dark", rt, this.damage),
+      radiator: weathered({ color: 0xf2f2ee, roughness: 0.35, metalness: 0.1 }, 0.3, "harbor-rad", rt, this.damage),
       solar: solarMaterial(),
       glow: new MeshBasicMaterial({ color: new Color(2.2, 1.8, 1.2), toneMapped: false }),
       // Russian green-grey MLI (Soyuz, Progress).
-      olive: weathered({ color: 0x7f846c, roughness: 0.7, metalness: 0.05 }, 0.5, "harbor-olive", rt),
+      olive: weathered({ color: 0x7f846c, roughness: 0.7, metalness: 0.05 }, 0.5, "harbor-olive", rt, this.damage),
     };
     this.guideMat = new MeshBasicMaterial({ color: new Color(0, 0, 0), toneMapped: false });
+    this.panelMaterial = mats.white;
 
     const b: Build = {
       hull: kitSet(),
@@ -393,18 +402,19 @@ export class Harbor {
     this.strobes.forEach((s, i) => {
       const t = (time + i * 0.37) % 1.6;
       // Hidden between flashes rather than drawn transparent: no draw call while dark.
-      s.visible = t < 0.06 || (t > 0.2 && t < 0.26);
+      s.visible = this.powered && (t < 0.06 || (t > 0.2 && t < 0.26));
     });
+    for (const m of this.navLights) m.visible = this.powered;
     // Guide lamps: red/amber pulse while you're being talked in, steady green at capture.
     const pulse = this.guide === 3 ? 1 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3));
-    this.guideMat.color.copy(GUIDE[this.guide]).multiplyScalar(pulse);
+    this.guideMat.color.copy(GUIDE[this.powered ? this.guide : 0]).multiplyScalar(pulse);
     this.ring += Math.sign(this.ringTarget - this.ring) * Math.min(Math.abs(this.ringTarget - this.ring), dt / 1.5);
     this.ringGroup.position.z = HARBOR.portZ - 1.2 + this.ring * 1.4;
     // Hard-dock hooks: linear travel; each pair eases through its own slice of it.
     this.latch += Math.sign(this.latchTarget - this.latch) * Math.min(Math.abs(this.latchTarget - this.latch), dt / LATCH_TIME);
     if (this.latch !== this.hookShown) this.poseHooks();
     // Detail LOD.
-    this.detail.visible = !viewer || viewer.distanceToSquared(this.root.position) < DETAIL_RANGE * DETAIL_RANGE;
+    this.detail.visible = !this.wrecked && (!viewer || viewer.distanceToSquared(this.root.position) < DETAIL_RANGE * DETAIL_RANGE);
   }
 
   private poseHooks() {

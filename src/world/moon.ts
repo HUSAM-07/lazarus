@@ -29,6 +29,29 @@ interface Crater {
   depth: number;
 }
 
+/** A crater dug during play: fresh, so it has bright ejecta rays and a dark melt floor. */
+interface FreshCrater extends Crater {
+  /** cos of the reach of its ray system (~3.2 radii) */
+  cosRays: number;
+  t1: Vector3;
+  t2: Vector3;
+  seed: number;
+}
+
+/** What the shape function returns for one direction. */
+export interface MoonSample {
+  height: number;
+  glow: number;
+  mare: number;
+  /** Albedo shift from fresh craters: + bright ejecta, − dark impact melt. */
+  fresh?: number;
+}
+
+/** Biggest a crater can grow from repeated hits (m). */
+const MAX_FRESH_RADIUS = 80;
+/** No digging within this distance (m) of Tranquility Base's crater rim: it would leave the base floating. */
+const BASE_GUARD = 220;
+
 /**
  * The moon's shape is a *function*: give it a direction from the centre and it
  * returns the surface height there. We use that function twice:
@@ -45,6 +68,9 @@ export class MoonShape {
   private crackNoise = new Simplex3(WORLD.seed + 7);
   private craters: Crater[] = [];
   private flats: Flat[] = [];
+  /** Craters dug during play (weapons, falling rocks). */
+  private fresh: FreshCrater[] = [];
+  private baseDir = WORLD.baseDirection.clone().normalize();
 
   constructor() {
     const rand = mulberry32(WORLD.seed);
@@ -77,8 +103,48 @@ export class MoonShape {
     this.flats.push({ dir: d, cosIn: Math.cos(inner / this.radius), cosOut: Math.cos(outer / this.radius), height });
   }
 
+  /**
+   * Dig a crater `radius` m across (rim) and `depth` m deep where `dir`
+   * points. A hit inside an existing fresh crater deepens and widens it
+   * instead (sustained fire grows one crater). Returns false where digging
+   * isn't allowed (around Tranquility Base) — the surface is unchanged.
+   */
+  addCrater(dir: Vector3, radius: number, depth: number): boolean {
+    const d = dir.clone().normalize();
+    const R = this.radius;
+    if (Math.acos(Math.min(1, d.dot(this.baseDir))) * R < BASE_CRATER.radius + BASE_GUARD + radius) return false;
+    let near: FreshCrater | null = null;
+    let nearA = Infinity;
+    for (const c of this.fresh) {
+      const a = Math.acos(Math.min(1, d.dot(c.center)));
+      if (a < nearA) [near, nearA] = [c, a];
+    }
+    if (near && (nearA < near.radius * 0.6 || this.fresh.length >= 120)) {
+      const r = Math.min(MAX_FRESH_RADIUS / R, Math.max(near.radius, radius / R) * 1.04);
+      this.setRadius(near, r);
+      near.depth = Math.min(near.depth + depth * 0.6, r * R * 0.45);
+      return true;
+    }
+    const t1 = new Vector3().crossVectors(d, Math.abs(d.y) < 0.9 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0)).normalize();
+    const c: FreshCrater = { center: d, radius: 0, cosOuter: 0, depth: Math.min(depth, radius * 0.45), cosRays: 0, t1, t2: new Vector3().crossVectors(d, t1), seed: this.fresh.length * 7.31 };
+    this.setRadius(c, radius / R);
+    this.fresh.push(c);
+    return true;
+  }
+
+  private setRadius(c: FreshCrater, r: number) {
+    c.radius = r;
+    c.cosOuter = Math.cos(r * 1.6);
+    c.cosRays = Math.cos(r * 3.2);
+  }
+
+  /** Fill in every crater dug during play (a new mission). */
+  resetCraters() {
+    this.fresh.length = 0;
+  }
+
   /** Returns height offset (meters) and molten glow (0..1) for a unit direction. */
-  sample(dir: Vector3, out: { height: number; glow: number; mare: number }) {
+  sample(dir: Vector3, out: MoonSample) {
     const n = this.noise;
     let h = n.fbm(dir.x * 2.2, dir.y * 2.2, dir.z * 2.2, 5) * 32;
     // Ridged noise = sharp mountain crests.
@@ -123,6 +189,25 @@ export class MoonShape {
       glow = Math.max(glow, crackLine * 0.85);
     }
 
+    // Fresh craters: a bowl and a sharp rim; dark impact melt on the floor and bright
+    // ejecta out to ~3 radii in rays (fresh regolith hasn't been darkened by the solar wind yet).
+    let fresh = 0;
+    for (const c of this.fresh) {
+      const cosA = dir.dot(c.center);
+      if (cosA < c.cosRays) continue;
+      const d = Math.acos(Math.min(1, cosA)) / c.radius;
+      if (cosA >= c.cosOuter) {
+        if (d < 1) h += c.depth * (d * d - 1);
+        h += c.depth * 0.35 * Math.exp(-((d - 1) * (d - 1)) / 0.05);
+      }
+      if (d < 0.6) fresh -= 0.06 * (1 - d / 0.6);
+      else {
+        const a = Math.atan2(dir.dot(c.t2), dir.dot(c.t1));
+        const rays = Math.max(0, n.noise(Math.cos(a) * 2.6, Math.sin(a) * 2.6, c.seed) * 1.6 - 0.2);
+        fresh += 0.12 * Math.exp(-((d - 1.05) * (d - 1.05)) / 0.06) + rays * 0.1 * Math.max(0, 1 - (d - 1) / 2.2);
+      }
+    }
+
     for (const f of this.flats) {
       const cosA = dir.dot(f.dir);
       if (cosA <= f.cosOut) continue;
@@ -135,10 +220,11 @@ export class MoonShape {
     out.height = h;
     out.glow = Math.min(1, glow);
     out.mare = mare;
+    out.fresh = fresh;
     return out;
   }
 
-  private tmp = { height: 0, glow: 0, mare: 0 };
+  private tmp: MoonSample = { height: 0, glow: 0, mare: 0 };
   /** Surface radius (distance from centre) in a given direction. */
   surfaceRadius(dir: Vector3): number {
     return this.radius + this.sample(dir, this.tmp).height;
@@ -150,11 +236,11 @@ export class MoonShape {
  * returns the surface radius. Shared by the whole-Moon mesh and the fine terrain patch, so the
  * two are coloured identically.
  */
-export function moonVertex(shape: MoonShape, tint: Simplex3, dir: Vector3, s: { height: number; glow: number; mare: number }, colors: Float32Array, i: number) {
+export function moonVertex(shape: MoonShape, tint: Simplex3, dir: Vector3, s: MoonSample, colors: Float32Array, i: number) {
   shape.sample(dir, s);
   // Albedo: highlands light grey, maria darker, slight warm/cool variation.
   const t = tint.noise(dir.x * 3, dir.y * 3, dir.z * 3) * 0.04;
-  let g = 0.62 - s.mare * 0.22 + s.height * 0.0012;
+  let g = 0.62 - s.mare * 0.22 + s.height * 0.0012 + (s.fresh ?? 0);
   g = Math.min(0.8, Math.max(0.22, g));
   // Scorched basalt inside the blast zone.
   const scorch = Math.min(1, s.glow * 1.6);

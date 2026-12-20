@@ -171,6 +171,10 @@ export class HarborDock {
     const ev = this.events;
     switch (this.phase) {
       case "off":
+        if (!this.harbor.powered) {
+          ev.toast?.("Harbor", "No answer · the station has lost power");
+          return;
+        }
         if (!this.inEllipsoid) {
           ev.toast?.("Harbor", `Outside the approach ellipsoid · ${(this.distance / 1000).toFixed(1)} km out`);
           return;
@@ -452,7 +456,7 @@ export class HarborDock {
 
   /** The hull against the station's capsules (any flight mode: ramming the station hurts). */
   private collide(craft: Craft) {
-    if (this.distance > 420) return;
+    if (this.distance > 420 || this.harbor.wrecked) return;
     const h = this.harbor;
     let worst = 0;
     for (const [x, y, z, rs] of HULL) {

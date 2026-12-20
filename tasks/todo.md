@@ -390,3 +390,40 @@ Added mid-way (user): lift-off from the pad, a nav map, an enterable lunar cabin
       doesn't stare into your own backpack; look-down limit 43° so the eye never meets the chest pack
 - [x] Cabin fill light (RoomEnvironment) for the deck: shadowed seat/panels were pure black in vacuum
 - Check: view map over yaw ±180 / pitch −80..60 — no hull seen from inside; sweep screenshots at the limits
+
+## Destruction: shards, rocks, the Moon and Harbor (2026-12-20)
+Request: big asteroids, the Moon and the space station all destroyable; real impacts, debris, breaking
+into pieces past thresholds, craters from sustained fire.
+- [x] Damage model: every body has hit points (bolt = 1, missile = blast falloff); thresholds decide what
+      happens (pit and scorch → cracks glow → fracture → pieces); mission start restores everything
+- [x] Mega-shards: finite HP from size. Hits gouge pits into their own mesh with hot glow that cools;
+      at 0 they fracture into 2–4 pieces (fresh hot fracture faces) that drift apart with the blast's
+      momentum and can fracture again; pieces under 25 m join the instanced small rocks
+- [x] Small rocks: big ones split into 2–3 fragments (spare instance slots, no new draw calls); blasts
+      push rocks just outside the kill radius; moving rocks bump each other and crater the Moon
+- [x] Missile seeker can lock shards and fragments (turrets stay on small rocks)
+- [x] Moon craters: missiles dig 25–35 m craters (molten floor that cools, bright fresh ejecta); sustained
+      gunfire on one spot digs a small one; collision, landing patch and the coarse mesh all follow the
+      same shape function; Tranquility Base's crater is protected
+- [x] Harbor: integrity 100; hits scorch its own hull (station damage marks), knock off panels; ≤ 75 %
+      breaches vent air, ≤ 50 % power fails (lights out, docking refused), 0 → it breaks into sections
+      that tumble apart; Harbor missions fail; restored on mission start
+- [x] Verify: tsc, scripted runs (shard to pieces, Moon crater, Harbor breakup), screenshots, 5K bench
+
+### Review
+- Shards: HP = 12 + 0.45·r (the biggest, r 204 m: 104 HP ≈ 13 s of heat-limited cannon fire at ~8 hits/s,
+  or 2 missiles). Cracks glow at 60 % and 30 %; at 0 the shard splits into 4 pieces that drift apart.
+  The first tuning (20 + 0.8·r) needed 23 s of fire for the biggest: too grindy.
+- Moon: missiles dig 26–34 m craters, 7 m deep, with glowing melt; ten bolts on one spot dig (and keep
+  deepening) a small one. Bug found by screenshot: whole frame black after a crater. Two scratch vectors
+  aliased in `remesh`, du × dv = 0, zero normals, NaN in the shader, bloom spread it. Fixed.
+- Harbor: 16-slot station damage marks in object space (survive the breakup), venting at ≤ 75 %,
+  dark + docking refused at ≤ 50 %, tank pops at ≤ 25 %, 10 sections cut by triangle centroid at 0
+  (index buffers only: vertex buffers shared). M-08/M-09 fail; restored at mission start.
+- Spare rock instances are drawn only once used (InstancedMesh.count high-water): the first bench showed
+  +200k triangles from 320 hidden spares.
+- Verified: tsc clean; destruction suite 14/14 (shard to pieces, missile lock and bite, Moon crater
+  depth and melt, strafing crater, Harbor thresholds, docking refused, breakup, restore), no console
+  errors; EVA suite 35/35; 5K A/B vs HEAD: same triangles, timing within run-to-run noise.
+- Pre-existing: the Harbor docking script (harbortests.mjs) scores 7/17 on HEAD too: its timings are stale.
+

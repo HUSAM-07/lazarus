@@ -5,6 +5,7 @@ import type { Collider, DebrisField } from "../world/debris";
 import type { MoonShape } from "../world/moon";
 import type { Explosions } from "../fx/explosions";
 import { CONVERGENCE } from "./weapons";
+import type { HitTarget } from "../game/targets";
 
 /**
  * Guided missiles: six on the wing pylons, fired one per right-click.
@@ -63,8 +64,11 @@ export interface MissileEvents {
   /** A cell's bay doors started opening (fire or reload). */
   onDoors?(side: number): void;
   onLock(): void;
-  /** A warhead went off; `kills` are the rocks it destroyed (reused array: copy if kept). */
-  onBlast(at: Vector3, kills: readonly Collider[]): void;
+  /**
+   * A warhead went off; `kills` are the rocks it destroyed (reused array: copy if kept);
+   * `on` is what the fuse found: the Moon's surface (with its outward normal), Harbor, or open space.
+   */
+  onBlast(at: Vector3, kills: readonly Collider[], on: "moon" | "harbor" | null, normal: Vector3): void;
 }
 
 export class Missiles {
@@ -84,7 +88,6 @@ export class Missiles {
   private pending = -1;
   /** Seconds until each cell's doors shut again (≤ 0: no timer). */
   private shut = new Float32Array(SLOTS);
-  private kills: Collider[] = [];
   private q = new Quaternion();
   private qRoll = new Quaternion();
   private negZ = new Vector3(0, 0, -1);
@@ -95,6 +98,10 @@ export class Missiles {
   private lockWorld = new Vector3();
   private lockedOnce = false;
   private blastAt = new Vector3();
+  private blastN = new Vector3();
+  private tHit = new Vector3();
+  /** Other things a missile can hit (Harbor). */
+  targets: HitTarget[] = [];
 
   constructor(
     scene: Scene,
@@ -227,18 +234,19 @@ export class Missiles {
     if (held?.alive) {
       const x = held.local.x - cam.x, y = held.local.y - cam.y, z = held.local.z - cam.z;
       const d = Math.sqrt(x * x + y * y + z * z);
-      if (d > 60 && d < LOCK_RANGE * 1.1 && (x * dir.x + y * dir.y + z * dir.z) / d > HOLD_COS && !this.hidden(cam, held)) {
+      if (d - (held.smallIndex === undefined ? held.radius : 0) > 60 && d < LOCK_RANGE * 1.1 && (x * dir.x + y * dir.y + z * dir.z) / d > HOLD_COS && !this.hidden(cam, held)) {
         this.lockT = Math.min(1, this.lockT + dt / LOCK_TIME);
         if (this.lockT >= 1 && !this.lockedOnce) this.events.onLock();
         this.lockedOnce = this.lockT >= 1;
         return;
       }
     }
+    // Rocks and shards alike (a shard is aimed at its centre; the fuse finds its surface).
     for (const c of this.debris.colliders) {
-      if (!c.alive || c.smallIndex === undefined) continue;
+      if (!c.alive) continue;
       const x = c.local.x - cam.x, y = c.local.y - cam.y, z = c.local.z - cam.z;
       const d = Math.sqrt(x * x + y * y + z * z);
-      if (d < 120 || d > LOCK_RANGE) continue;
+      if (d - (c.smallIndex === undefined ? c.radius : 0) < 120 || d > LOCK_RANGE) continue;
       const cos = (x * dir.x + y * dir.y + z * dir.z) / d;
       if (cos > bestCos && !this.hidden(cam, c)) {
         bestCos = cos;
@@ -259,7 +267,7 @@ export class Missiles {
     const sx = c.local.x - from.x, sy = c.local.y - from.y, sz = c.local.z - from.z;
     const len2 = sx * sx + sy * sy + sz * sz;
     for (const m of this.debris.colliders) {
-      if (m.smallIndex !== undefined) continue;
+      if (m.smallIndex !== undefined || m === c || !m.alive) continue;
       const t = ((m.local.x - from.x) * sx + (m.local.y - from.y) * sy + (m.local.z - from.z) * sz) / len2;
       if (t <= 0 || t >= 1) continue;
       const dx = from.x + sx * t - m.local.x, dy = from.y + sy * t - m.local.y, dz = from.z + sz * t - m.local.z;
@@ -373,7 +381,14 @@ export class Missiles {
       const n = this.v1.copy(f.pos).divideScalar(r);
       const surface = this.moon.surfaceRadius(n);
       if (r < surface + 2) {
-        this.detonate(f, n.multiplyScalar(surface + 2));
+        this.blastN.copy(n);
+        this.detonate(f, n.multiplyScalar(surface + 2), "moon");
+        return true;
+      }
+    }
+    for (const t of this.targets) {
+      if (t.segment(f.prev, f.pos, 3, this.tHit, this.blastN) >= 0) {
+        this.detonate(f, this.tHit, "harbor", t);
         return true;
       }
     }
@@ -397,22 +412,18 @@ export class Missiles {
     return true;
   }
 
-  private detonate(f: Flying, hit: Vector3) {
+  private detonate(f: Flying, hit: Vector3, on: "moon" | "harbor" | null = null, target?: HitTarget) {
     const at = this.blastAt.copy(hit); // `hit` may be one of the scratch vectors reused below
     f.active = false;
     f.mesh.visible = false;
-    // Blast: every small rock within reach goes.
+    // Blast: rocks inside it are destroyed, shards take damage by distance, everything near is shoved.
     const group = this.debris.group;
-    const local = group.worldToLocal(this.v3.copy(at));
-    this.kills.length = 0;
-    for (const c of this.debris.colliders) {
-      if (!c.alive || c.smallIndex === undefined) continue;
-      const reach = BLAST_RADIUS + c.radius;
-      if (c.local.distanceToSquared(local) < reach * reach && this.debris.damage(c, 99)) this.kills.push(c);
-    }
+    const kills = this.debris.blast(group.worldToLocal(this.v3.copy(at)), BLAST_RADIUS);
+    for (const t of this.targets) if (t === target || !on) t.blast(at, BLAST_RADIUS);
     // The cloud keeps a share of the missile's momentum.
     this.fx.blast(at, 1, this.v2.copy(f.vel).multiplyScalar(0.12));
-    this.events.onBlast(at, this.kills);
+    if (!on) this.blastN.set(0, 0, 0);
+    this.events.onBlast(at, kills, on, this.blastN);
   }
 
   /** Remove trails and missiles in flight (mission restart). */

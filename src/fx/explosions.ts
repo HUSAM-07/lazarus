@@ -78,6 +78,56 @@ export class Explosions {
     }
   }
 
+  /**
+   * Rock dust from a body of this radius (m) breaking apart. In vacuum dust
+   * doesn't billow or slow down: each grain keeps the speed it was thrown at,
+   * so the cloud only grows, thins and fades (drag 0).
+   */
+  rubble(at: Vector3, radius: number, drift?: Vector3) {
+    const dx = drift?.x ?? 0, dy = drift?.y ?? 0, dz = drift?.z ?? 0;
+    const count = Math.min(26, 6 + Math.round(radius * 0.12));
+    for (let i = 0; i < count; i++) {
+      const z = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - z * z);
+      this.n.set(r * Math.cos(a), r * Math.sin(a), z);
+      const sp = 4 + Math.random() * (8 + radius * 0.12);
+      const o = Math.random() * radius * 0.55;
+      this.smoke.spawn(
+        at.x + this.n.x * o, at.y + this.n.y * o, at.z + this.n.z * o,
+        dx + this.n.x * sp, dy + this.n.y * sp, dz + this.n.z * sp,
+        { life: 5 + Math.random() * 5, size0: radius * 0.35, size1: radius * (1.1 + Math.random() * 0.8), alpha: 0.32, drag: 0, shade: 0.3 + Math.random() * 0.12 },
+      );
+    }
+  }
+
+  /**
+   * Something struck the Moon at `at` (outward normal `n`) and dug a crater
+   * this wide (m): the ejecta curtain, an inverted cone of dust thrown out
+   * at ~45°, plus a low skirt racing along the ground. No air, so no
+   * mushroom and no hanging pall: it all flies out and falls back.
+   */
+  ejecta(at: Vector3, n: Vector3, radius: number) {
+    const t1 = this.t1.set(n.y, -n.x, 0);
+    if (t1.lengthSq() < 1e-4) t1.set(0, n.z, -n.y);
+    t1.normalize();
+    const t2 = this.t2.crossVectors(n, t1);
+    const count = Math.min(30, 10 + Math.round(radius * 0.4));
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const skirt = i % 3 === 0;
+      const up = skirt ? 0.15 : 0.7 + Math.random() * 0.4; // tan of the throw angle
+      const sp = (skirt ? 25 : 14) + Math.random() * radius * 0.9;
+      this.n.copy(t1).multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a)).addScaledVector(n, up).normalize();
+      const o = radius * (0.2 + Math.random() * 0.5);
+      this.smoke.spawn(
+        at.x + this.n.x * o, at.y + this.n.y * o, at.z + this.n.z * o,
+        this.n.x * sp, this.n.y * sp, this.n.z * sp,
+        { life: 3 + Math.random() * 4, size0: radius * 0.25, size1: radius * (0.7 + Math.random() * 0.7), alpha: 0.38, drag: 0, shade: 0.38 + Math.random() * 0.12 },
+      );
+    }
+  }
+  private t1 = new Vector3();
+  private t2 = new Vector3();
+
   /** One frame of rocket exhaust: a hot core and a flickering plume at the nozzle. */
   flame(at: Vector3, back: Vector3, vel: Vector3) {
     const f = 0.8 + Math.random() * 0.4;

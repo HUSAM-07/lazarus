@@ -7,3 +7,9 @@
   The first flight-deck release was only checked looking forward and looking back showed through the ship.
 - In space, faces turned from the Sun and Moon are black: an interior needs its own fill light (cabin
   environment), or shadowed shapes read as holes.
+- Shared scratch vectors: a helper that returns its `out` argument must never get the same scratch twice in
+  one expression chain (`a = f(p1); b = f(p2); du = a.sub(b); c = f(p1)` clobbers du). Hit twice in the
+  destruction work (debris blast → damage, Moon remesh normals); the second blacked out the frame via NaN.
+- After any change to geometry or shaders, check a screenshot's brightness, not just that tests pass: a
+  NaN pixel turns the whole frame black through bloom while every logic check stays green.
+

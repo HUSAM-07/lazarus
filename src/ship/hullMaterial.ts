@@ -180,11 +180,39 @@ function finish(c: HTMLCanvasElement, rx: number, ry: number): Texture {
  * hot it still is. Set by game code (see DamageMarks in fx/hullDamage.ts).
  */
 export const DAMAGE_SLOTS = 8;
-export const damageUniforms = {
-  uDamage: { value: Array.from({ length: DAMAGE_SLOTS }, () => new Vector4(0, 0, 0, 0)) },
-  uDamageHeat: { value: new Array<number>(DAMAGE_SLOTS).fill(0) },
-  uShipInv: { value: new Matrix4() },
-};
+
+/**
+ * One owner's set of damage marks (the Lazarus, Harbor). `objectSpace`: the
+ * marks are in the meshes' own coordinates (every mesh of the owner shares
+ * one frame, as Harbor's baked parts do, even after it breaks into moving
+ * sections); otherwise they're in the frame `uShipInv` maps the world into.
+ */
+export interface DamageSet {
+  key: string;
+  slots: number;
+  objectSpace: boolean;
+  uniforms: {
+    uDamage: { value: Vector4[] };
+    uDamageHeat: { value: number[] };
+    uShipInv: { value: Matrix4 };
+  };
+}
+
+export function createDamageSet(key: string, slots: number, objectSpace: boolean): DamageSet {
+  return {
+    key,
+    slots,
+    objectSpace,
+    uniforms: {
+      uDamage: { value: Array.from({ length: slots }, () => new Vector4(0, 0, 0, 0)) },
+      uDamageHeat: { value: new Array<number>(slots).fill(0) },
+      uShipInv: { value: new Matrix4() },
+    },
+  };
+}
+
+export const shipDamage = createDamageSet("ship", DAMAGE_SLOTS, false);
+export const damageUniforms = shipDamage.uniforms;
 
 /**
  * Procedural weathering: soot streaks that run aft (+Z, as if blasted by
@@ -196,12 +224,15 @@ export function weathered(
   amount: number,
   key: string,
   rt: { skipShip?: boolean; skipMoon?: boolean } = { skipShip: true },
-  damageable = false,
+  damage: boolean | DamageSet = false,
 ) {
+  const set = damage === true ? shipDamage : damage || null;
+  const damageable = !!set;
+  const slots = set?.slots ?? 0;
   const mat = new MeshPhysicalMaterial(params);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrime = { value: amount };
-    if (damageable) Object.assign(shader.uniforms, damageUniforms);
+    if (set) Object.assign(shader.uniforms, set.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\nvarying vec3 vShipPos;\n${damageable ? "uniform mat4 uShipInv;\nvarying vec3 vDmgPos;" : ""}`)
       .replace(
@@ -210,7 +241,9 @@ export function weathered(
          vShipPos = position;
          ${
            damageable
-             ? `vec4 dmgW = vec4(transformed, 1.0);
+             ? set!.objectSpace
+               ? `vDmgPos = transformed;`
+               : `vec4 dmgW = vec4(transformed, 1.0);
                 #ifdef USE_INSTANCING
                   dmgW = instanceMatrix * dmgW;
                 #endif
@@ -224,8 +257,8 @@ export function weathered(
         `#include <common>\nuniform float uGrime;\nvarying vec3 vShipPos;\n${GLSL_NOISE}
          ${
            damageable
-             ? `uniform vec4 uDamage[${DAMAGE_SLOTS}];
-                uniform float uDamageHeat[${DAMAGE_SLOTS}];
+             ? `uniform vec4 uDamage[${slots}];
+                uniform float uDamageHeat[${slots}];
                 varying vec3 vDmgPos;`
              : ""
          }`,
@@ -243,7 +276,7 @@ export function weathered(
          float dmg = 0.0, dmgHot = 0.0, scratch = 0.0;
          ${
            damageable
-             ? `for (int i = 0; i < ${DAMAGE_SLOTS}; i++) {
+             ? `for (int i = 0; i < ${slots}; i++) {
                   vec4 d = uDamage[i];
                   if (d.w <= 0.0) continue;
                   vec3 o = vDmgPos - d.xyz;
@@ -283,7 +316,7 @@ export function weathered(
         "#include <emissivemap_fragment>\ntotalEmissiveRadiance += dmgHot * dmgHot * vec3(2.6, 0.7, 0.16);",
       );
   };
-  mat.customProgramCacheKey = () => `weathered-${key}${damageable ? "-dmg" : ""}`;
+  mat.customProgramCacheKey = () => `weathered-${key}${set ? `-dmg-${set.key}` : ""}`;
   return withRayTracedShadows(mat, rt);
 }
 

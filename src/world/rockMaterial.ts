@@ -39,6 +39,18 @@ const MACRO = 1 / 45;
 const POM_DISTANCE = 170; // m
 const POM_DEPTH = 2.4; // m, depth of the macro height field
 
+/**
+ * Hot impact scars on the Moon: up to SCARS spots (Moon-space centre, radius
+ * in m) whose melt glows and cools as `uScarHeat` falls. In the shader, so
+ * the coarse Moon and the fine landing patch both show them with no rebuild.
+ * Set by world/moonScars.ts. Other rocks get a private all-cold copy.
+ */
+export const SCARS = 8;
+export const moonScarUniforms = {
+  uScar: { value: Array.from({ length: SCARS }, () => new Vector4(0, 0, 0, 1)) },
+  uScarHeat: { value: new Array<number>(SCARS).fill(0) },
+};
+
 export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
   const mat = new MeshStandardMaterial({
     vertexColors: true,
@@ -58,6 +70,9 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
     // a few metres so the fine patch drawn there always wins. A vertex move, not a discard, so
     // the GPU keeps its early depth rejection. w = 0 turns it off.
     uHole: { value: new Vector4(0, 0, 0, 0) },
+    ...(opts.isMoon
+      ? moonScarUniforms
+      : { uScar: { value: Array.from({ length: SCARS }, () => new Vector4(0, 0, 0, 1)) }, uScarHeat: { value: new Array<number>(SCARS).fill(0) } }),
   };
   mat.userData.uniforms = uniforms;
 
@@ -108,6 +123,8 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
          uniform float uDetailFreq;
          uniform float uBump;
          uniform vec3 uGlowColor;
+         uniform vec4 uScar[${SCARS}];
+         uniform float uScarHeat[${SCARS}];
          uniform sampler2D uRockTex;
          uniform float uMacro;
          uniform vec3 uPom;
@@ -221,6 +238,19 @@ export function createRockMaterial(opts: RockMaterialOptions): RockMaterial {
            float g = vGlow * flicker * mix(1.7, 0.45, smoothstep(0.15, 0.7, rH));
            vec3 hot = mix(uGlowColor, vec3(1.0, 0.75, 0.4), smoothstep(0.6, 1.0, g));
            totalEmissiveRadiance += hot * g * g * 5.0;
+         }
+         // Impact melt: a ragged molten pool in a fresh crater, cooling from white-orange to dull red.
+         for (int i = 0; i < ${SCARS}; i++) {
+           float sh = uScarHeat[i];
+           if (sh < 0.004) continue;
+           vec4 sc = uScar[i];
+           float sr = distance(vObjPos, sc.xyz) / sc.w;
+           if (sr > 1.3) continue;
+           float edge = sr + snoise(vObjPos * 0.3) * 0.22 + snoise(vObjPos * 1.4) * 0.1;
+           float melt = (1.0 - smoothstep(0.2, 0.95, edge)) * sh;
+           melt *= mix(1.25, 0.6, smoothstep(0.2, 0.7, rH)); // pools in the low spots
+           vec3 mcol = mix(uGlowColor, vec3(1.0, 0.78, 0.42), smoothstep(0.55, 1.0, melt));
+           totalEmissiveRadiance += mcol * melt * melt * 7.0;
          }`,
       );
   };

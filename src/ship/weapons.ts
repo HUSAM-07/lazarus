@@ -15,6 +15,7 @@ import type { Turret } from "./turret";
 import type { Collider, DebrisField } from "../world/debris";
 import type { MoonShape } from "../world/moon";
 import type { ImpactFX } from "../fx/impacts";
+import type { HitTarget } from "../game/targets";
 
 const BOLT_SPEED = 2400; // m/s, added to the ship's own velocity
 const BOLT_LIFE = 1.5; // s → ~3.6 km range
@@ -40,8 +41,8 @@ interface Bolt {
 export interface WeaponEvents {
   /** kind: which guns; where: −1 below, 0 nose, +1 above (for panning). */
   onFire(kind: "nose" | "turret", where: number): void;
-  /** `at` / `normal`: where the bolt struck (reused vectors: copy if kept). */
-  onHit(destroyed: boolean, target: Collider | null, at: Vector3, normal: Vector3): void;
+  /** `at` / `normal`: where the bolt struck (reused vectors: copy if kept); `what` it struck. */
+  onHit(destroyed: boolean, target: Collider | null, at: Vector3, normal: Vector3, what: "moon" | "rock" | "shard" | "harbor"): void;
 }
 
 /** One pool of bolts drawn by one InstancedMesh (one draw call for the lot). */
@@ -118,6 +119,11 @@ export class Weapons {
   private inv = new Matrix4();
   private hidden = new Matrix4().makeScale(0, 0, 0);
   private auto: Collider | null = null;
+  /** Other things the bolts can hit (Harbor). */
+  targets: HitTarget[] = [];
+  private tHit = new Vector3();
+  private tNormal = new Vector3();
+  private local = new Vector3();
   private autoPos = new Vector3();
   private reacquire = 0;
 
@@ -291,7 +297,7 @@ export class Weapons {
       if (r < surface) {
         this.hit.copy(this.normal).multiplyScalar(surface);
         this.fx.spawn(this.hit, this.normal, false);
-        this.events.onHit(false, null, this.hit, this.normal);
+        this.events.onHit(false, null, this.hit, this.normal, "moon");
         return true;
       }
     }
@@ -316,6 +322,17 @@ export class Weapons {
         best = c;
       }
     }
+    // Harbor (and anything else registered): nearer than the rock?
+    for (const t of this.targets) {
+      const f = t.segment(b.prev, b.pos, 0, this.tHit, this.tNormal);
+      if (f >= 0 && (!best || f <= bestT)) {
+        this.fx.spawn(this.tHit, this.tNormal, false);
+        t.hit(this.tHit, this.tNormal, 1);
+        this.hits++;
+        this.events.onHit(false, null, this.tHit, this.tNormal, "harbor");
+        return true;
+      }
+    }
     if (!best) return false;
 
     // Hit point: back the contact off to the sphere's surface along the normal.
@@ -324,8 +341,14 @@ export class Weapons {
     this.hit.copy(best.local).addScaledVector(this.normal, best.radius);
     group.localToWorld(this.hit);
     this.normal.transformDirection(group.matrixWorld);
+    // A shard: the sphere is a proxy, find the rock's real surface along the bolt's path
+    // (no surface there: the bolt flies on past an overhang or a cut face).
+    if (best.chunk !== undefined) {
+      const far = b.prev.distanceTo(b.pos) + best.radius * 2;
+      if (!this.debris.surfaceHit(best, b.prev, b.pos, far, this.hit, this.normal)) return false;
+    }
 
-    const destroyed = this.debris.damage(best, 1);
+    const destroyed = this.debris.damage(best, 1, group.worldToLocal(this.local.copy(this.hit)));
     if (destroyed) {
       group.localToWorld(this.tmp.copy(best.local));
       this.fx.spawn(this.tmp, this.normal, true);
@@ -333,7 +356,7 @@ export class Weapons {
       this.fx.spawn(this.hit, this.normal, false);
     }
     this.hits++;
-    this.events.onHit(destroyed, best, this.hit, this.normal);
+    this.events.onHit(destroyed, best, this.hit, this.normal, best.chunk !== undefined ? "shard" : "rock");
     return true;
   }
 }

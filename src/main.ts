@@ -27,6 +27,8 @@ import { LandingSim } from "./game/landing";
 import type { Readout } from "./game/readouts";
 import { LunarBase } from "./world/lunarBase";
 import { Harbor } from "./world/harbor";
+import { HarborDamage } from "./world/harborDamage";
+import { MoonScars } from "./world/moonScars";
 import { createDockCollar } from "./ship/dockCollar";
 import { DockAutopilot, HarborDock, MAX_CLEARANCE_SPEED } from "./game/harborDock";
 import { LandingAutopilot } from "./game/landingPilot";
@@ -127,7 +129,10 @@ function boot() {
   scene.add(terrainPatch.mesh);
   const patchDir = new Vector3();
   const debris = new DebrisField();
+  debris.moon = moonShape; // drifting rocks can come down on it
   scene.add(debris.group);
+  // Craters dug during play: the shape function, the coarse mesh and the landing patch together.
+  const scars = new MoonScars(moonShape, moon.mesh, terrainPatch);
   const earth = createEarth();
   scene.add(earth.group);
   const dust = createSpaceDust();
@@ -281,15 +286,14 @@ function boot() {
       // A small kick per round: felt more than seen.
       chase.addShake(kind === "nose" ? 0.022 : 0.01);
     },
-    onHit: (destroyed, target, at, normal) => {
+    onHit: (destroyed, target, at, normal, what) => {
       hud.hit(destroyed);
-      // Every bolt knocks chips off whatever it hits.
-      if (destroyed && target) shatter(target);
-      else rockChips.spawn(at, normal, null, 3, 22, 0.35, 2.5);
+      // Every bolt knocks chips off whatever it hits (a body that breaks throws its own: debris.events).
+      if (!destroyed && what !== "harbor") rockChips.spawn(at, normal, null, what === "shard" ? 4 : 3, 22, what === "shard" ? 0.6 : 0.35, 2.5);
+      // Sustained fire on one spot of the Moon digs a crater there.
+      if (what === "moon") scars.bolt(at);
       if (destroyed) {
         kills++;
-        audio.explosion(target ? debris.group.localToWorld(new Vector3().copy(target.local)) : undefined);
-        chase.addShake(0.25);
         if (target) runner.onRockDestroyed(target);
       }
     },
@@ -302,12 +306,40 @@ function boot() {
   const hullDamage = new DamageMarks(ship.root);
   const chipDir = new Vector3();
   const noDir = new Vector3();
-  /** A small rock shatters: chunks sized to the rock, flung out of its centre. */
-  function shatter(c: Collider, energy = 1) {
-    const at = debris.group.localToWorld(chipDir.copy(c.local));
-    const n = Math.min(26, Math.round((8 + c.radius * 0.6) * energy));
-    rockChips.spawn(at, noDir, null, n, 18 + c.radius * 1.4 * energy, Math.max(0.6, c.radius * 0.16), 6);
-  }
+  const shakeAt = (at: Vector3, k: number) => chase.addShake(k / (1 + at.distanceTo(craft.position) / 300));
+  /**
+   * The debris field reports what breaks, cracks, collides and falls: the
+   * chips, dust, flashes and sound for all of it live here, whatever caused it.
+   */
+  debris.events = {
+    onBreak: (at, radius, _pieces, shard) => {
+      const n = Math.min(shard ? 40 : 26, Math.round(8 + radius * (shard ? 0.35 : 0.6)));
+      rockChips.spawn(at, noDir, null, n, 18 + Math.min(40, radius * (shard ? 0.3 : 1.4)), Math.max(0.6, Math.min(4, radius * (shard ? 0.05 : 0.16))), shard ? 9 : 6);
+      if (radius > 9) explosions.rubble(at, radius);
+      if (shard) {
+        impacts.spawn(at, chipDir.copy(at).sub(craft.position).normalize().negate(), true, 1.5 + radius / 60);
+        audio.missileBlast(at);
+      } else audio.explosion(at);
+      shakeAt(at, shard ? 0.9 : 0.25);
+    },
+    onCrack: (at, radius) => {
+      explosions.rubble(at, radius * 0.45);
+      audio.explosion(at);
+      shakeAt(at, 0.4);
+    },
+    onBump: (at, n, speed, size) => {
+      rockChips.spawn(at, n, null, Math.min(12, 2 + Math.round(speed * 0.8)), 4 + speed, Math.max(0.4, Math.min(2, size * 0.08)), 5);
+      if (speed > 6) explosions.dust(at, n, speed * 0.3);
+    },
+    onMoonImpact: (at, n, radius, speed) => {
+      const r = Math.min(60, radius * 1.4 + speed * 0.3);
+      scars.dig(at, r, r * 0.25, Math.min(1, 0.3 + speed / 40));
+      explosions.ejecta(at, n, r);
+      rockChips.spawn(at, n, null, 20, 10 + speed * 0.5, Math.max(0.8, Math.min(3, radius * 0.12)), 8);
+      audio.explosion(at);
+      shakeAt(at, 0.6);
+    },
+  };
 
   // Missiles: six on the wing pylons (right mouse or Z).
   const explosions = new Explosions(scene, WORLD.sunDirection, impacts);
@@ -318,16 +350,22 @@ function boot() {
     },
     onLock: () => audio.missileLock(),
     onDoors: (side) => audio.bayDoors(side),
-    onBlast: (at, killed) => {
+    onBlast: (at, killed, on, normal) => {
       audio.missileBlast(at);
       const d = at.distanceTo(craft.position);
       chase.addShake(1.1 / (1 + d / 220));
       for (const c of killed) {
-        shatter(c, 1.6);
         kills++;
         runner.onRockDestroyed(c);
       }
       if (killed.length) hud.hit(true);
+      // On the Moon: a crater, its melt glowing, and the ejecta curtain.
+      if (on === "moon") {
+        const r = 26 + Math.random() * 8;
+        scars.dig(at, r, 7, 1);
+        explosions.ejecta(at, normal, r);
+        rockChips.spawn(at, normal, null, 18, 40, 1.4, 8);
+      }
       // Too close: the blast reaches the hull.
       const reach = BLAST_RADIUS + 35;
       if (d < reach && vehicle === "lazarus") {
@@ -337,6 +375,30 @@ function boot() {
       }
     },
   });
+
+  // Harbor can be shot: scorch, breaches, power loss, and at the end it breaks apart.
+  const harborChips = new Chips(scene, panelGeometry(), harbor.panelMaterial, 160);
+  const harborDamage = new HarborDamage(harbor, explosions, harborChips, {
+    onStage: (stage) => {
+      if (stage === "breach") hud.toast("Harbor", "Hull breach · we're venting · cease fire!");
+      else if (stage === "power") {
+        hud.toast("Harbor", "Main bus down · station dark · docking refused");
+        if (harborDock.engaged && !harborDock.docked) harborDock.reset();
+      } else if (stage === "critical") hud.toast("Harbor", "Mayday, mayday · the structure is failing");
+      else {
+        hud.toast("Harbor destroyed", "", true);
+        if (harborDock.engaged) harborDock.reset();
+        const id = runner.def?.id;
+        if ((id === "m8" || id === "m9") && runner.state === "active") runner.fail("Harbor was destroyed.");
+      }
+    },
+    onExplosion: (at, scale) => {
+      audio.missileBlast(at);
+      shakeAt(at, scale * 0.9);
+    },
+  });
+  weapons.targets.push(harborDamage);
+  missiles.targets.push(harborDamage);
 
   // --- Missions
   const runner = new MissionRunner();
@@ -452,6 +514,9 @@ function boot() {
 
   function launch(id: string) {
     terrainPatch.reset();
+    // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
+    scars.reset();
+    harborDamage.restore();
     const def = missionById(id);
     if (!def) return;
     currentId = id;
@@ -491,6 +556,7 @@ function boot() {
     explosions.clear();
     rockChips.clear();
     hullChips.clear();
+    harborChips.clear();
     hullDamage.clear();
     kills = 0;
     hull = 100;
@@ -621,11 +687,9 @@ function boot() {
     if (energy > 1) hullDamage.add(at, 1.2 + Math.min(3.5, energy * 0.18));
     if (energy > 2.5) hullChips.spawn(at, n, craft.velocity, Math.min(12, 1 + Math.round(energy * 0.4)), 6 + vn * 0.4, 1 + Math.min(1, energy * 0.03), 6);
     hurt(energy, Math.min(1.2, vn / 50));
-    // Small rocks break when rammed hard enough.
-    if (rock && rock.smallIndex !== undefined && vn > 18 && debris.damage(rock, Math.ceil(vn / 12))) {
-      shatter(rock, 1.2);
+    // Rocks break when rammed hard enough; shards take a dent.
+    if (rock && vn > 18 && debris.damage(rock, Math.ceil(vn / 12), debris.group.worldToLocal(chipDir.copy(at)))) {
       kills++;
-      audio.explosion(at);
       runner.onRockDestroyed(rock);
     }
   }
@@ -650,7 +714,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, get craft() { return craft; } },
+      __saad: { terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, harborDamage, scars, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -1066,6 +1130,9 @@ function boot() {
     impacts.update(mode === "paused" ? 0 : dt);
     rockChips.update(mode === "paused" ? 0 : dt);
     hullChips.update(mode === "paused" ? 0 : dt);
+    harborChips.update(mode === "paused" ? 0 : dt);
+    harborDamage.update(mode === "paused" ? 0 : dt);
+    scars.update(mode === "paused" ? 0 : dt);
     if (guns && (input.justPressed("Mouse2") || input.justPressed("KeyZ"))) missiles.trigger();
     missiles.update(mode === "paused" ? 0 : dt, flight, camera, guns);
 
@@ -1396,7 +1463,7 @@ function boot() {
     else {
       ctxState.keys = KEYS.flight;
       if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode  ·  P autopilot" };
-      else if (harborDock.inEllipsoid && !harborDock.inKeepOut)
+      else if (harborDock.inEllipsoid && !harborDock.inKeepOut && harbor.powered)
         ctxState.prompt = craft.speed > MAX_CLEARANCE_SPEED ? { key: "S", text: `Slow below ${MAX_CLEARANCE_SPEED} m/s to call Harbor` } : { key: "K", text: "Call Harbor for docking clearance" };
     }
     return ctxState;

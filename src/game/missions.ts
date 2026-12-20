@@ -149,7 +149,7 @@ export const MISSIONS: MissionDef[] = [
       const spawn = defaultSpawn();
       const from = toLocal(env.debris, spawn.position);
       const big = env.debris.colliders
-        .filter((c) => c.smallIndex === undefined)
+        .filter((c) => c.smallIndex === undefined && !c.fragment)
         .sort((a, b) => a.local.distanceTo(from) - b.local.distanceTo(from));
       const picked: Collider[] = [];
       for (const c of big) {

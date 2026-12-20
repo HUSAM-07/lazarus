@@ -107,6 +107,18 @@ export class TerrainPatch {
     }
   }
 
+  /**
+   * The ground changed within `reach` m of `dir` (a crater): rebuild the
+   * patch if it covers that spot. The live patch stays up until the new one
+   * is ready.
+   */
+  touch(dir: Vector3, reach: number) {
+    const c = this.job ? this.jobCentre : this.live ? this.centre : null;
+    if (!c || c.angleTo(dir) * this.shape.radius > RADIUS + reach) return;
+    this.jobCentre.copy(c);
+    this.job = this.build(this.geos[1 - this.front], this.jobCentre);
+  }
+
   /** Off (a new mission, leaving the Moon): the coarse Moon is whole again. */
   reset() {
     this.job = null;
