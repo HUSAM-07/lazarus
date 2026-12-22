@@ -1,6 +1,6 @@
 # Lazarus
 
-A 3D space flight game in the browser. Fly a starship through the shattered remains of the Moon, with Earth glowing in the distance.
+A 3D space flight game in the browser. Fly a starship through the shattered remains of the Moon, then take her home: enter the Earth's air from any side, come down over Port Halden and its mountains, and land.
 
 ```bash
 npm install
@@ -108,6 +108,7 @@ Performance (v0.6). The game is GPU-bound: the CPU spends under 1 ms per frame. 
 Two lessons from building it:
 - **`pow(x, y)` with a negative `x` is undefined in GLSL** and returns NaN. In an HDR pipeline, bloom blurs one NaN pixel across the entire screen, so the frame goes black. Square by hand (`x * x`) or `clamp` the base first.
 - **Measure relative velocity where it matters.** On a spinning station, a point co-rotating at your position moves at ω·r. Docking must measure against the port itself, which sits on the axis and only drifts and wobbles. The first version used the wrong point and reported 60 m/s of phantom sideways speed when the craft was 140 m off-axis.
+- **The Earth is a second world** (`src/earth/`): its own scene in metres, built in slices while you're still in space and swapped in behind the plasma of entry. Each part (terrain, city, light, clouds, water, nature, flight, HUD) is a module with notes in `docs/earth/`. `earth-lab.html` shows it alone; `scripts/earth-bench.mjs` says what each part costs; `scripts/test-earth.mjs` flies the whole trip.
 - **Depth precision**: with near = 1 and far = 450 km, two surfaces 90 m apart at Earth's distance will z-fight. That's why Earth's clouds are in the same shader as the ground rather than on a second sphere.
 
 ## Deploying on Cloudflare

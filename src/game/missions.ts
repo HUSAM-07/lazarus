@@ -15,6 +15,7 @@ import { ApproachBase, Egress, Ingress, LandOnBase, PlantFlag } from "./expediti
 import { ClearanceHold, CorridorHold, HardDock, ReachHarbor, type HarborDock } from "./harborDock";
 import type { Aboard } from "../station/aboard";
 import { harborWorkday } from "../station/mission";
+import { EnterAir, LandHome, ReachField, type EarthStatus } from "./homecoming";
 
 /**
  * The campaign, as data. Each mission is a briefing plus a `build` function
@@ -33,6 +34,8 @@ export interface MissionEnv {
   lazarus?: { sim: LandingSim; base: LunarBase; eva: Eva };
   /** Harbor's docking procedure (it lives in the game: free flight has the station too). */
   harbor?: { dock: HarborDock; aboard: Aboard };
+  /** The Earth: whether we are down in its air, and where. */
+  earth?: EarthStatus;
 }
 
 export interface Spawn {
@@ -381,6 +384,28 @@ export const MISSIONS: MissionDef[] = [
       return {
         stages: harborWorkday(aboard, env.events),
         spawn: { position: dock.P.clone().addScaledVector(dock.N, 30), lookAt: dock.P.clone(), up: dock.U.clone(), docked: true },
+      };
+    },
+  },
+  {
+    id: "m10",
+    code: "M-10",
+    title: "Homecoming",
+    brief:
+      "Take her down. The air catches at thirty kilometres and Mach 5: keep the belly to it and let it do the braking. Under the clouds is Port Halden, a city between the mountains and the sea. Real gravity from here on. Bank to turn, watch your speed, and set down at Halden Field.",
+    objectives: ["Enter the atmosphere", "Slow down and find Halden Field", "Land on the pad or the runway"],
+    par: 330,
+    combat: false,
+    build(env) {
+      // 14 km out, already falling: the globe fills the window for a few seconds before the plasma does.
+      // Over the bay the world below is drawn from, so what you see through the last clear seconds is where you arrive.
+      const out = env.earth!.landing.clone();
+      if (out.lengthSq() < 0.5) out.set(0.62, 0.2, 0.76);
+      out.normalize();
+      const position = WORLD.earthPosition.clone().addScaledVector(out, WORLD.earthRadius + 14000);
+      return {
+        stages: [new EnterAir(env.earth!), new ReachField(env.earth!), new LandHome(env.earth!)],
+        spawn: { position, lookAt: WORLD.earthPosition.clone(), velocity: out.clone().multiplyScalar(-620) },
       };
     },
   },

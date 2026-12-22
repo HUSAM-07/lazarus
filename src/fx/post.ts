@@ -1,14 +1,17 @@
-import { Color, Frustum, HalfFloatType, Matrix4, Sphere, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer, type WebGLRenderTarget } from "three";
+import { HalfFloatType, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer } from "three";
 import {
   BloomEffect,
+  BrightnessContrastEffect,
   EffectComposer,
   EffectPass,
-  GodRaysEffect,
+  HueSaturationEffect,
   RenderPass,
   ToneMappingEffect,
   ToneMappingMode,
   VignetteEffect,
+  type Pass,
 } from "postprocessing";
+import { SunRays } from "../render/sunRays";
 
 /**
  * Post-processing turns a "correct" render into a cinematic one.
@@ -27,9 +30,10 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     frameBufferType: HalfFloatType,
     multisampling: Math.min(4, renderer.capabilities.maxSamples),
   });
-  composer.addPass(new RenderPass(scene, camera));
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
 
-  const godRays = new GodRaysEffect(camera, sun, {
+  const godRays = new SunRays(camera, sun, {
     samples: 60,
     density: 0.97,
     decay: 0.93,
@@ -39,9 +43,6 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     resolutionScale: 0.5,
     blur: true,
   });
-  // Indoors (Harbor's modules, the lunar habitat) the sun is behind a wall: no god rays.
-  const state = { indoors: false };
-  skipWhenOffscreen(godRays, sun, camera, state);
   const bloom = new BloomEffect({
     intensity: 1.3,
     luminanceThreshold: 0.75,
@@ -50,9 +51,12 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     radius: 0.7,
   });
   const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
+  // AgX greys strong colour on purpose; under a blue sky and a low sun that reads as haze. Neutral in space.
+  const saturation = new HueSaturationEffect({ saturation: 0 });
+  const contrast = new BrightnessContrastEffect({ brightness: 0, contrast: 0 });
   const vignette = new VignetteEffect({ offset: 0.32, darkness: 0.62 });
 
-  const pass = new EffectPass(camera, godRays, bloom, tone, vignette);
+  const pass = new EffectPass(camera, godRays, bloom, tone, saturation, contrast, vignette);
   composer.addPass(pass);
 
   // Quality knobs, set from the render resolution (see setQuality's caller).
@@ -68,56 +72,49 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
    * every white wall crosses it and the room drowns in glow. Inside, only the
    * light fixtures (HDR, unlit materials above 1) bloom.
    */
-  const setIndoors = (on: boolean) => {
-    if (state.indoors === on) return;
-    state.indoors = on;
-    bloom.luminanceMaterial.threshold = on ? 1.05 : 0.75;
-    bloom.intensity = on ? 0.7 : 1.3;
+  const setIndoors = (on: boolean) => setGrade(on ? "indoors" : "space");
+  /**
+   * The Earth's own light replaces the space sun (no god rays), and a lit sky is bright everywhere:
+   * only what's brighter than the sky itself (the sun, glints, engines, plasma) should glow.
+   */
+  let grade: Grade = "space";
+  const setGrade = (g: Grade) => {
+    if (grade === g) return;
+    grade = g;
+    // Indoors (Harbor's modules, the lunar habitat) the sun is behind a wall.
+    godRays.shaded = g !== "space";
+    bloom.luminanceMaterial.threshold = GRADES[g].threshold;
+    bloom.intensity = GRADES[g].bloom;
+    vignette.darkness = GRADES[g].vignette;
+    saturation.saturation = GRADES[g].saturation;
+    contrast.contrast = GRADES[g].contrast;
+    contrast.brightness = GRADES[g].brightness;
   };
-  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality, setIndoors });
+  /** Draw another world: its scene, plus full-screen passes of its own between the scene and the finishing pass. */
+  let extra: Pass[] = [];
+  const setWorld = (next: Scene, passes: Pass[] = []) => {
+    renderPass.mainScene = next;
+    for (const p of extra) composer.removePass(p);
+    extra = passes;
+    passes.forEach((p, i) => composer.addPass(p, 1 + i));
+    // The composer copies the resolved 32-bit depth a second time for passes that draw where they read. Ours don't:
+    // they take the scene's from the buffer it was drawn in. What later passes draw has depth nobody reads at all.
+    renderPass.needsDepthBlit = false;
+    composer.outputBuffer.resolveDepthBuffer = false;
+  };
+  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality, setIndoors, setGrade, setWorld });
 }
+
+export type Grade = "space" | "indoors" | "earth";
+const GRADES: Record<Grade, Record<"threshold" | "bloom" | "vignette" | "saturation" | "contrast" | "brightness", number>> = {
+  space: { threshold: 0.75, bloom: 1.3, vignette: 0.62, saturation: 0, contrast: 0, brightness: 0 },
+  indoors: { threshold: 1.05, bloom: 0.7, vignette: 0.62, saturation: 0, contrast: 0, brightness: 0 },
+  earth: { threshold: 1.6, bloom: 0.7, vignette: 0.42, saturation: 0.2, contrast: 0.12, brightness: 0.02 },
+};
 
 export interface PostQuality {
   /** MSAA samples on the scene render (0 = off). */
   msaa: number;
   /** God-ray buffer size relative to the render resolution. */
   godRaysScale: number;
-}
-
-/**
- * God rays start from a mask of the sun drawn over the scene's depth. When
- * the sun is outside the view frustum that mask is entirely black, so the
- * 60-sample radial blur produces exactly nothing, yet the effect still runs
- * it every frame: about 11 ms on a Retina screen. Here the effect is skipped
- * while the sun is off-screen (its output is cleared once, so nothing stale
- * lingers). The picture is identical; the work is not done.
- */
-function skipWhenOffscreen(godRays: GodRaysEffect, sun: Mesh, camera: PerspectiveCamera, state: { indoors: boolean }) {
-  const frustum = new Frustum();
-  const viewProj = new Matrix4();
-  const sphere = new Sphere();
-  const black = new Color(0, 0, 0);
-  const prevColor = new Color();
-  const update = godRays.update.bind(godRays);
-  let cleared = false;
-  if (!sun.geometry.boundingSphere) sun.geometry.computeBoundingSphere();
-  godRays.update = (renderer, inputBuffer, deltaTime) => {
-    sun.updateWorldMatrix(true, false);
-    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(viewProj);
-    sphere.copy(sun.geometry.boundingSphere!).applyMatrix4(sun.matrixWorld);
-    if (!state.indoors && (frustum.intersectsSphere(sphere) || (godRays as unknown as { alwaysUpdate?: boolean }).alwaysUpdate)) {
-      cleared = false;
-      update(renderer, inputBuffer, deltaTime);
-    } else if (!cleared) {
-      const target = (godRays as unknown as { renderTargetB: WebGLRenderTarget }).renderTargetB;
-      const alpha = renderer.getClearAlpha();
-      renderer.getClearColor(prevColor);
-      renderer.setClearColor(black, 0);
-      renderer.setRenderTarget(target);
-      renderer.clear(true, false, false);
-      renderer.setClearColor(prevColor, alpha);
-      cleared = true;
-    }
-  };
 }

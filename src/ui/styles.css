@@ -413,3 +413,10 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 
 /* First person in the Lazarus: the flight deck's screens carry speed, the flight computer and the landing checks. */
 #hud.cockpit .hud-left, #hud.cockpit .hud-right, #hud.cockpit .hud-aids, #hud.cockpit .hud-land, #hud.cockpit .hud-dock, #hud.cockpit .hud-weapons { display: none !important; }
+
+/* ---------- On the Earth: the air HUD (src/earth/hud) takes over from the space panels ---------- */
+#hud.on-earth :is(.hud-left, .hud-right, .hud-weapons, .hud-aids, .hud-land, .hud-dock, .navmap, #reticle, #lock, #warning, #pro, #retro, #scope, #brackets) { display: none !important; }
+/* A cut to another place fades up from black. */
+.cut { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 5; }
+/* Key hints over bright cloud instead of black space. */
+#hud.on-earth .hud-keys { color: var(--ink); text-shadow: 0 0 6px rgba(6, 12, 24, 0.75), 0 1px 2px rgba(6, 12, 24, 0.7); }

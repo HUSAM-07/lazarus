@@ -454,3 +454,28 @@ Decisions:
 - Rock suite 14/14, three runs in a row: L gear-only far out, refused >150 m/s; Moon landing mode with level hold off, Q rolls only while held, hover hold floats; Y toggles level hold; gear near a big rock binds to it; autopilot lands in ~60 s; parked ship rides the rock (0 drift in its frame); no EVA on a rock; Space lifts off; manual B + Y + H + C lands; rock shot out from under you throws her clear and she survives.
 - EVA suite 35/35 (one earlier 34/35 was a timing flake; the case run alone bounces "sliding sideways" as designed).
 - Bugs found on the way: touchdown judged on one facet under the centre (45° tip-overs) → plane through all four feet; rock collisions used the ship's world speed instead of closing speed vs the field's 9 m/s drift; target flickered to a neighbour mid-descent → stays with the current rock while in range; fresh fragments from a break could hit you before separating.
+
+---
+
+# v1.0 Earth: enter it, feel it, land on it (2026-12-23)
+
+Goal: from anywhere you hit the Earth's air, come down over one HD place (Port Halden: city, mountains, sea),
+with real gravity and aerodynamics, and land. Performance no worse than before. Brief: `docs/earth/BRIEF.md`.
+
+- [x] References (Pinterest, X, papers) and the design
+- [x] Shared contract: `src/earth/{layout,types,ground,world,lab}.ts`, stubs, lab page, muted + locked Chrome harness
+- [x] Terrain · light/sky/shadows · city + spaceport · clouds · water + nature · flight model · HUD/entry FX/wind (one builder each)
+- [x] Space: baseline, fixes, rebuilt globe (one builder)
+- [x] main.ts: transfer burn, entry, scene swap, Earth tick, camera, HUD, crash/restart, back to space, mission M-10
+- [x] Whole-frame budget on the Earth: 60 fps held at 1512×945 @2 (M4), by starting at 3.7 MP and climbing if frames allow
+- [x] Tests: flight suite, entry → landing in the browser, Moon landing + rock landing + EVA still work
+- [x] Commit, deploy, check live
+
+## Review
+- Whole trip works in the browser: globe → plasma → descent → autopilot landing → walk → back to space. Also:
+  floats on water, first person, low quality, M-10 completes. Flight suite 27/27; Moon, asteroid, M-01…M-09 unchanged.
+- Space is faster at 1440p: spawn 15.9 → 13.1 ms, shards 16.2 → 12.6, 3 km over the globe 26.4 → 9.8 (`docs/earth/perf.md`).
+- Earth at full 5.7 MP is 15.7–19.6 ms, so an M4 can't hold 60 there: it settles at 1.6× instead of 2×. City edges
+  are slightly softer at 1.6×; everything else looks the same.
+- Open: cars cross through each other at junctions; no trees beyond ±16 km; sea doesn't reflect the city; moving
+  ships, cars, trees and lamp posts aren't solid; no wind; hitches of 65 and 118 ms at the swap (behind the plasma).

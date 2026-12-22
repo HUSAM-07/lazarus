@@ -49,6 +49,16 @@ export const EVA = {
   radius: 0.45,
 } as const;
 
+export type Gait = { readonly [K in keyof typeof EVA]: number };
+
+/**
+ * The same person at home: 9.81 m/s². Boots grip (traction scales with weight),
+ * so starts and stops are quick; Shift is a run, not a lope (a flight phase of
+ * a tenth of a second is part of the stride, not a bound); a jump clears 35 cm
+ * and is over in half a second.
+ */
+export const EARTH_GAIT: Gait = { ...EVA, g: 9.81, walk: 1.6, lope: 4.4, accel: 7, airAccel: 0.6, jump: 2.62, hop: 0 };
+
 /** What the astronaut can stand on and bump into. */
 export interface EvaWorld {
   /**
@@ -113,6 +123,8 @@ export class Astronaut {
     readonly suit: Suit,
     private world: EvaWorld,
     private events: EvaEvents,
+    /** Gravity, speeds and grip: the Moon's unless told otherwise. */
+    private k: Gait = EVA,
   ) {}
 
   /** Stand at a world point facing `toward` (projected flat). */
@@ -167,7 +179,7 @@ export class Astronaut {
     }
     const want = this.tmp.copy(this.camHeading).multiplyScalar(fwd).addScaledVector(right, strafe);
     const moving = want.lengthSq() > 0;
-    if (moving) want.normalize().multiplyScalar(lope ? EVA.lope : EVA.walk);
+    if (moving) want.normalize().multiplyScalar(lope ? this.k.lope : this.k.walk);
 
     // Split velocity into vertical and horizontal parts.
     let vUp = this.velocity.dot(up);
@@ -176,24 +188,24 @@ export class Astronaut {
     if (this.onGround && !this.scripted) {
       // Traction-limited: you can't change speed faster than friction allows.
       const dv = want.sub(vH);
-      const max = EVA.accel * dt;
+      const max = this.k.accel * dt;
       if (dv.length() > max) dv.setLength(max);
       vH.add(dv);
       if (input?.justPressed("Space") && this.plantT < 0) {
-        vUp = EVA.jump;
+        vUp = this.k.jump;
         this.onGround = false;
-      } else if (lope && moving && vH.length() > 1.2 && this.lastStep > 0.25) {
+      } else if (this.k.hop > 0 && lope && moving && vH.length() > 1.2 && this.lastStep > 0.25) {
         // The lope's push-off: a low bound each stride.
-        vUp = EVA.hop * Math.min(1, vH.length() / EVA.lope);
+        vUp = this.k.hop * Math.min(1, vH.length() / this.k.lope);
         this.onGround = false;
         this.lastStep = 0;
         this.events.footstep(0.9, this.position);
       }
     } else if (!this.onGround && moving) {
       // Almost no control in the air: a bit of body English.
-      vH.addScaledVector(want.sub(vH).normalize(), EVA.airAccel * dt);
+      vH.addScaledVector(want.sub(vH).normalize(), this.k.airAccel * dt);
     }
-    if (!this.onGround) vUp -= EVA.g * dt;
+    if (!this.onGround) vUp -= this.k.g * dt;
     this.velocity.copy(vH).addScaledVector(up, vUp);
 
     // ---------------------------------------------------------------- move
@@ -201,7 +213,7 @@ export class Astronaut {
     this.collide(up);
 
     const r = this.position.length();
-    const ground = this.world.groundRadius(this.position, EVA.stepUp);
+    const ground = this.world.groundRadius(this.position, this.k.stepUp);
     if (r <= ground + 0.002 || (this.onGround && r - ground < 0.25)) {
       // Touchdown (or stepping down a small ledge while walking).
       if (!this.onGround && this.airTime > 0.25) {
@@ -230,12 +242,12 @@ export class Astronaut {
       const ang = Math.atan2(this.tmp2.crossVectors(this.facing, dir).dot(up), this.facing.dot(dir));
       this.facing.applyAxisAngle(up, Math.sign(ang) * Math.min(Math.abs(ang), 3.2 * dt));
     }
-    this.gait = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 1.7 ? "lope" : "walk";
+    this.gait = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 1.7 && this.k.hop > 0 ? "lope" : "walk";
     this.walked += speed * dt;
     this.lastStep += dt;
 
     // Footfalls: one each half gait cycle on the ground.
-    const stride = this.gait === "lope" ? 1.7 : 0.95;
+    const stride = this.gait === "lope" ? 1.7 : 0.95 + Math.max(0, speed - 1.7) * 0.42; // a run lengthens the step
     const before = Math.floor(this.phase / Math.PI);
     if (this.onGround) this.phase += (speed / stride) * Math.PI * 2 * dt;
     if (this.gait === "walk" && Math.floor(this.phase / Math.PI) !== before) {
@@ -263,7 +275,7 @@ export class Astronaut {
   private collide(up: Vector3) {
     for (const o of this.world.obstacles()) {
       const d = this.tmp.copy(this.position).sub(o.at).projectOnPlane(up);
-      const min = o.r + EVA.radius;
+      const min = o.r + this.k.radius;
       const len = d.length();
       if (len >= min || len < 1e-6) continue;
       d.multiplyScalar((min - len) / len);
@@ -308,7 +320,7 @@ export class Astronaut {
   /** Procedural gait: joint angles from the gait phase. */
   private pose(speed: number, time: number) {
     const b = this.suit.bones;
-    const s = Math.min(1, speed / 1.2);
+    const s = Math.min(this.k.hop > 0 ? 1 : 1.75, speed / 1.2); // a run swings wider
     const φ = this.phase;
     const targetLean = this.gait === "lope" ? -0.32 : this.gait === "walk" ? -0.12 - 0.08 * s : this.gait === "air" ? -0.22 : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, 4 * (1 / 60));

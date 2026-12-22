@@ -13,3 +13,7 @@
 - After any change to geometry or shaders, check a screenshot's brightness, not just that tests pass: a
   NaN pixel turns the whole frame black through bloom while every logic check stays green.
 
+- A test must assert the outcome it is named for. "Lands in one piece" once passed while the ship was still at
+  5.6 km (it only checked "no crash"), and was reported as a landing. Assert touchdown, not the absence of failure.
+- Measure pacing by flying through several scenes in the real loop, not one view on a bench: adaptive resolution
+  looked right over the coast, then dropped 16 % of frames over the city, under its 25 % alarm.

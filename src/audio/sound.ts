@@ -96,6 +96,11 @@ export class Sound {
   }
 
   /** Build every voice on a context. Public for the offline renderer in dev/audioCheck.ts. */
+  /** The effects bus, for sound sources that live elsewhere (null until the first gesture starts the audio). */
+  get effects() {
+    return this.ctx && this.mix ? { ctx: this.ctx, out: this.mix.sfx as AudioNode } : null;
+  }
+
   build(ctx: BaseAudioContext) {
     const mix = (this.mix = new Mixer(ctx));
     mix.setVolumes(this.volumes);

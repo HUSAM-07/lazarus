@@ -1,0 +1,158 @@
+import { AmbientLight, DirectionalLight, ShaderChunk, Vector3, type Material, type Object3D, type Texture, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
+import type { Vector4 } from "three";
+import { EARTH } from "../layout";
+import type { EarthCtx, EarthFrame, EarthModule } from "../types";
+import { Atmosphere, horizonY, skySlice, sunlightAt } from "./atmosphere";
+import { Dome, ENV_GLSL, SkyReflections } from "./dome";
+import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "./glsl";
+import { ShipShadow, StaticShadows } from "./shadows";
+
+/**
+ * Light for the whole Earth. Every material goes through `withEarthLight`
+ * (standard materials) or includes `EARTH_LIGHT_GLSL` (custom shaders), so
+ * sun, shadow, sky light and haze are the same everywhere.
+ */
+export { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "./glsl";
+
+export interface EarthLightOptions {
+  /** The material adds light to the picture (additive blending): the haze only dims it. */
+  additive?: boolean;
+  /** Your own fragment code already did sun and sky; only add haze. */
+  unlit?: boolean;
+}
+
+// The stock light loop, with our sun: the right colour for the point's height, times what gets past mountains, towers and clouds.
+const LIGHTS = ShaderChunk.lights_fragment_begin.replace(
+  "getDirectionalLightInfo( directionalLight, directLight );",
+  "getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color = eSunAt(vEarthWp.y) * eLit;",
+);
+if (LIGHTS === ShaderChunk.lights_fragment_begin) throw new Error("earth light: three.js light chunk changed; update the patch");
+
+/** Patch a MeshStandard/Physical/Basic material: planet curve, shadowed sun, haze. Chains with onBeforeCompile. */
+export function withEarthLight<T extends Material>(mat: T, opts: EarthLightOptions = {}): T {
+  const prev = mat.onBeforeCompile;
+  const ownKey = Object.prototype.hasOwnProperty.call(mat, "customProgramCacheKey");
+  const prevKey = ownKey ? mat.customProgramCacheKey.bind(mat) : () => prev.toString();
+  mat.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms, renderer) => {
+    prev.call(mat, shader, renderer);
+    Object.assign(shader.uniforms, earthUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${EARTH_CURVE_GLSL}\nvarying vec3 vEarthWp;`)
+      .replace(
+        "#include <project_vertex>",
+        `vec4 eWp = vec4(transformed, 1.0);
+         #ifdef USE_BATCHING
+           eWp = batchingMatrix * eWp;
+         #endif
+         #ifdef USE_INSTANCING
+           eWp = instanceMatrix * eWp;
+         #endif
+         eWp = modelMatrix * eWp;
+         vEarthWp = eWp.xyz;
+         vec4 mvPosition = viewMatrix * vec4(eBend(eWp.xyz), 1.0);
+         gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying vec3 vEarthWp;\n${EARTH_LIGHT_GLSL}`)
+      .replace("#include <opaque_fragment>", `#include <opaque_fragment>\ngl_FragColor.rgb = ${opts.additive ? "eAerialAdd" : "eAerial"}(gl_FragColor.rgb, vEarthWp);`);
+    if (opts.unlit) return;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <lights_fragment_begin>", `float eLit = eSun(vEarthWp);\n${LIGHTS}`)
+      .replace(
+        "#include <lights_fragment_maps>",
+        `#include <lights_fragment_maps>
+         // What hides the sun hides the brightest part of the sky with it.
+         #if defined( RE_IndirectSpecular )
+           radiance *= mix(0.55, 1.0, eLit);
+         #endif
+         #if defined( RE_IndirectDiffuse )
+           iblIrradiance *= mix(0.85, 1.0, eLit);
+         #endif`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey()}|earth${opts.unlit ? "u" : ""}${opts.additive ? "a" : ""}`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
+export interface EarthLight extends EarthModule {
+  /** Pre-filtered sky at the camera's height, for the ship's envMap. Changes with altitude (same size and type: no recompile): read it every frame. */
+  readonly env: Texture | null;
+  /** Build the static shadow of terrain and `casters` (call once they exist). */
+  bakeShadows(ctx: EarthCtx, casters: Object3D[]): Promise<void>;
+  /** The ship: casts a moving shadow on whatever is under it. Null: none. */
+  shadowCaster: Object3D | null;
+  /** Feet of someone standing outside (world): casts a person's shadow. Null: aboard. Read every frame, so a live vector is fine. */
+  walker: Vector3 | null;
+}
+
+export function createLight(): EarthLight {
+  let renderer: WebGLRenderer, air: Atmosphere | null = null, dome: Dome | null = null, shadows: StaticShadows | null = null, ship: ShipShadow | null = null;
+  let env: Texture | null = null;
+  const reflections = new SkyReflections();
+  const sunHere = new Vector3();
+  let lampAt = -Infinity;
+  const u = earthUniforms;
+  const lamp = new DirectionalLight(0xffffff, 1);
+  lamp.position.copy(EARTH.sun).multiplyScalar(1000);
+  const light: EarthLight = {
+    name: "light",
+    get env() {
+      return env;
+    },
+    shadowCaster: null,
+    walker: null,
+    async init(ctx) {
+      renderer = ctx.renderer;
+      air = new Atmosphere(renderer);
+      await air.bake(ctx.breathe);
+      u.eSkyTex.value = air.sky.texture;
+      u.eAirTex.value = air.haze.texture;
+      const amb = u.eAmb.value as Vector3[];
+      await air.ambient(ctx.breathe, ENV_GLSL, { eSunDir: u.eSunDir, eAirAt: u.eAirAt, eSkyTex: u.eSkyTex }, amb);
+      (u.eSkyColor.value as Vector3).copy(amb[0]).add(amb[2]);
+      await reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe);
+      env = reflections.ground;
+      dome = await Dome.create(renderer, ctx.breathe);
+      await ctx.breathe();
+      ship = new ShipShadow(renderer, u.eShipPos.value as Vector4);
+      await ship.compile(ctx.breathe);
+      u.eShipTex.value = ship.texture;
+      // Same light set-up as the space scene (1 directional + 1 ambient): the ship's shaders don't recompile.
+      // The sky's light comes from the environment map, so the ambient lamp is only a floor.
+      ctx.scene.environment = reflections.ground;
+      ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06), dome.group);
+    },
+    async bakeShadows(ctx, casters) {
+      shadows ??= new StaticShadows(ctx.renderer, ctx.quality === "low" ? 1280 : 2560);
+      await shadows.bake(ctx, casters, u.eShadowRect.value as Vector4[]);
+      u.eShadowTex.value = shadows.texture;
+    },
+    update(f: EarthFrame) {
+      const y = f.camera.position.y;
+      u.eTime.value = f.time;
+      (u.eAirAt.value as Vector4).set(horizonY(y), skySlice(y), 0, 0);
+      air?.setHeight(y);
+      // The lamp only lights what isn't patched (the ship): the sun as it is up there.
+      if (Math.abs(f.focus.y - lampAt) > 40) {
+        lampAt = f.focus.y;
+        sunlightAt(lampAt, sunHere);
+        lamp.color.setRGB(sunHere.x, sunHere.y, sunHere.z);
+      }
+      env = reflections.at(f.focus.y);
+      dome?.update(y, f.time, sunHere, renderer.getPixelRatio());
+      const who = light.walker;
+      if (who) (u.eWalker.value as Vector4).set(who.x, who.y, who.z, 1);
+      else (u.eWalker.value as Vector4).w = 0;
+      if (ship) u.eShipOn.value = ship.update(light.shadowCaster, f.agl, f.time);
+    },
+    dispose() {
+      air?.dispose();
+      dome?.dispose();
+      shadows?.dispose();
+      ship?.dispose();
+      reflections.dispose();
+    },
+  };
+  return light;
+}

@@ -96,6 +96,12 @@ export class ChaseCamera {
    * or null where there is no ground to worry about. The chase shots never go below it.
    */
   ground: ((p: Vector3) => number | null) | null = null;
+  /** The same for a flat world (the Earth): the height (y) of whatever is under a point. Takes over from `ground`. */
+  flatGround: ((p: Vector3) => number) | null = null;
+  /** 0..1: how much of the ship's own motion the chase camera copies before springing. In air at 1,700 m/s the spring alone would trail 70 m behind. */
+  follow = 0;
+  /** Near plane for the third-person shots, and for the landscape seen from the cockpit when `flatGround` is set. */
+  farNear = NEAR;
   /** Third person: the shot swung around the ship (Alt + mouse), kept until the shot changes. */
   private orbitYaw = 0;
   private orbitPitch = 0;
@@ -147,11 +153,8 @@ export class ChaseCamera {
    * toward `p` until `p` clears it by CLEAR. Returns true if it had to.
    */
   private keepAboveGround(p: Vector3, anchor: Vector3) {
-    if (!this.ground) return false;
-    const h = (q: Vector3) => {
-      const g = this.ground!(q);
-      return g === null ? Infinity : q.length() - g;
-    };
+    if (!this.ground && !this.flatGround) return false;
+    const h = (q: Vector3) => this.clearance(q);
     if (h(p) >= CLEAR) return false;
     // Bisect along anchor → p for the furthest point that is still clear.
     let lo = 0, hi = 1;
@@ -162,9 +165,23 @@ export class ChaseCamera {
     }
     p.lerpVectors(anchor, p, lo);
     // Last resort (the anchor itself is low): straight up to CLEAR.
-    const g = this.ground(p);
-    if (g !== null && p.length() < g + CLEAR) p.multiplyScalar((g + CLEAR) / p.length());
+    this.raise(p);
     return true;
+  }
+
+  /** Height of a point above the ground, whichever kind of world it is. */
+  private clearance(q: Vector3) {
+    if (this.flatGround) return q.y - this.flatGround(q);
+    const g = this.ground?.(q) ?? null;
+    return g === null ? Infinity : q.length() - g;
+  }
+
+  /** Lift a point straight up until it clears the ground. */
+  private raise(p: Vector3) {
+    const up = CLEAR - this.clearance(p);
+    if (up <= 0) return;
+    if (this.flatGround) p.y += up;
+    else p.multiplyScalar(1 + up / p.length());
   }
 
   /** First ↔ third person. */
@@ -229,8 +246,8 @@ export class ChaseCamera {
 
   update(dt: number, ship: Craft) {
     if (this.firstPerson) return this.updateCockpit(dt, ship);
-    if (this.camera.near !== NEAR) {
-      this.camera.near = NEAR;
+    if (this.camera.near !== this.farNear) {
+      this.camera.near = this.farNear;
       this.camera.updateProjectionMatrix();
     }
     const v = this.views[this.view];
@@ -246,14 +263,11 @@ export class ChaseCamera {
 
     // Position spring. Stiffer at speed so the ship never leaves the frame.
     const stiffness = 7 + ship.speed * 0.01;
+    if (this.follow && dt < 0.1) this.camera.position.addScaledVector(ship.velocity, dt * this.follow);
     if (v.rigid) this.camera.position.copy(this.desired);
     else this.camera.position.lerp(this.desired, 1 - Math.exp(-stiffness * dt));
     // The spring can still cut through a hill on its way: never below the ground.
-    if (!v.rigid && this.ground) {
-      const g = this.ground(this.camera.position);
-      const r = this.camera.position.length();
-      if (g !== null && r < g + CLEAR) this.camera.position.multiplyScalar((g + CLEAR) / r);
-    }
+    if (!v.rigid) this.raise(this.camera.position);
 
     // Orientation: look at the target with the ship's "up", smoothed with slerp
     // so rolls feel weighty instead of glued on.
@@ -330,7 +344,7 @@ export class ChaseCamera {
     }
     const fov = c.fov + Math.min(1, ship.speed / 900) * 10;
     cam.fov += (fov - cam.fov) * (Math.abs(cam.fov - fov) > 8 ? 1 : 1 - Math.exp(-3 * dt));
-    cam.near = c.near;
+    cam.near = this.flatGround ? this.farNear : c.near;
     cam.updateProjectionMatrix();
   }
 }

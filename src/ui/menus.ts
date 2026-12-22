@@ -17,6 +17,8 @@ export interface MenuHandlers {
   next(): void;
   retry(): void;
   settingsChanged(s: Settings): void;
+  /** A briefing opened: time to load what that mission needs. */
+  briefing?(id: string): void;
 }
 
 export interface ResultInfo {
@@ -128,6 +130,7 @@ export class Menus {
 
   openBriefing(def: MissionDef) {
     this.briefingDef = def;
+    this.h.briefing?.(def.id);
     $("b-code").textContent = def.code;
     $("b-title").textContent = def.title;
     $("b-brief").textContent = def.brief;

@@ -36,6 +36,8 @@ export class FlightModel implements Craft {
   liftInput = 0;
   /** Cruise configuration (wings folded) streamlines the boost: ×1.0–1.25. */
   speedScale = 1;
+  /** Top boost speed right now (m/s): the game raises it in open space, for the crossing to the Earth. */
+  boostCap = SHIP.maxBoostSpeed;
   readonly radius = SHIP.radius;
   /** Where the last collision touched the hull (world) and the push-out normal. */
   readonly contact = new Vector3();
@@ -121,7 +123,7 @@ export class FlightModel implements Craft {
     const accel = this.tmpV.set(
       strafe * SHIP.strafeThrust,
       lift * SHIP.strafeThrust,
-      -fwdInput * SHIP.thrust * (fwdInput > 0 && this.boosting ? SHIP.boostMultiplier : 1),
+      -fwdInput * SHIP.thrust * (fwdInput > 0 && this.boosting ? SHIP.boostMultiplier * (this.boostCap / SHIP.maxBoostSpeed) : 1),
     ).applyQuaternion(this.quaternion);
     this.velocity.addScaledVector(accel, dt);
 
@@ -130,7 +132,7 @@ export class FlightModel implements Craft {
     const damping = SHIP.linearDamping * (idle ? 1.3 : this.boosting ? 0.25 : 1);
     this.velocity.multiplyScalar(Math.exp(-damping * dt));
 
-    const max = (this.boosting ? SHIP.maxBoostSpeed : SHIP.maxSpeed) * this.speedScale;
+    const max = (this.boosting ? this.boostCap : SHIP.maxSpeed) * this.speedScale;
     // Soft speed cap: ease back down instead of a hard clamp when boost ends.
     const sp = this.velocity.length();
     if (sp > max) this.velocity.multiplyScalar(Math.max(max / sp, Math.exp(-1.5 * dt)));

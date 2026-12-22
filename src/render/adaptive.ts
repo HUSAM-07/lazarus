@@ -12,6 +12,11 @@
  * Hysteresis keeps it from flickering between sizes: it steps down only after
  * two bad seconds in a row, steps back up only after several clean seconds,
  * and if a step up is immediately undone it waits twice as long next time.
+ *
+ * A place can also start below its ceiling (the Earth does: see resolution.ts).
+ * Then it climbs while frames stay clean, but above the start the bar is higher
+ * (1 late frame in 10, not 1 in 4), and the first step down is the new ceiling:
+ * what an empty coast allows, the city may not, and going back and forth stutters.
  */
 export class AdaptiveResolution {
   ratio: number;
@@ -22,6 +27,8 @@ export class AdaptiveResolution {
   private goodWindows = 0;
   private upgradeWait = 4;
   private sinceUpgrade = Infinity;
+  /** Climbing from a careful start: the first step down sets the ceiling. */
+  private climbing = false;
 
   min: number;
 
@@ -36,11 +43,15 @@ export class AdaptiveResolution {
   }
 
   /** A new ceiling (window resized, quality changed): start from it again. */
-  setMax(max: number) {
+  setMax(max: number, start = max) {
     this.max = max;
-    this.min = Math.max(1, max * 0.7);
+    this.min = Math.max(1, start * 0.7);
+    this.climbing = start < max;
     this.badWindows = this.goodWindows = 0;
-    this.set(max);
+    this.upgradeWait = 4;
+    this.sinceUpgrade = Infinity;
+    this.frames = this.slow = this.elapsed = 0;
+    this.set(start);
   }
 
   /** Feed the real time between frames, in ms. */
@@ -51,7 +62,7 @@ export class AdaptiveResolution {
     this.elapsed += dtMs;
     if (this.elapsed < 1000) return;
 
-    const bad = this.slow / this.frames > 0.25;
+    const bad = this.slow / this.frames > (this.climbing ? 0.1 : 0.25);
     const clean = this.slow === 0;
     this.frames = this.slow = this.elapsed = 0;
     this.sinceUpgrade++;
@@ -61,6 +72,7 @@ export class AdaptiveResolution {
     if (this.badWindows >= 2 && this.ratio > this.min) {
       if (this.sinceUpgrade <= 5) this.upgradeWait = Math.min(this.upgradeWait * 2, 64);
       this.set(this.ratio - 0.25);
+      if (this.climbing) this.max = this.ratio;
       this.badWindows = 0;
     } else if (this.goodWindows >= this.upgradeWait && this.ratio < this.max) {
       this.set(this.ratio + 0.25);
