@@ -345,6 +345,11 @@ function boot() {
         left: leaveForSpace,
       });
       void earthSide.prepare();
+    }).catch((e) => {
+      // Offline, or the site was updated while this page was open and the old files are gone. Keep trying; say so.
+      console.error(e);
+      hud.toast("No signal from the Earth", "Check your connection, or reload the page", false);
+      setTimeout(() => (earthLoading = false), 5000);
     });
   }
   /** Coming at the globe: the air lights up, and at the bottom of it the other world takes over. */

@@ -104,7 +104,7 @@ export class Menus {
   /** A mission is unlocked once the one before it has been completed. */
   isUnlocked(i: number) {
     // The Ranger missions are a separate chapter (docking, landing): always open.
-    return i === 0 || MISSIONS[i].vehicle === "ranger" || !!save.record(MISSIONS[i - 1].id);
+    return i === 0 || MISSIONS[i].open || MISSIONS[i].vehicle === "ranger" || !!save.record(MISSIONS[i - 1].id);
   }
 
   private renderMissions() {

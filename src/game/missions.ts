@@ -61,6 +61,8 @@ export interface MissionDef {
   par: number;
   /** Start with wings fanned and guns live (true) or folded for cruise. */
   combat: boolean;
+  /** Playable from the start, whatever has been completed. */
+  open?: boolean;
   /** Which ship flies it: the Lazarus (default) or the Ranger lander. */
   vehicle?: "lazarus" | "ranger";
   build(env: MissionEnv): { stages: Stage[]; spawn: Spawn };
@@ -389,6 +391,7 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: "m10",
+    open: true,
     code: "M-10",
     title: "Homecoming",
     brief:
