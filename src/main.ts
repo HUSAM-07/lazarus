@@ -32,6 +32,7 @@ import { MoonScars } from "./world/moonScars";
 import { createDockCollar } from "./ship/dockCollar";
 import { DockAutopilot, HarborDock, MAX_CLEARANCE_SPEED } from "./game/harborDock";
 import { LandingAutopilot } from "./game/landingPilot";
+import { ROCK_RANGE, RockAutopilot, RockLanding } from "./game/rockLanding";
 import { Eva } from "./eva/eva";
 import { ContextHud, type ContextState, type KeyHint } from "./ui/contextHud";
 import { createRangerModel } from "./ship/rangerModel";
@@ -244,7 +245,9 @@ function boot() {
     lazMode = m;
     craft = to;
     if (m === "rcs" && harborDock.engaged) hud.toast("Docking mode", "Collar out · RCS · B to stop", false);
-    else if (m === "rcs") hud.toast("Landing mode", "Lunar gravity · the computer holds a hover · C to descend", false);
+    else if (m === "rcs" && rockLand.target)
+      hud.toast("Landing mode · asteroid", "It drifts and turns · B matches it · Y level hold · P autopilot", false);
+    else if (m === "rcs") hud.toast("Landing mode", "Lunar gravity · hover hold · Y level hold · P autopilot", false);
     else if (lazBinding !== "harbor") hud.toast("Flight assist", "Gear up", false); // leaving Harbor, the dock says so itself
     audio.ui("click");
   }
@@ -253,15 +256,24 @@ function boot() {
    * to a hover) when landing, or Harbor (no gravity this far out, brake to
    * the station's rest) when docking. On the Lazarus P is the autopilot for either.
    */
-  let lazBinding: "moon" | "harbor" | null = null;
+  let lazBinding: "moon" | "rock" | "harbor" | null = null;
   function bindLazRcs() {
-    const want = harborDock.engaged ? "harbor" : "moon";
+    const want = harborDock.engaged ? "harbor" : rockLand.target ? "rock" : "moon";
     if (want === lazBinding) return;
     lazBinding = want;
+    // Landing: Q/E roll only while held; level hold only if the pilot asked for it (Y).
+    lazRcs.rollDial = want === "harbor";
     if (want === "moon") {
       lazSim.bind();
+      lazRcs.upAt = null;
+      lazRcs.levelHold = levelPref;
       lazRcs.precisionKey = "KeyH"; // fine control (P is the landing autopilot)
+    } else if (want === "rock") {
+      rockLand.bind(rockLand.target!); // gravity, brake reference and "up" from the rock
+      lazRcs.levelHold = levelPref;
+      lazRcs.precisionKey = "KeyH";
     } else {
+      lazRcs.upAt = null;
       lazRcs.gravity = null;
       lazRcs.reference = (out) => out.set(0, 0, 0);
       lazRcs.levelHold = false;
@@ -275,7 +287,7 @@ function boot() {
   const landerModel = () => (vehicle === "ranger" ? rangerModel : ship.belly!);
   /** Docking/landing instruments: the mission's, else the Lazarus's own landing display. */
   const currentReadout = (): Readout | null =>
-    aboard.inside ? null : vehicle === "lazarus" && harborDock.engaged ? harborDock.read : vehicle === "lazarus" && lazMode === "rcs" && !eva.active ? lazSim.read : runner.stage?.readout?.() ?? null;
+    aboard.inside ? null : vehicle === "lazarus" && harborDock.engaged ? harborDock.read : vehicle === "lazarus" && lazMode === "rcs" && !eva.active ? (lazBinding === "rock" ? rockLand.read : lazSim.read) : runner.stage?.readout?.() ?? null;
 
   // --- Combat
   const impacts = new ImpactFX(scene);
@@ -462,6 +474,15 @@ function boot() {
   const dockPilot = new DockAutopilot();
   // The landing autopilot: onto Tranquility Base's pad, from anywhere low over the Moon.
   const landPilot = new LandingAutopilot();
+  // Landing on a drifting asteroid: its own judge (relative to the rock) and autopilot.
+  const rockLand = new RockLanding(debris, lazRcs, ship.belly!, missionEnv.events);
+  const rockPilot = new RockAutopilot();
+  /** Level hold in landing mode: the pilot's choice (Y), off unless asked for. */
+  let levelPref = false;
+  const landedAny = () => lazSim.landed || rockLand.landed;
+  const rockVel = new Vector3();
+  /** Gear limit speed (m/s): above it the gear stays in its bay. */
+  const GEAR_LIMIT = 150;
   // Inside Harbor: built the first time anyone floats through the hatch.
   const aboard = new Aboard(harbor, document.getElementById("hud")!, {
     toast: (t, sub, big) => hud.toast(t, sub ?? "", big),
@@ -532,6 +553,8 @@ function boot() {
       harborDock.reset();
       aboard.reset();
       landPilot.reset(lazRcs);
+      rockPilot.set(false, lazRcs);
+      rockLand.release();
       collar.extend = collar.target = 0;
       lazRcs.reset(spawn.position, spawn.lookAt, spawn.velocity);
       lazSim.reset();
@@ -697,6 +720,7 @@ function boot() {
   /** Lose the craft: explosion, then fail the mission (or respawn in free flight). */
   function crash(reason: string) {
     if (dead) return;
+    if (import.meta.env.DEV) (window as unknown as { __lastCrash: string }).__lastCrash = reason; // test scripts read why
     hull = 0;
     dead = true;
     model.root.visible = false;
@@ -714,7 +738,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, harborDamage, scars, get craft() { return craft; } },
+      __saad: { terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, harborDamage, scars, rockLand, rockPilot, get lazBinding() { return lazBinding; }, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -961,11 +985,26 @@ function boot() {
         }
       }
       // L: landing gear (and, near the Moon, landing mode). Not while sitting on it.
-      if (active && vehicle === "lazarus" && input.justPressed("KeyL") && lazSim.landed && !eva.active) hud.toast("Gear stays down on the ground", "Hold Space to lift off first");
-      if (active && vehicle === "lazarus" && input.justPressed("KeyL") && !lazSim.landed && !eva.active) {
+      // L: the landing gear, and only the gear. Landing mode follows by itself if there's something to land on.
+      if (active && vehicle === "lazarus" && input.justPressed("KeyL") && landedAny() && !eva.active) hud.toast("Gear stays down on the ground", "Hold Space to lift off first");
+      else if (active && vehicle === "lazarus" && input.justPressed("KeyL") && !eva.active) {
         const belly = ship.belly!;
-        belly.gearTarget = belly.gearTarget > 0.5 ? 0 : 1;
-        weapons.gearDown = belly.gearTarget > 0.5;
+        if (belly.gearTarget < 0.5 && craft.speed > GEAR_LIMIT) hud.toast("Too fast for the gear", `Slow below ${GEAR_LIMIT} m/s`);
+        else {
+          belly.gearTarget = belly.gearTarget > 0.5 ? 0 : 1;
+          weapons.gearDown = belly.gearTarget > 0.5;
+          if (belly.gearTarget > 0.5 && !harborDock.engaged) {
+            const alt = craft.position.length() - moonShape.surfaceRadius(tmp.copy(craft.position).normalize());
+            if (alt >= 3000 && !rockLand.nearest(craft.position)) hud.toast("Gear down", "Nothing to land on within reach · flying as usual · guns safe", false);
+          }
+          audio.ui("click");
+        }
+      }
+      // Y: level hold in landing mode (the horizon on the Moon, the ground under you on a rock).
+      if (active && vehicle === "lazarus" && input.justPressed("KeyY") && lazMode === "rcs" && lazBinding !== "harbor" && !landedAny()) {
+        levelPref = !levelPref;
+        lazRcs.levelHold = levelPref;
+        hud.toast(levelPref ? "Level hold on" : "Level hold off", levelPref ? (lazBinding === "rock" ? "Held square to the rock's surface" : "Held level with the horizon") : "Attitude is all yours", false);
         audio.ui("click");
       }
       // K: call Harbor (clearance), abort, or undock. P (docking): the autopilot.
@@ -979,25 +1018,35 @@ function boot() {
         hud.toast(harborDock.autopilot ? "Docking autopilot" : "Manual control", harborDock.autopilot ? "Flying the procedure · any input takes over" : "");
         audio.ui("click");
       }
-      // P (low over the Moon): the landing autopilot. Gear down, landing mode, onto the base pad.
-      if (active && vehicle === "lazarus" && !harborDock.engaged && !lazSim.landed && !eva.active && input.justPressed("KeyP")) {
+      // P: the autopilot for wherever you are. Near a big asteroid: match it and set down on it.
+      // Low over the Moon: gear down, landing mode, onto the base pad. Docking has its own (above).
+      if (active && vehicle === "lazarus" && !harborDock.engaged && !landedAny() && !eva.active && input.justPressed("KeyP")) {
         const alt = craft.position.length() - moonShape.surfaceRadius(tmp.copy(craft.position).normalize());
-        if (landPilot.engaged) {
+        const rock = rockLand.nearest(craft.position);
+        if (landPilot.engaged || rockPilot.engaged) {
           landPilot.set(false, lazRcs);
+          rockPilot.set(false, lazRcs);
           hud.toast("Manual control", "Autopilot off");
+        } else if (rock && rock.gap < alt) {
+          ship.belly!.gearTarget = 1;
+          weapons.gearDown = true;
+          rockPilot.set(true, lazRcs);
+          input.stick.x = input.stick.y = 0;
+          hud.toast("Asteroid autopilot", "Matching its drift · setting down under you · any input takes over");
         } else if (alt < 2900) {
           ship.belly!.gearTarget = 1;
           weapons.gearDown = true;
           landPilot.set(true, lazRcs);
           input.stick.x = input.stick.y = 0;
           hud.toast("Landing autopilot", "Flying to Tranquility Base · any input takes over");
-        } else hud.toast("Landing autopilot", "Get below 3 km over the Moon first");
+        } else hud.toast("Autopilot", "Nothing to land on here · under 3 km over the Moon, near a big asteroid, or call Harbor (K)");
         audio.ui("click");
       }
       if (active && input.justPressed("KeyG")) {
         if (vehicle === "lazarus") {
           // Down and settled: G opens the ramp and you climb out. On foot, the EVA handles G.
-          if (lazSim.landed) {
+          if (rockLand.landed) hud.toast("No EVA on a drifting rock", "Nothing to tether to · land on the Moon to walk");
+          else if (lazSim.landed) {
             if (lazSim.settle > 1 && !eva.active) eva.exit();
           } else if (harborDock.docked) aboard.board();
           else weapons.toggle();
@@ -1026,7 +1075,24 @@ function boot() {
       if (vehicle === "lazarus") {
         const alt = craft.position.length() - moonShape.surfaceRadius(tmp.copy(craft.position).normalize());
         const down = ship.belly!.gearTarget > 0.5;
-        setLazMode(harborDock.engaged || lazSim.landed || (down && alt < (lazMode === "rcs" ? 3600 : 3000)) ? "rcs" : "flight");
+        // What we'd land on: a big asteroid if its surface is nearer than the Moon's (gear down only).
+        if (!rockLand.landed && !harborDock.engaged) {
+          // Stay with the rock we're flying relative to while it's alive, in range and nearer than
+          // the Moon (its gap measured on the real mesh); only then look for another.
+          const cur = rockLand.target;
+          let rock: typeof cur = null;
+          if (down && cur && cur.alive && rockLand.read.alt < ROCK_RANGE * 1.25 && rockLand.read.alt < alt) rock = cur;
+          else if (down) {
+            const near = rockLand.nearest(craft.position);
+            rock = near && near.gap < alt ? near.c : null;
+          }
+          if (rock !== rockLand.target) {
+            if (rock) rockLand.target = rock;
+            else rockLand.release();
+            lazBinding = null; // re-point gravity, brake and "up"
+          }
+        }
+        setLazMode(harborDock.engaged || landedAny() || rockLand.target || (down && alt < (lazMode === "rcs" ? 3600 : 3000)) ? "rcs" : "flight");
         if (lazMode === "rcs") bindLazRcs();
         if (harborDock.autopilot) {
           if (DockAutopilot.override(input)) {
@@ -1034,8 +1100,15 @@ function boot() {
             hud.toast("Manual control", "Autopilot off");
           } else dockPilot.step(harborDock, lazRcs);
         }
+        if (rockPilot.engaged) {
+          if (lazBinding !== "rock" || rockLand.landed || lazMode !== "rcs") rockPilot.set(false, lazRcs);
+          else if (DockAutopilot.override(input)) {
+            rockPilot.set(false, lazRcs);
+            hud.toast("Manual control", "Autopilot off");
+          } else rockPilot.step(rockLand, lazRcs);
+        }
         if (landPilot.engaged) {
-          if (harborDock.engaged || lazSim.landed || lazMode !== "rcs") landPilot.set(false, lazRcs);
+          if (harborDock.engaged || lazSim.landed || lazMode !== "rcs" || lazBinding !== "moon") landPilot.set(false, lazRcs);
           else if (DockAutopilot.override(input)) {
             landPilot.set(false, lazRcs);
             hud.toast("Manual control", "Autopilot off");
@@ -1045,7 +1118,8 @@ function boot() {
       if (!aboard.inside) craft.update(dt, controls);
       if (vehicle === "lazarus") harborDock.update(dt, craft);
       if (vehicle === "lazarus" && lazMode === "rcs") {
-        if (!harborDock.engaged) lazSim.update({ dt, time, shipPrev, shipPos: craft.position });
+        if (lazBinding === "rock") rockLand.update(dt);
+        else if (!harborDock.engaged) lazSim.update({ dt, time, shipPrev, shipPos: craft.position });
         // Mirror into the arcade model so everything that reads it (guns, missiles, menus) stays in step.
         flight.position.copy(lazRcs.position);
         flight.quaternion.copy(lazRcs.quaternion);
@@ -1074,11 +1148,21 @@ function boot() {
       const local = debris.group.worldToLocal(tmp.copy(craft.position));
       for (const c of debris.colliders) {
         if (!c.alive) continue;
+        // Parked on a rock: riding it, not flying into its neighbours.
+        if (rockLand.landed) break;
+        // The rock we're landing on: its own judge handles contact, on the real surface.
+        if (c === rockLand.target && lazMode === "rcs") continue;
+        // Pieces still flying apart from a break: they separate before they can hit anything.
+        if (debris.fresh(c)) continue;
         const gap = local.distanceTo(c.local) - c.radius - craft.radius;
         if (gap < nearest) nearest = gap;
         if (gap < 0) {
           debris.group.localToWorld(worldCenter.copy(c.local));
+          // The rocks drift with the field: what hurts is the closing speed, not the ship's own.
+          debris.velocityAt(c, rockVel);
+          craft.velocity.sub(rockVel);
           const vn = craft.resolveSphere(worldCenter, c.radius);
+          craft.velocity.add(rockVel);
           if (craft === flight) collide(vn, c);
           else damage(vn);
         }
@@ -1424,7 +1508,8 @@ function boot() {
   // ---------------------------------------------------------------- context
   const KEYS: Record<string, KeyHint[]> = {
     flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["Y", "Level hold"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    rockLanded: [["Space", "Lift off (hold)"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
     dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
@@ -1452,6 +1537,9 @@ function boot() {
     else if (eva.active) {
       ctxState.keys = eva.onFoot ? KEYS.eva : KEYS.none;
       ctxState.prompt = eva.prompt;
+    } else if (rockLand.landed) {
+      ctxState.keys = KEYS.rockLanded;
+      if (rockLand.settle > 1) ctxState.prompt = { key: "Space", text: "Hold to lift off the rock" };
     } else if (lazSim.landed) {
       ctxState.keys = KEYS.landed;
       // Both ways out are on screen: up (hold Space) or outside (G).

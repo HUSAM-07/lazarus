@@ -747,6 +747,28 @@ export class DebrisField {
     return true;
   }
 
+  /**
+   * World velocity of a body's centre: the field's slow turn about the world Y axis (≈9 m/s out
+   * at the shards) plus its own drift if it's been knocked loose.
+   */
+  velocityAt(c: Collider, out: Vector3) {
+    this.group.localToWorld(out.copy(c.local));
+    out.set(this.orbitSpeed * out.z, 0, -this.orbitSpeed * out.x); // (0, ω, 0) × r
+    if (c.vel.lengthSq() > 0) out.add(this.vWorld.copy(c.vel).applyQuaternion(this.group.quaternion));
+    return out;
+  }
+  private vWorld = new Vector3();
+
+  /** A piece that has only just broken off (it can't hurt anything until it has separated). */
+  fresh(c: Collider) {
+    return c.immune !== undefined && c.immune > this.clock;
+  }
+
+  /** The mesh of a big body (shard or shard piece), for landing on it; null for small rocks. */
+  shardMesh(c: Collider): Mesh | null {
+    return c.chunk === undefined ? null : this.shards[c.chunk].mesh;
+  }
+
   /** World-space sphere proxies of the biggest live shards, for ray-traced shadows. */
   bigOccluders() {
     let n = 0;

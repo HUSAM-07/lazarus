@@ -427,3 +427,30 @@ into pieces past thresholds, craters from sustained fire.
   errors; EVA suite 35/35; 5K A/B vs HEAD: same triangles, timing within run-to-run noise.
 - Pre-existing: the Harbor docking script (harbortests.mjs) scores 7/17 on HEAD too: its timings are stale.
 
+
+## Landing gear, assists and landing on asteroids (2026-12-20)
+Request: L should only open the gear (you keep flying it yourself); autopilot near the Moon, pads or other
+landing zones does everything; holds are options, not defaults; landing on a drifting asteroid should work.
+Decisions:
+- L = gear, anywhere in flight. Refused above 150 m/s (gear limit speed) and on the ground.
+- Gear down near something landable switches to landing physics (RCS, contact judged on the feet):
+  the Moon under 3 km, or a big asteroid (radius ≥ 30 m) within 400 m of its surface; the nearer
+  surface wins. Elsewhere the gear just hangs out and you fly as before. Small rocks and Harbor:
+  not landable (Harbor docks).
+- Assists: hover hold stays on (an idle ship floats); horizon/level hold is OFF by default, Y toggles
+  it (on a rock it levels to the ground under you); Q/E roll only while held in landing mode (no roll
+  dial). B brakes to the thing under you: the ground, or the rock's own drift and spin.
+- Asteroids: weak gravity toward the rock, contact on the real mesh under the ship, landed = riding
+  the rock (it keeps orbiting and spinning with you on it); Space lifts off; no EVA on rocks. If the
+  rock breaks up under you, you're thrown clear.
+- P = autopilot for wherever you are: Harbor (docking), the Moon under 3 km (Tranquility Base pad),
+  a big asteroid (match its drift, level to its surface, set down under you); elsewhere it says why not.
+- [x] RcsFlight: surface-relative up and reference for hover and level hold; hold-to-roll option
+- [x] Rock landing judge + rock autopilot
+- [x] main.ts: target selection, L / Y / P rules, HUD readout, key hints, reset
+- [x] Verify: scripted rock landing (manual + autopilot), Moon gear-only, EVA suite, screenshots
+
+### Review
+- Rock suite 14/14, three runs in a row: L gear-only far out, refused >150 m/s; Moon landing mode with level hold off, Q rolls only while held, hover hold floats; Y toggles level hold; gear near a big rock binds to it; autopilot lands in ~60 s; parked ship rides the rock (0 drift in its frame); no EVA on a rock; Space lifts off; manual B + Y + H + C lands; rock shot out from under you throws her clear and she survives.
+- EVA suite 35/35 (one earlier 34/35 was a timing flake; the case run alone bounces "sliding sideways" as designed).
+- Bugs found on the way: touchdown judged on one facet under the centre (45° tip-overs) → plane through all four feet; rock collisions used the ship's world speed instead of closing speed vs the field's 9 m/s drift; target flickered to a neighbour mid-descent → stays with the current rock while in range; fresh fragments from a break could hit you before separating.

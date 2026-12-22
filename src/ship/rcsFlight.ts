@@ -125,6 +125,16 @@ export class RcsFlight implements Craft {
   /** Optional reference velocity for the brake (station drift, or zero for the ground). */
   reference: ((out: Vector3) => Vector3) | null = null;
   /**
+   * Which way is "up" for the hover and level holds (unit, world). Default: away from the
+   * world origin (the Moon's centre). A drifting asteroid sets its own: the ground under you.
+   */
+  upAt: ((pos: Vector3, out: Vector3) => Vector3) | null = null;
+  /**
+   * Q/E dial a roll rate the SAS then holds (true: for matching a spinning station), or roll
+   * only while held, like pitch and yaw (false: landing, where a held spin just tips you over).
+   */
+  rollDial = true;
+  /**
    * Autopilot: when set, it flies instead of the pilot. `rate` is the body
    * rate wanted (rad/s: pitch, yaw, roll), held by the same rate loop the SAS
    * uses; `lin` is the translation command per body axis (-1..1, analog, so
@@ -146,6 +156,12 @@ export class RcsFlight implements Craft {
   private tmpQ = new Quaternion();
   private invQ = new Quaternion();
   private axis = new Vector3();
+  private refV = new Vector3();
+
+  /** Unit "up" for the holds (see `upAt`). */
+  private upDir(out: Vector3) {
+    return this.upAt ? this.upAt(this.position, out) : out.copy(this.position).normalize();
+  }
 
   constructor(readonly spec: RcsSpec = RANGER_SPEC) {}
 
@@ -209,9 +225,11 @@ export class RcsFlight implements Craft {
       // Rate controller: accelerate toward the target rate, saturating at the jets' authority.
       const k = 5;
       let pitchRate = pitch * s.maxRate.x * fine;
+      if (!this.rollDial && roll === 0) this.rollHold = 0;
+      if (!this.rollDial && roll !== 0) this.rollHold = roll * s.maxRate.x * 0.8 * fine;
       if (this.levelHold) {
         // Local vertical in the body frame: its z part is the pitch error, x the roll error.
-        const upB = this.tmpV.copy(this.position).normalize().applyQuaternion(this.invQ.copy(this.quaternion).invert());
+        const upB = this.upDir(this.tmpV).applyQuaternion(this.invQ.copy(this.quaternion).invert());
         if (Math.abs(pitch) < 0.05) pitchRate = clamp(upB.z * 1.1, s.maxRate.x);
         if (roll === 0) this.rollHold = clamp(-upB.x * 1.1, 0.3);
       }
@@ -255,7 +273,8 @@ export class RcsFlight implements Craft {
     this.hovering = false;
     this.sinkTarget = 0;
     if (this.gravity && (this.sas === "rate" || this.braking) && (lift === 0 || this.precision) && !this.locked) {
-      const up = this.tmpV2.copy(this.position).normalize();
+      const up = this.upDir(this.tmpV2);
+      const refUp = this.reference ? this.reference(this.refV).dot(up) : 0;
       const g = this.gravity(this.position, this.tmpV).length();
       // Fine control: Space / C ask for a vertical speed, not a thrust. Down scales with height
       // (12 % of the radar altitude a second, 0.5–5 m/s), so holding C lands you softly.
@@ -263,7 +282,7 @@ export class RcsFlight implements Craft {
       if (this.precision && lift > 0) vT = 1.2;
       if (this.precision && lift < 0) vT = -Math.max(0.5, Math.min(5, (this.altitude?.() ?? 40) * 0.12));
       this.sinkTarget = -vT;
-      const want = up.multiplyScalar(g + (vT - this.velocity.dot(up)) * 1.6); // world accel along the vertical
+      const want = up.multiplyScalar(g + (vT - (this.velocity.dot(up) - refUp)) * 1.6); // world accel along the vertical
       want.applyQuaternion(this.invQ.copy(this.quaternion).invert()); // → body frame; the hover jets push +y
       lin.y = clamp(want.y / (want.y > 0 ? s.rcsUp : s.rcsDown), 1);
       this.hovering = true;
