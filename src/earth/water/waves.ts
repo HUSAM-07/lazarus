@@ -1,27 +1,28 @@
 import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, RedFormat, Vector4 } from "three";
 import { EARTH, inland } from "../layout";
+import { marsh } from "../terrain/place";
 import type { HeightField } from "../types";
 
 /**
  * The swell: the waves big enough to be real geometry, and to lift a floating
  * ship. Seven deep-water waves (ω = √(g·k)) running up the coast from the
- * south-south-west, each a sharpened sine: e^(s·(cos θ − 1)) gives peaked
+ * south-south-east, off the open Atlantic, each a sharpened sine: e^(s·(cos θ − 1)) gives peaked
  * crests and flat troughs without Gerstner's sideways motion, so the height at
  * a point is one direct sum: the same in the shader and here. No iteration.
  *
- * Significant height ≈ 1.1 m in the open sea; behind the headland and in the
- * bay the shelter map takes most of it away; the last 5 m of depth, the rest.
+ * Significant height ≈ 1.1 m in the open sea; inside the Narrows and in
+ * Jamaica Bay the shelter map takes most of it away; the last 5 m of depth, the rest.
  */
 const G = EARTH.g;
 /** Wavelength (m), height above the mean (m), heading (degrees from north towards east), phase. */
 const SWELL: readonly [number, number, number, number][] = [
-  [212, 0.42, 14, 0.3],
-  [171, 0.38, 27, 2.1],
-  [118, 0.27, 4, 4.4],
-  [83, 0.2, 38, 1.2],
-  [54, 0.13, 21, 5.6],
-  [35, 0.085, 52, 3.3],
-  [22, 0.05, -8, 0.9],
+  [212, 0.42, -24, 0.3],
+  [171, 0.38, -11, 2.1],
+  [118, 0.27, -34, 4.4],
+  [83, 0.2, 0, 1.2],
+  [54, 0.13, -17, 5.6],
+  [35, 0.085, 14, 3.3],
+  [22, 0.05, -46, 0.9],
 ];
 export const SWELL_COUNT = SWELL.length;
 /** How peaked the crests are, and the mean of e^(s·(cos θ − 1)), so the sea stays at y = 0. */
@@ -53,12 +54,12 @@ export async function bakeShelter(height: HeightField, breathe: () => Promise<vo
       let open = 0;
       if (inland(x, z) < 350)
         for (let d = -2; d <= 2; d++) {
-          const a = 0.35 + d * 0.42, dx = -Math.sin(a), dz = Math.cos(a);
+          const a = -0.31 + d * 0.42, dx = -Math.sin(a), dz = Math.cos(a);
           let clear = 1;
           for (let s = 500; s < 9000 && clear > 0; s *= 1.45) clear = Math.min(clear, Math.max(0, 1 - Math.max(0, inland(x + dx * s, z + dz * s)) / 200));
           open += clear * (d === 0 ? 0.32 : 0.17);
         }
-      shelter[j * N + i] = 0.12 + 0.88 * open;
+      shelter[j * N + i] = 0.12 + 0.88 * open * (1 - 0.9 * marsh(x, z));
     }
     await breathe();
   }

@@ -1,8 +1,8 @@
 import { RIVER } from "../layout";
 
 /**
- * The Halden's water surface (m above the sea) at each point of `RIVER`: tidal through the city, then climbing
- * to 300 m at the head of the valley. THE RULE: at the centre line's nearest point the water stands at
+ * The mountain river's water surface (m above the sea) at each point of `RIVER`: level with the Hudson where it
+ * joins it, then climbing to the head of its valley. THE RULE: at the centre line's nearest point the water stands at
  * `riverLevel(x, z)`; the ground is lower than that where riverDistance < 0 (a bed 1.5–7 m down) and higher
  * everywhere else within reach (banks +1 m by 8 m out). So the water agent can draw a ribbon a little wider
  * than the river at riverLevel and let the banks trim it.

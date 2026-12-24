@@ -126,7 +126,7 @@ void main() {
   sunPh.x = min(sunPh.x, 0.62);
   // Radiance from the upper and lower half of the sky (irradiance / π), the upper leaning to the zenith's blue: shade
   // on a tower faces that more than the pale horizon, and blue shade is what makes the lit side gold.
-  vec3 above = mix(eAmbient(vec3(0.0, 1.0, 0.0)) * 0.318, eSky(vec3(0.0, 1.0, 0.0)), 0.6), below = eAmbient(vec3(0.0, -1.0, 0.0)) * 0.318;
+  vec3 above = mix(eAmbientRaw(vec3(0.0, 1.0, 0.0)) * 0.318, eSky(vec3(0.0, 1.0, 0.0)), 0.6), below = eAmbientRaw(vec3(0.0, -1.0, 0.0)) * 0.318;
   vec3 cool = above / max(dot(above, vec3(0.3, 0.6, 0.1)), 1e-3);
   vec3 col = vec3(0.0);
   float T = 1.0, dSum = 0.0, wSum = 0.0, front = -1.0;

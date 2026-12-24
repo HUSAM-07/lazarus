@@ -95,6 +95,7 @@ export class Menus {
     this.current = screen;
     for (const s of SCREENS) $(s).classList.toggle("hidden", s !== screen);
     if (screen === "missions") this.renderMissions();
+    if (screen) $(screen).scrollTop = 0;
     if (screen) {
       // Move keyboard focus into the new screen (after it becomes visible).
       requestAnimationFrame(() => $(screen).querySelector<HTMLElement>("button:not(:disabled), input")?.focus({ preventScroll: true }));

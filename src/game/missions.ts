@@ -15,7 +15,7 @@ import { ApproachBase, Egress, Ingress, LandOnBase, PlantFlag } from "./expediti
 import { ClearanceHold, CorridorHold, HardDock, ReachHarbor, type HarborDock } from "./harborDock";
 import type { Aboard } from "../station/aboard";
 import { harborWorkday } from "../station/mission";
-import { EnterAir, LandHome, ReachField, type EarthStatus } from "./homecoming";
+import { DriveToSquare, EnterAir, FindCar, LandHome, ReachField, StepOut, type EarthStatus } from "./homecoming";
 
 /**
  * The campaign, as data. Each mission is a briefing plus a `build` function
@@ -49,6 +49,8 @@ export interface Spawn {
   gear?: boolean;
   /** Start hard-docked at Harbor (position and attitude come from the port). */
   docked?: boolean;
+  /** Start standing on the pad at Idlewild (position and attitude come from the pad). */
+  home?: boolean;
 }
 
 export interface MissionDef {
@@ -63,6 +65,8 @@ export interface MissionDef {
   combat: boolean;
   /** Playable from the start, whatever has been completed. */
   open?: boolean;
+  /** Flown on the Earth: start building it while the briefing is read. */
+  earth?: boolean;
   /** Which ship flies it: the Lazarus (default) or the Ranger lander. */
   vehicle?: "lazarus" | "ranger";
   build(env: MissionEnv): { stages: Stage[]; spawn: Spawn };
@@ -376,7 +380,7 @@ export const MISSIONS: MissionDef[] = [
       "Restore Destiny's power",
       "Bring CO₂ under 4 mmHg",
       "Find and isolate the leak",
-      "Photograph the Earth from the Cupola",
+      "Photograph the broken Moon from the Cupola",
       "Back to the Lazarus",
     ],
     par: 600,
@@ -392,11 +396,12 @@ export const MISSIONS: MissionDef[] = [
   {
     id: "m10",
     open: true,
+    earth: true,
     code: "M-10",
     title: "Homecoming",
     brief:
-      "Take her down. The air catches at thirty kilometres and Mach 5: keep the belly to it and let it do the braking. Under the clouds is Port Halden, a city between the mountains and the sea. Real gravity from here on. Bank to turn, watch your speed, and set down at Halden Field.",
-    objectives: ["Enter the atmosphere", "Slow down and find Halden Field", "Land on the pad or the runway"],
+      "Take her down. The air catches at thirty kilometres and Mach 5: keep the belly to it and let it do the braking. Under the clouds is New York: up the harbour past Liberty, Manhattan ahead, and Idlewild Field on the bay to the right. Real gravity from here on. Point where you want to go, watch your speed, and set down at Idlewild.",
+    objectives: ["Enter the atmosphere", "Slow down and find Idlewild Field", "Land on the pad or the runway"],
     par: 330,
     combat: false,
     build(env) {
@@ -410,6 +415,22 @@ export const MISSIONS: MissionDef[] = [
         stages: [new EnterAir(env.earth!), new ReachField(env.earth!), new LandHome(env.earth!)],
         spawn: { position, lookAt: WORLD.earthPosition.clone(), velocity: out.clone().multiplyScalar(-620) },
       };
+    },
+  },
+  {
+    id: "m11",
+    open: true,
+    earth: true,
+    code: "M-11",
+    title: "City Lights",
+    brief:
+      "You're home. She's on the pad at Idlewild, her engines ticking as they cool. Leave the suit in the seat, walk down the ramp and across to the hangar: your car is where you left it. Out of the west door, along the expressway, over the Queensboro Bridge, and into Manhattan. Times Square is waiting.",
+    objectives: ["Step out of the ship", "Take the car from the hangar", "Drive to Times Square"],
+    par: 540,
+    combat: false,
+    build(env) {
+      const position = WORLD.earthPosition.clone().addScaledVector(env.earth!.landing, WORLD.earthRadius + 14000);
+      return { stages: [new StepOut(env.earth!), new FindCar(env.earth!), new DriveToSquare(env.earth!)], spawn: { position, lookAt: WORLD.earthPosition.clone(), home: true } };
     },
   },
 ];

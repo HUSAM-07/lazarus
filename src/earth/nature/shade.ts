@@ -4,7 +4,7 @@
  * Needs EARTH_LIGHT_GLSL (for the uniforms) first.
  */
 export const LEAF_GLSL = /* glsl */ `
-// The sun is 18° up, so in closed forest only the crowns' tops catch it: neighbours shade all below.
+// The sun is 20° up, so in closed forest only the crowns' tops catch it: neighbours shade all below.
 float canopySun(float up, float density) { return mix(1.0, 0.12 + 0.88 * smoothstep(0.18, 0.88, up), clamp(density * 1.25, 0.0, 1.0)); }
 float canopySky(float up, float density) { return mix(1.0, 0.6 + 0.4 * smoothstep(0.0, 0.8, up), clamp(density * 1.2, 0.0, 1.0)); }
 // n: crown normal; v: towards the eye; sun: the sunlight that arrives; sky: how much of that is open; leaf: 1 leaf, 0 bark.
@@ -20,13 +20,26 @@ vec3 leafLight(vec3 albedo, vec3 n, vec3 v, vec3 sun, float sky, float leaf) {
 }
 // Same noise pattern for the model fading out and the one fading in: every pixel belongs to exactly one of them.
 float ditherAt(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
-// Colour of a tree among others: some darker, some bluer, one broadleaf in thirty turning (turns: 1 for its leaves).
-vec3 treeTint(vec3 albedo, float tint, float turns) {
+// Colour of a tree among others. Broadleaf ones (turns: 1 for their leaves) as New York has them in the first week of
+// November: two in five still green, then gold (honey locust, hickory), orange and russet (oak, elm), one in twelve maple red.
+// As two factors: tinted = albedo × own + brightness(albedo) × grey. leafLight() is linear in its albedo as well, so a tree near by
+// has both worked out in its vertices (leaves are a metre or two wide) and a pixel is left with two multiplications: 3 ms in a wood.
+void treeTints(float tint, float turns, out vec3 own, out vec3 grey) {
   float t = fract(tint * 7.31);
-  albedo *= 0.78 + 0.44 * tint;
-  albedo *= mix(vec3(0.86, 0.98, 1.1), vec3(1.1, 1.0, 0.9), t);
-  return mix(albedo, albedo * vec3(1.75, 1.12, 0.7), turns * smoothstep(0.95, 1.0, t));
+  own = (0.78 + 0.44 * tint) * mix(vec3(0.86, 0.98, 1.1), vec3(1.25, 1.02, 0.8), t);
+  grey = vec3(0.0);
+  if (turns <= 0.0 || t < 0.38) return;
+  own *= 1.0 - turns;
+  grey = turns * (0.8 + 0.4 * tint) * (t < 0.60 ? vec3(2.00, 1.50, 0.46) : t < 0.76 ? vec3(1.85, 1.10, 0.42) : t < 0.92 ? vec3(1.42, 0.98, 0.56) : vec3(1.45, 0.60, 0.38));
 }
+float leafGrey(vec3 albedo) { return dot(albedo, vec3(0.2, 0.7, 0.1)); }
+vec3 treeTint(vec3 albedo, float tint, float turns) {
+  vec3 own, grey;
+  treeTints(tint, turns, own, grey);
+  return albedo * own + leafGrey(albedo) * grey;
+}
+// What they average to, far away.
+vec3 treeMean(vec3 albedo, float turns) { return mix(albedo, dot(albedo, vec3(0.2, 0.7, 0.1)) * vec3(1.55, 1.12, 0.36), turns); }
 `;
 
 /** Wind: a slow lean with travelling gusts, and a flutter of single boughs. Offset (m) of a point that sways `amount`. */

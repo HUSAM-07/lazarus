@@ -128,7 +128,11 @@ export function harborWorkday(a: Aboard, ev: StageEvents): Stage[] {
         fail: (x) => (x.systems.atm.get(x.cell ?? "nod1")!.P < 70 ? "Cabin pressure too low: the crew had to abandon Harbor." : null),
       },
     ],
-    ["Photograph the Earth from the Cupola", "Photo downlinked", { check: (x) => x.did.has("photo:cup"), target: "cupola" }],
+    [
+      "Photograph the broken Moon from the Cupola",
+      "Photo downlinked",
+      { check: (x) => x.did.has("photo:moon"), target: "cupola", status: (x) => (x.cell === "cup" ? "Find the Moon in a side window" : "") },
+    ],
     ["Back to the Lazarus (F at the IDA hatch)", "Back in the seat", { check: (x) => x.did.has("egress"), target: "ida" }],
   ];
   a.procedure = () => stages.map(([text], i) => ({ text, done: (built[i]?.done ?? false) }));

@@ -35,7 +35,6 @@ const LOW: Ring[] = [
 const CEILING = 60;
 
 const f1 = (v: number) => v.toFixed(1);
-const RW = FIELD.runway;
 const VERTEX = /* glsl */ `
 ${EARTH_CURVE_GLSL}
 ${EARTH_LIGHT_GLSL}
@@ -47,19 +46,6 @@ ${LEAF_GLSL}
 attribute vec2 iCell;
 uniform vec2 uGrow; // 0..1 by height above the ground; metres a pixel covers at 1 m
 varying vec3 vColor;
-float box(vec2 p, vec2 a, vec2 b) { vec2 d = max(a - p, p - b); return max(d.x, d.y); }
-// Metres to the nearest paving at Halden Field (negative on it).
-float paving(vec2 p) {
-  float d = box(p, vec2(${f1(RW.x0 - 70)}, ${f1(RW.z - RW.width / 2 - 9)}), vec2(${f1(RW.x1 + 70)}, ${f1(RW.z + RW.width / 2 + 9)}));
-  d = min(d, box(p, vec2(${f1(RW.x0 - 10)}, -890.0), vec2(${f1(RW.x1 + 10)}, -854.0)));
-  d = min(d, box(p, vec2(-4420.0, -860.0), vec2(-3380.0, -500.0)));
-  d = min(d, length(p - vec2(${f1(FIELD.pad.x)}, ${f1(FIELD.pad.z)})) - ${f1(FIELD.pad.radius + 8)});
-  if (p.y > ${f1(RW.z)} && p.y < -860.0) {
-    vec4 l = abs(p.x - vec4(-6150.0, -5250.0, -4300.0, -3700.0)) - 22.0;
-    d = min(d, min(min(l.x, l.y), min(min(l.z, l.w), abs(p.x + 3250.0) - 22.0)));
-  }
-  return d;
-}
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   int v = gl_VertexID % VERTS, b = (gl_VertexID / VERTS) % BLADES, c = gl_VertexID / (VERTS * BLADES);
@@ -74,21 +60,26 @@ void main() {
   float patchy = 0.5 + 0.5 * tNoise(p / 9.0).x, wide = 0.5 + 0.5 * tNoise(p / 61.0 + 9.0).x;
   bool field = abs(p.x - ${f1(FIELD.center.x)}) < ${f1(FIELD.half.x + 60)} && abs(p.y - ${f1(FIELD.center.z)}) < ${f1(FIELD.half.z + 60)};
   if (q.y > cover.y * (field ? 1.0 : (0.55 + 0.75 * patchy) * (1.0 - 0.5 * cover.x))) return;
-  if (field && paving(p) < 0.4 + q.x) return;
+  if (pavedAt(p) > 0.02) return;
 
   uvec2 e = pcg2d(h + uvec2(uint(b), 17u));
   vec2 r = halves(e.x), s = halves(e.y);
   p += (r - 0.5) * (EDGE / float(SIDE)) * 1.3;
   vec3 land = tSpline(tInner, p, 32768.0);
   float y = land.x + tCrag(p, land.yz, 0.0).x;
-  if (y < 1.6) return;
+  float salt = tMarsh(p);
+  if (y < 1.6 - 1.1 * salt) return;
   // The ground's own colour here, crops and all: blades stand up out of it without a seam.
   vec4 turf = tTurf(p, y, land.yz, textureLod(tInnerMask, p / 32768.0 + 0.5, 0.0));
   if (s.x * 0.8 > turf.a) return;
   float tall = (field ? 0.13 + 0.05 * wide : mix(0.16, 0.52, wide * 0.6 + patchy * 0.4)) * (0.6 + 0.7 * s.x) * size;
+  vec2 k = tParkUv(p);
+  if (tInPark(k)) tall = mix(0.24, 0.07, smoothstep(0.5, 0.9, textureLod(tPark, k, 0.0).b)) * (0.6 + 0.7 * s.x) * size; // mown
+  tall *= 1.0 + 1.6 * salt; // cordgrass stands to the knee
   // Shade under trees: short and thin.
   tall *= 1.0 - 0.5 * cover.x;
-  bool flower = VERTS == 5 && b == 0 && !field && cover.x < 0.12 && s.y > 0.985 - 0.5 * smoothstep(0.62, 0.85, 0.5 + 0.5 * tNoise(p / 23.0 + 40.0).x);
+  // November: no flowers, but fallen leaves, thick under the trees and blown about in the open.
+  bool flower = VERTS == 5 && b < 2 && !field && s.y > 0.992 - 0.55 * smoothstep(0.03, 0.5, cover.x) - 0.10 * smoothstep(0.6, 0.9, patchy);
 
   float t = VERTS == 5 ? float(v / 2) * 0.5 : v == 2 ? 1.0 : 0.0;
   float edge = t == 1.0 ? 0.0 : float(v % 2) * 2.0 - 1.0;
@@ -96,8 +87,8 @@ void main() {
   vec2 along = vec2(cos(angle), sin(angle)), lean = vec2(-along.y, along.x);
   float eye = distance(cameraPosition, vec3(p.x, y, p.y));
   float width = max((field ? 0.0045 : 0.007) * (1.0 - 0.45 * t), eye * uGrow.y * 0.55);
-  // A flower is only its head: the stem is thinner than anything here can draw.
-  if (flower) { tall = tall * 1.1 + 0.06; width = t == 0.5 ? 0.02 : 0.004; t = 1.0 - 0.045 / tall * (2.0 - 2.0 * t); }
+  // A leaf lies on the grass: wide in the middle, hardly off the ground.
+  if (flower) { tall = 0.035 + 0.03 * s.x; width = t == 0.5 ? 0.034 : 0.005; }
   float gust = 0.5 + 0.5 * sin(dot(p, vec2(0.21, -0.34)) - eTime * 2.1) * sin(dot(p, vec2(-0.07, -0.11)) - eTime * 0.9);
   vec2 bend = lean * (0.25 + 0.5 * s.x) + vec2(0.5, -0.866) * (0.15 + 0.55 * gust) + 0.06 * sin(eTime * (5.0 + 3.0 * r.y) + r.x * 30.0);
   vec3 wp = vec3(p.x, y - 0.015, p.y);
@@ -107,7 +98,7 @@ void main() {
   // Lit in the vertices: a blade is a few pixels wide. Its light is the meadow's, turned a little its own way.
   vec3 n = normalize(vec3(lean.x * 0.35, 1.0, lean.y * 0.35));
   vec3 albedo = turf.rgb * (0.8 + 0.45 * s.x) * vec3(0.95, 1.08, 0.9);
-  if (flower) albedo = s.x < 0.4 ? vec3(0.52, 0.5, 0.46) : s.x < 0.7 ? vec3(0.55, 0.35, 0.04) : vec3(0.34, 0.18, 0.5);
+  if (flower) albedo = s.x < 0.4 ? vec3(0.27, 0.180, 0.045) : s.x < 0.75 ? vec3(0.17, 0.090, 0.036) : vec3(0.115, 0.078, 0.046);
   float open = mix(0.45, 1.12, t);
   vec3 view = normalize(cameraPosition - wp);
   vec3 sun = eSunAt(y) * eSun(vec3(p.x, y + 0.4, p.y)) * canopySun(0.12, cover.x) * mix(0.55, 1.1, t);

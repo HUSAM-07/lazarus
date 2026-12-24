@@ -20,6 +20,8 @@ import {
   type Object3D,
 } from "three";
 import type { Input } from "../engine/input";
+import { strideAt } from "../person/gait";
+import type { Person, PersonPose } from "../person";
 import type { Suit } from "./suit";
 
 /**
@@ -118,6 +120,10 @@ export class Astronaut {
   private tmp = new Vector3();
   private tmp2 = new Vector3();
   private m = new Matrix4();
+  /** Out of the space suit: he moves himself (src/person); we only say how fast and which way. */
+  private person: Person | null = null;
+  private asked: PersonPose = { mode: "idle", speed: 0, phase: 0, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
+  private wasFacing = new Vector3();
 
   constructor(
     readonly suit: Suit,
@@ -125,7 +131,12 @@ export class Astronaut {
     private events: EvaEvents,
     /** Gravity, speeds and grip: the Moon's unless told otherwise. */
     private k: Gait = EVA,
-  ) {}
+  ) {
+    if (!("pose" in suit)) return;
+    this.person = suit as Person;
+    const p = new Vector3();
+    this.person.setGround((x, z) => this.world.groundRadius(p.set(x, 0.3, z).applyMatrix4(suit.root.matrix), this.k.stepUp) - this.position.length());
+  }
 
   /** Stand at a world point facing `toward` (projected flat). */
   place(at: Vector3, toward: Vector3) {
@@ -249,7 +260,8 @@ export class Astronaut {
     // Footfalls: one each half gait cycle on the ground.
     const stride = this.gait === "lope" ? 1.7 : 0.95 + Math.max(0, speed - 1.7) * 0.42; // a run lengthens the step
     const before = Math.floor(this.phase / Math.PI);
-    if (this.onGround) this.phase += (speed / stride) * Math.PI * 2 * dt;
+    if (this.person) this.phase += ((vH.dot(this.facing) < -0.3 * speed ? -speed : speed) / strideAt(speed)) * Math.PI * 2 * (this.onGround ? dt : 0);
+    else if (this.onGround) this.phase += (speed / stride) * Math.PI * 2 * dt;
     if (this.gait === "walk" && Math.floor(this.phase / Math.PI) !== before) {
       this.events.footstep(0.45 + speed * 0.3, this.position);
       this.lastStep = 0;
@@ -268,7 +280,21 @@ export class Astronaut {
     this.lastVH.copy(vH);
     this.orient(up);
     this.secondary(dt, up);
-    this.pose(speed, time);
+    if (this.person) this.poseLive(this.person, speed, dt);
+    else this.pose(speed, time);
+  }
+
+  private poseLive(person: Person, speed: number, dt: number) {
+    const a = this.asked, up = this.up, angle = (from: Vector3, to: Vector3) => Math.atan2(this.tmp.crossVectors(from, to).dot(up), from.dot(to));
+    a.mode = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 2.2 ? "run" : "walk";
+    a.speed = speed;
+    a.phase = this.phase;
+    a.turn = dt > 0 ? angle(this.wasFacing, this.facing) / dt : 0;
+    this.wasFacing.copy(this.facing);
+    a.look.yaw = this.firstPerson ? 0 : angle(this.facing, this.camHeading);
+    // Looking back at the camera would mean an owl's neck: past a right angle he looks ahead.
+    if (Math.abs(a.look.yaw) > 1.9) a.look.yaw = 0;
+    person.pose(a, dt);
   }
 
   /** Push out of vertical cylinders (ship legs, props). */

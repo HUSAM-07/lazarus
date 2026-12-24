@@ -1,7 +1,8 @@
 import { ShaderMaterial, type IUniform, type Texture } from "three";
+import { GRID } from "../layout";
 import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "../light";
 import { DETAIL } from "./detail";
-import { HEIGHT_GLSL, INNER, NOISE_GLSL, OUTER, TURF_GLSL } from "./glsl";
+import { HEIGHT_GLSL, INNER, NOISE_GLSL, OUTER, SLOPE_GLSL, TURF_GLSL } from "./glsl";
 import { MORPH_FROM } from "./mesh";
 
 /**
@@ -63,6 +64,7 @@ uniform sampler2DArray tDetail;
 ${EARTH_LIGHT_GLSL}
 ${NOISE_GLSL}
 ${TURF_GLSL}
+${SLOPE_GLSL}
 // Tiling detail without the tiles: two copies, one turned and of another size, taking turns by slow noise. k: whose turn.
 vec4 det(float layer, vec2 uv, float k) {
   vec4 a = texture(tDetail, vec3(uv, layer));
@@ -98,10 +100,10 @@ void main() {
   vec2 dx = dFdx(p), dy = dFdy(p);
   float far = smoothstep(15800.0, 16300.0, max(abs(p.x), abs(p.y))), px = sqrt(length(dx) * length(dy));
   // Reads outside any branch, so the GPU works out the mip level itself (explicit gradients cost it about double).
-  vec2 s = texture(tInnerSlope, p / ${INNER} + 0.5).xy;
+  vec2 s = tUnslope(texture(tInnerSlope, p / ${INNER} + 0.5).xy);
   vec4 mask = texture(tInnerMask, p / ${INNER} + 0.5);
   if (far > 0.0) {
-    s = mix(s, textureGrad(tOuterSlope, p / ${OUTER} + 0.5, dx / ${OUTER}, dy / ${OUTER}).xy, far);
+    s = mix(s, tUnslope(textureGrad(tOuterSlope, p / ${OUTER} + 0.5, dx / ${OUTER}, dy / ${OUTER}).xy), far);
     mask = mix(mask, textureGrad(tOuterMask, p / ${OUTER} + 0.5, dx / ${OUTER}, dy / ${OUTER}), far);
   }
   vec4 n1 = texture(tGrain, p / T_N1) - 0.5;
@@ -114,16 +116,27 @@ void main() {
   TTurf u = tTurfAt(p, h, s, mask, n1, n2, px);
   float nn = n2.y + 0.6 * n2.w;
   float rock = smoothstep(0.84, 1.06, steep + 0.24 * nn - 0.20 * forest + 0.26 * smoothstep(900.0, 1700.0, h + 500.0 * n1.y));
-  float scree = sat(mask.a * 1.4 + smoothstep(1350.0, 1800.0, h + 500.0 * n2.x) * smoothstep(0.35, 0.6, steep)) * (1.0 - smoothstep(0.75, 1.0, steep)) * (1.0 - forest) * smoothstep(-0.25, 0.1, nn + 0.35 * mask.a) * smoothstep(300.0, 900.0, h);
-  float facing = dot(s, vec2(-0.848, 0.53)); // + where the ground leans away from the sun: snow lies lower there
-  float line = 1560.0 + 420.0 * n1.x + 190.0 * n2.x - 170.0 * clamp(facing, -1.2, 1.2) - 420.0 * (flow - 0.35) - 260.0 * (0.8 - open);
+  float loose = mask.a * smoothstep(170.0, 230.0, h);
+  float scree = sat(loose * 1.4 + smoothstep(1350.0, 1800.0, h + 500.0 * n2.x) * smoothstep(0.35, 0.6, steep)) * (1.0 - smoothstep(0.75, 1.0, steep)) * (1.0 - forest) * smoothstep(-0.25, 0.1, nn + 0.35 * loose) * smoothstep(300.0, 900.0, h);
+  float facing = dot(s, T_SUN); // + where the ground leans away from the sun: snow lies lower there
+  float line = 1720.0 + 420.0 * n1.x + 190.0 * n2.x - 170.0 * clamp(facing, -1.2, 1.2) - 420.0 * (flow - 0.35) - 260.0 * (0.8 - open);
   float snow = smoothstep(-70.0, 110.0, h - line) * (1.0 - smoothstep(1.05, 1.5, steep + 0.5 * nn - 0.15 * smoothstep(2000.0, 2500.0, h)));
   float shore = (1.0 - smoothstep(1.3, 2.3, h + 1.6 * n2.x)) * (1.0 - smoothstep(0.35, 0.8, u.town)) * (1.0 - smoothstep(0.16, 0.30, steep + 0.1 * n2.y));
+  if (h > -0.3) shore *= 1.0 - tMarsh(p);
 
   vec3 col = u.col;
-  // Woods seen from above: mostly dark conifers, warmer where the ground is low and dry.
-  vec3 canopy = mix(vec3(0.0165, 0.0310, 0.0130), vec3(0.040, 0.050, 0.021), sat(0.25 + 1.5 * n1.y + 1.0 * n2.z - 0.5 * smoothstep(500.0, 1700.0, h)));
+  // Woods seen from above, in the first week of November: oak russet, hickory gold and some green yet; dark spruce and hemlock high up.
+  vec3 canopy = mix(vec3(0.070, 0.047, 0.020), vec3(0.092, 0.068, 0.020), sat(0.5 + 2.4 * n2.w));
+  canopy = mix(canopy, vec3(0.044, 0.050, 0.020), sat(0.45 + 1.6 * n2.z + 0.9 * n1.y));
+  canopy = mix(canopy, vec3(0.0175, 0.0290, 0.0140), sat(0.16 + 1.1 * n1.w + 0.8 * n2.y + 0.75 * smoothstep(420.0, 1250.0, h)));
   float wood = smoothstep(0.30, 0.55, forest + 0.35 * n2.w + 0.12 * n2.y);
+  // Trees thin out with distance (nature/forest.ts) and the ground has to stand in for them: a crown covers three of their 7 m
+  // squares, so even open woodland hides half the grass. Seen from the sun's side it shows its lit flanks, not its flat top.
+  float gone = smoothstep(450.0, 2400.0, dist);
+  if (gone > 0.0) {
+    wood = max(wood, gone * (1.0 - exp(-3.0 * max(forest * (1.0 + 1.5 * n2.w + 1.1 * n2.x) - 0.03, 0.0))));
+    canopy *= (1.0 + 0.9 * gone * n2.x + 0.6 * gone * n1.x) * (1.0 + gone * (0.45 + 0.85 * sat(0.5 - 0.5 * dot(normalize(p - cameraPosition.xz), T_SUN))));
+  }
   wood = max(wood, 0.9 * u.hedge); // hedges are made of the same trees
   // Rock: cold and warm grey by formation; tilted beds show only where the formation has them; dark streaks where water runs.
   vec3 stone = vec3(0.0);
@@ -133,13 +146,19 @@ void main() {
     beds *= smoothstep(-0.1, 0.25, n1.y);
     stone = mix(vec3(0.105, 0.107, 0.112), vec3(0.190, 0.172, 0.150), sat(0.45 + 1.0 * beds + 1.5 * n1.w)) * (1.0 + 0.8 * beds + 0.6 * n2.x + 0.4 * n2.w);
     stone = mix(stone, stone * vec3(0.62, 0.66, 0.60), smoothstep(0.35, 0.75, flow + 0.6 * n2.z) * 0.8);
+    // Low cliffs here are the Palisades: rust-brown diabase, split into columns 2 to 20 m wide from brow to scree.
+    float low = 1.0 - smoothstep(130.0, 200.0, h);
+    if (low > 0.0) {
+      float u1 = dot(p, vec2(${GRID.sin.toFixed(4)}, ${(-GRID.cos).toFixed(4)}));
+      float cols = 0.9 * tNoise(vec2(u1 / 17.0, h / 160.0)).x + (tNoise(vec2(u1 / 5.5, h / 70.0 + 9.0)).x) * (1.0 - smoothstep(1.5, 5.0, px)) + 0.6 * tNoise(vec2(u1 / 1.9, h / 24.0)).x * (1.0 - smoothstep(0.5, 1.7, px));
+      float gaps = smoothstep(-0.1, -0.7, cols);
+      stone = mix(stone, mix(vec3(0.138, 0.108, 0.088), vec3(0.188, 0.166, 0.146), sat(0.5 + 1.2 * n2.w + 0.6 * cols)) * (1.0 + 0.45 * cols) * (1.0 - 0.6 * gaps), low);
+    }
   }
   vec3 rubble = vec3(0.225, 0.208, 0.188) * (1.0 + 0.8 * n2.w + 0.5 * n1.w);
   vec3 sand = vec3(0.0);
   if (shore > 0.01 || h < 0.0) {
     sand = mix(vec3(0.360, 0.292, 0.190), vec3(0.150, 0.142, 0.128), smoothstep(-0.05, 0.15, n1.w + 0.5 * n2.z));
-    // The headland and the islands meet the sea in dark rock, with a beach here and there.
-    sand = mix(sand, vec3(0.062, 0.062, 0.056) * (1.0 + 1.2 * n2.w), smoothstep(1500.0, 2300.0, p.y) * (1.0 - far) * smoothstep(0.16, 0.06, n2.x + 0.5 * n1.y));
   }
 
   // Close up: each surface's own grain. Slopes from the array are per tile, height too.
@@ -250,6 +269,7 @@ export interface TerrainTextures {
   outerMask: Texture;
   detail: Texture;
   noise: Texture;
+  park: Texture;
 }
 
 export function terrainMaterial(t: TerrainTextures, low: boolean): ShaderMaterial {
@@ -257,7 +277,7 @@ export function terrainMaterial(t: TerrainTextures, low: boolean): ShaderMateria
     ...(earthUniforms as Record<string, IUniform>),
     uClear: { value: 0 },
     tInner: { value: t.inner }, tOuter: { value: t.outer }, tInnerSlope: { value: t.innerSlope }, tOuterSlope: { value: t.outerSlope },
-    tInnerMask: { value: t.innerMask }, tOuterMask: { value: t.outerMask }, tDetail: { value: t.detail }, tGrain: { value: t.noise },
+    tInnerMask: { value: t.innerMask }, tOuterMask: { value: t.outerMask }, tDetail: { value: t.detail }, tGrain: { value: t.noise }, tPark: { value: t.park },
   };
   return new ShaderMaterial({ name: "earth-terrain", vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: low ? { LOW: "" } : {} });
 }

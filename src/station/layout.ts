@@ -82,7 +82,7 @@ export const CELLS: CellDef[] = [
     name: "PMA-2 / IDA",
     code: "PMA2",
     volume: 9,
-    runs: [{ axis: "z", a0: 20.65, a1: 23.0, s0: 0, t0: 0, w: 0.62, h: 0.62, style: "tunnel", segs: [S(2.35)], end1: "ida" }],
+    runs: [{ axis: "z", a0: 20.65, a1: 22.86, s0: 0, t0: 0, w: 0.62, h: 0.62, style: "tunnel", segs: [S(2.35)], end1: "ida" }],
   },
   {
     id: "nod2",
@@ -218,7 +218,7 @@ export const CELLS: CellDef[] = [
     name: "PMA-1",
     code: "PMA1",
     volume: 7,
-    runs: [{ axis: "z", a0: -4.6, a1: -3.0, s0: 0, t0: 0, w: 0.62, h: 0.62, style: "tunnel", segs: [S(1.6)] }],
+    runs: [{ axis: "z", a0: -4.6, a1: -3.0, s0: 0, t0: 0, w: 0.5, h: 0.5, style: "tunnel", segs: [S(1.6)] }],
   },
   {
     id: "fgb",
@@ -248,7 +248,7 @@ export const CELLS: CellDef[] = [
     volume: 89,
     runs: [
       // Aft transfer chamber, to the docked Progress.
-      { axis: "z", a0: -31.8, a1: -30.4, s0: 0, t0: 0, w: 0.65, h: 0.65, style: "tunnel", end0: "sm-aft", segs: [S(1.4)] },
+      { axis: "z", a0: -31.8, a1: -30.4, s0: 0, t0: 0, w: 0.55, h: 0.55, style: "tunnel", end0: "sm-aft", segs: [S(1.4)] },
       // Large-diameter working compartment: cabins, the table, the toilet, the floor windows.
       {
         axis: "z", a0: -30.4, a1: -26, s0: 0, t0: -0.1, w: 1.35, h: 1.2, style: "rs",
@@ -278,10 +278,10 @@ export const HATCHES: HatchDef[] = [
   { id: "n1-aft", a: "nod1", b: "pma1", label: "Unity aft", at: [0, 0, -2.25], axis: "z", swing: 1, half: 0.55, style: "us", closable: true, passage: [[-0.5, -0.5, -3.6], [0.5, 0.5, -1.65]] },
   { id: "fgb-fwd", a: "fgb", b: "pma1", label: "Zarya forward", at: [0, 0, -5.4], axis: "z", swing: -1, half: 0.45, style: "rs", closable: true, passage: [[-0.45, -0.45, -6.0], [0.45, 0.45, -4.0]] },
   { id: "sm-fwd", a: "sm", b: "fgb", label: "Zvezda forward", at: [0, 0, -18.0], axis: "z", swing: -1, half: 0.45, style: "rs", closable: true, passage: [[-0.45, -0.45, -18.6], [0.45, 0.45, -16.6]] },
-  { id: "n1-n3", a: "nod1", b: "nod3", label: "Unity port", at: [-1.05, 0, 0], axis: "x", swing: -1, half: 0.55, style: "us", closable: true, passage: [[-3.55, -0.55, -0.55], [-0.45, 0.55, 0.55]] },
-  { id: "n1-al", a: "nod1", b: "airlk", label: "Unity starboard", at: [1.05, 0, 0], axis: "x", swing: 1, half: 0.55, style: "us", closable: true, passage: [[0.45, -0.55, -0.55], [3.55, 0.55, 0.55]] },
-  { id: "n2-col", a: "nod2", b: "col", label: "Harmony port", at: [-1.05, 0, 16.5], axis: "x", swing: -1, half: 0.55, style: "us", closable: true, passage: [[-3.55, -0.55, 15.95], [-0.45, 0.55, 17.05]] },
-  { id: "n2-jpm", a: "nod2", b: "jpm", label: "Harmony starboard", at: [1.05, 0, 16.5], axis: "x", swing: 1, half: 0.55, style: "us", closable: true, passage: [[0.45, -0.55, 15.95], [3.55, 0.55, 17.05]] },
+  { id: "n1-n3", a: "nod1", b: "nod3", label: "Unity port", at: [-2.95, 0, 0], axis: "x", swing: -1, half: 0.55, style: "us", closable: true, passage: [[-3.55, -0.55, -0.55], [-0.45, 0.55, 0.55]] },
+  { id: "n1-al", a: "nod1", b: "airlk", label: "Unity starboard", at: [2.95, 0, 0], axis: "x", swing: 1, half: 0.55, style: "us", closable: true, passage: [[0.45, -0.55, -0.55], [3.55, 0.55, 0.55]] },
+  { id: "n2-col", a: "nod2", b: "col", label: "Harmony port", at: [-2.95, 0, 16.5], axis: "x", swing: -1, half: 0.55, style: "us", closable: true, passage: [[-3.55, -0.55, 15.95], [-0.45, 0.55, 17.05]] },
+  { id: "n2-jpm", a: "nod2", b: "jpm", label: "Harmony starboard", at: [2.95, 0, 16.5], axis: "x", swing: 1, half: 0.55, style: "us", closable: true, passage: [[0.45, -0.55, 15.95], [3.55, 0.55, 17.05]] },
   { id: "n3-cup", a: "nod3", b: "cup", label: "Tranquility nadir", at: [-6.1, -1.05, 0], axis: "y", swing: -1, half: 0.55, style: "us", closable: true, passage: [[-6.65, -2.5, -0.55], [-5.55, -0.45, 0.55]] },
   { id: "al-cl", a: "airlk", b: "airlk", label: "Crew lock", at: [6.3, 0, 0], axis: "x", swing: 1, half: 0.45, style: "us", closable: false, passage: [[5.7, -0.45, -0.45], [6.9, 0.45, 0.45]] },
   // Closed ports: visiting vehicles and modules this interior doesn't model.
@@ -292,7 +292,7 @@ export const HATCHES: HatchDef[] = [
   { id: "n3-beam", a: "nod3", b: null, label: "BEAM", at: [-6.1, 0, -1.05], axis: "z", swing: -1, half: 0.55, style: "us", closable: false },
   { id: "n3-port", a: "nod3", b: null, label: "Port CBM · empty", at: [-9.2, 0, 0], axis: "x", swing: -1, half: 0.55, style: "us", closable: false },
   { id: "jpm-elm", a: "jpm", b: null, label: "ELM-PS", at: [5.99, 1.05, 16.5], axis: "y", swing: 1, half: 0.55, style: "us", closable: false },
-  { id: "jem-airlock", a: "jpm", b: null, label: "JEM airlock", at: [13.6, 0, 16.5], axis: "x", swing: 1, half: 0.38, style: "us", closable: false },
+  { id: "jem-airlock", a: "jpm", b: null, label: "JEM airlock", at: [13.6, -0.36, 16.5], axis: "x", swing: 1, half: 0.38, style: "us", closable: false },
   { id: "al-ev", a: "airlk", b: null, label: "EV hatch · no EVA today", at: [7.9, 0, 0], axis: "x", swing: 1, half: 0.4, style: "us", closable: false },
   { id: "fgb-nadir", a: "fgb", b: null, label: "Rassvet MRM-1", at: [0, -0.95, -7.61], axis: "y", swing: -1, half: 0.42, style: "rs", closable: false },
   { id: "sm-poisk", a: "sm", b: null, label: "Poisk MRM-2", at: [0, 1.0, -18.9], axis: "y", swing: 1, half: 0.42, style: "rs", closable: false },
@@ -345,8 +345,19 @@ export function airBoxes(): AirBox[] {
       const a = runPoint(r, r.a0, -r.w, -r.h), b = runPoint(r, r.a1, r.w, r.h);
       out.push({ min: new Vector3(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])), max: new Vector3(Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])), cell: c.id });
     }
+  // Where two runs of a module meet end to end, a body needs a box across the joint: every box keeps it a radius from its ends.
+  for (const c of CELLS)
+    for (const r of c.runs)
+      for (const q of c.runs) {
+        if (q.axis !== r.axis || q.a0 !== r.a1) continue;
+        const lo = (k: "s0" | "t0", w: "w" | "h") => Math.max(r[k] - r[w], q[k] - q[w]), hi = (k: "s0" | "t0", w: "w" | "h") => Math.min(r[k] + r[w], q[k] + q[w]);
+        const at = (u: number, x: number, y: number) => (r.axis === "z" ? new Vector3(x, y, u) : new Vector3(u, y, x));
+        out.push({ min: at(r.a1 - 0.6, lo("s0", "w"), lo("t0", "h")), max: at(r.a1 + 0.6, hi("s0", "w"), hi("t0", "h")), cell: c.id });
+      }
   const cu = CUPOLA;
-  out.push({ min: new Vector3(cu.x - 0.95, cu.bottom + 0.05, cu.z - 0.95), max: new Vector3(cu.x + 0.95, cu.top, cu.z + 0.95), cell: "cup" });
+  // Two steps, because the walls slope in towards the round window at the bottom.
+  for (const [half, y0, y1] of [[0.78, -2.35, -1.75], [0.5, -2.8, -1.75]])
+    out.push({ min: new Vector3(cu.x - half, y0, cu.z - half), max: new Vector3(cu.x + half, y1, cu.z + half), cell: "cup" });
   for (const h of HATCHES)
     if (h.passage) out.push({ min: new Vector3(...h.passage[0]), max: new Vector3(...h.passage[1]), cell: h.a, hatch: h.id });
   return out;

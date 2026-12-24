@@ -1,12 +1,16 @@
-import { Matrix4, Quaternion, Vector3, type PerspectiveCamera } from "three";
+import { Color, Matrix4, Quaternion, Vector3, type PerspectiveCamera } from "three";
 import type { Input } from "../engine/input";
-import { createSuit, type Suit } from "../eva/suit";
+import { WORLD } from "../config";
 import type { Harbor } from "../world/harbor";
 import type { Interactable } from "./build";
 import { Crew } from "./crew";
-import { Interior } from "./interior";
-import { type CellId, CELLS, HATCHES } from "./layout";
+import { OldItems, oldHolds, oldRoom } from "./hands/legacy";
+import { Interactions, type Prop } from "./interact";
+import { BUDGET, Interior } from "./interior";
+import { air, bodyLight } from "./kit/light";
+import { type CellId, type HatchDef, CELLS, HATCHES } from "./layout";
 import { StationScreens } from "./pcs";
+import { stockProps } from "./props";
 import { StationSystems } from "./systems";
 
 /**
@@ -27,7 +31,7 @@ export interface AboardEvents {
   shake?(a: number): void;
 }
 
-/** What the F key does at things that aren't screens. */
+/** What a touch does at things that aren't screens. */
 const FLAVOUR: Record<string, [string, string]> = {
   galley: ["Galley", "Rehydrated a coffee pouch · 85 °C water dispensed"],
   cq: ["Crew quarters", "Sleeping bag, a laptop, family photos velcroed to the wall"],
@@ -52,12 +56,20 @@ export class Aboard {
   readonly did = new Set<string>();
   /** Mission procedure lines for the PCS's PROC page. */
   procedure: () => { text: string; done: boolean }[] = () => [];
+  /** Everything a hand can hold, work or pick up aboard. Modules add theirs as they are built (see interact.ts). */
+  readonly things: Interactions;
   private t = 0;
-  private suit: Suit | null = null;
+  private old: OldItems | null = null;
+  /** Which side of each hatch you are on, or came from while you are halfway through it. */
+  private sides = new Map<string, 1 | -1>();
+  private shutting: { id: string; t: number } | null = null;
+  private camera: Prop | null = null;
   private toWorld = new Matrix4();
   private q = new Quaternion();
   private tmp = new Vector3();
+  private tmp2 = new Vector3();
   private bumped = 0;
+  private q4 = new Color();
 
   constructor(
     readonly harbor: Harbor,
@@ -65,6 +77,13 @@ export class Aboard {
     private ev: AboardEvents,
   ) {
     harbor.root.add(this.interior.root);
+    this.things = new Interactions(this.interior.root);
+    this.things.on((e) => {
+      // The camera's shutter: a photograph of wherever you are.
+      if (e.type === "use" && e.on && e.prop.def.use === "shutter" && this.cell) this.photograph();
+      else if (e.type === "control" && !e.control.def.id.startsWith("old:")) ev.sound("click");
+      else if (e.type === "bump" && e.speed > 0.5) ev.sound("click");
+    });
     this.systems = new StationSystems((id) => this.interior.isOpen(id));
     this.screens = new StationScreens(hudRoot, this.systems, { toast: (a, b) => ev.toast(a, b), click: () => ev.sound("click"), procedure: () => this.procedure() }, this.interior);
   }
@@ -79,6 +98,12 @@ export class Aboard {
     return this.state === "in";
   }
 
+  /** Something in either hand. */
+  get holding() {
+    const h = this.crew?.hands;
+    return !!(h?.R.prop || h?.L.prop);
+  }
+
   /** New mission: everything nominal, hatches open, you in the seat. */
   reset() {
     this.state = "out";
@@ -86,6 +111,10 @@ export class Aboard {
     this.did.clear();
     this.procedure = () => [];
     this.systems.reset();
+    // Everything back where it was, hands empty.
+    this.crew?.hands.reset();
+    this.old = this.camera = null; // laid out afresh on boarding
+    this.shutting = null;
     for (const h of HATCHES) if (h.closable) this.interior.setHatch(h.id, true);
     this.show(false);
   }
@@ -96,11 +125,9 @@ export class Aboard {
     this.state = "hatch";
     this.t = 0;
     this.interior.prepare();
-    if (!this.suit) {
-      this.suit = createSuit();
-      this.interior.root.add(this.suit.root);
-      this.crew = new Crew(this.suit);
-    }
+    this.crew ??= new Crew(this.interior.root, this.things, oldRoom(this.interior));
+    // Now, so that they are there when the hatch opens; and once: a second visit finds things where they were left.
+    this.camera ??= stockProps(this.things, this.interior, { toast: (title, sub) => this.ev.toast(title, sub) }).camera;
     this.ev.sound("click");
     this.ev.toast("Equalising pressure", "MPEV open across the IDA hatch · ΔP 0.4 kPa");
   }
@@ -108,11 +135,37 @@ export class Aboard {
   private enter() {
     this.state = "in";
     this.show(true);
+    if (!this.old) this.furnish();
     // Just inside the hatch at the top of PMA-2, facing down the stack toward Harmony.
     this.crew!.place(this.tmp.set(0, 0, 21.6), new Vector3(0, -0.05, -1));
     this.ev.sound("latch");
     this.ev.toast("Welcome aboard Harbor", "F interact · V 1st/3rd person · W A S D float · Space C up/down", true);
     this.did.add("board");
+  }
+
+  /** What the hands find aboard: rails, panels and hatches, the modules' own controls. (The crew's loose things: `board`.) */
+  private furnish() {
+    const t = this.things;
+    t.remove("old:");
+    oldHolds(t);
+    const windows = new Set(["cupola", "window", "worf"]);
+    // With the camera about, a window is photographed with it; without (lost down the station), as before.
+    const byCamera = (it: Interactable) => windows.has(it.kind) && !!this.camera && (this.camera.state === "held" || this.camera.position.distanceTo(it.at) < 9);
+    this.old = new OldItems(t, this.interior, (it) => this.use(it), byCamera, (it) => this.label(it));
+    this.interior.furnish(t, { use: (what, _value, detent) => this.worked(what, detent) });
+  }
+
+  /** A built module's switch, breaker or valve has moved: `rpc:LA1A3A:0` is the first breaker of that RPCM. */
+  private worked(what: string, detent: number) {
+    const [kind, id, n] = what.split(":");
+    if (kind !== "rpc") return;
+    const m = this.systems.rpcms.find((x) => x.id === id), r = m?.rpcs[+n];
+    if (!m || !r) return;
+    r.on = detent > 0;
+    this.ev.sound("click");
+    // Closed onto a short: the whole panel trips.
+    if (r.on && r.shorted && m.input) this.systems.fault(m, +n);
+    this.ev.toast(`${m.id} · ${r.id}`, `${r.load} ${m.input ? (r.on ? "on" : "off") : "· panel tripped"}`);
   }
 
   private leave() {
@@ -130,10 +183,16 @@ export class Aboard {
     this.screens.show(on);
   }
 
+  /** Per frame on the way in to dock and on the hooks: the inside is built meanwhile, so that the hatch opens on time. */
+  expect(docked: boolean) {
+    this.interior.prepare();
+    this.interior.pump(docked ? BUDGET.waiting / 2 : BUDGET.flying);
+  }
+
   /** Per frame, whatever the state (`input` null while paused or without pointer lock). */
   update(dt: number, input: Input | null) {
     if (this.state === "out") return;
-    this.interior.pump();
+    this.interior.pump(this.state === "hatch" ? BUDGET.waiting : BUDGET.flying);
     if (this.state === "hatch") {
       this.t += dt;
       if (this.t > HATCH_TIME && this.interior.ready) this.enter();
@@ -156,9 +215,14 @@ export class Aboard {
           crew.firstPerson = !crew.firstPerson;
           this.ev.toast(crew.firstPerson ? "First person" : "Third person");
         }
-        if (input.justPressed("KeyF") && crew.focus) this.use(crew.focus);
       }
     }
+    this.old?.face(crew.eye(this.tmp));
+    for (const h of HATCHES) {
+      const past = this.tmp[h.axis] - this.tmp2.fromArray(h.at)[h.axis];
+      if (Math.abs(past) > 0.45) this.sides.set(h.id, past < 0 ? -1 : 1);
+    }
+    if (this.shutting) this.backOut(dt);
     crew.update(dt, input, this.interior, typing);
     if (crew.bump > 0.9 && (this.bumped -= dt) <= 0) {
       this.bumped = 0.4;
@@ -172,14 +236,32 @@ export class Aboard {
     }
     this.interior.update(dt, this.cell);
     this.screens.update(this.cell);
-    // First person: you are the camera (a body seen from inside its own collar only gets in the way).
-    this.suit!.root.visible = !crew.firstPerson;
+    // He is lit by the module he is in: its overhead lamps, or the emergency ones.
+    const l = this.cell ? this.systems.lighting(this.cell) : { level: 1, emergency: 0 }, lamps = crew.body.light, at = crew.body.chestAt;
+    if (air.at(at.x, at.y, at.z, this.tmp, this.tmp2)) bodyLight(at.x, at.y, at.z, lamps); // a baked module: its own light, where he is
+    else {
+      lamps.lamps[0].dir.set(0.25, 1, 0.2).normalize();
+      lamps.lamps[0].color.setRGB(1.5, 1.46, 1.38).multiplyScalar(l.level * l.level).lerp(this.q4.setRGB(0.9, 0.16, 0.1), l.emergency * 0.7);
+      lamps.lamps[1]?.color.setRGB(0, 0, 0);
+      lamps.sky.setScalar(0.36 * l.level);
+      lamps.ground.setScalar(0.17 * l.level);
+    }
   }
 
-  /** F at something. */
+  /** A photograph of what the camera looks at. From the Cupola the broken Moon is out there: "photo:moon" if it is in the frame. */
+  private photograph() {
+    const crew = this.crew!, where = CELLS.find((c) => c.id === this.cell)?.name ?? "Harbor";
+    const eye = crew.eye(this.tmp), moon = this.harbor.root.worldToLocal(this.tmp2.set(0, 0, 0)).sub(eye);
+    const off = moon.angleTo(crew.look(this.tmp));
+    const seen = this.cell === "cup" && off < Math.asin(WORLD.moonRadius / moon.length()) + 0.12;
+    if (seen) this.did.add("photo:moon");
+    this.ev.sound("click");
+    this.ev.toast("Photo taken", this.cell === "cup" && !seen ? "The Moon isn't in the frame" : `${seen ? "The broken Moon" : "Life aboard"} · ${where}`);
+  }
+
+  /** A hand has reached something of the old interior. */
   private use(it: Interactable) {
     const s = this.screens;
-    this.crew?.gesture();
     switch (it.kind) {
       case "laptop":
         return s.openAt("SUM");
@@ -195,8 +277,8 @@ export class Aboard {
         const id = it.id.slice("hatch:".length);
         const open = !this.interior.isOpen(id);
         const h = HATCHES.find((x) => x.id === id)!;
-        // Not on yourself: the door would close through you.
-        if (!open && h.passage && this.inBox(h.passage, 0.3)) return this.ev.toast(h.label, "Clear the hatchway first");
+        // Not on yourself: you back out of the hatchway as you swing the door to, and it shuts when you are clear.
+        if (!open && this.inTheWay(h)) return void (this.shutting = { id, t: 0 });
         this.interior.setHatch(id, open);
         this.did.add(`hatch:${id}:${open ? "open" : "closed"}`);
         this.ev.sound("latch");
@@ -206,12 +288,8 @@ export class Aboard {
         return this.ev.toast(it.label, "Hatch closed · not part of today's plan");
       case "cupola":
       case "window":
-      case "worf": {
-        const where = CELLS.find((c) => c.id === it.cell)?.name ?? "Harbor";
-        this.did.add(`photo:${it.cell}`);
-        this.ev.sound("click");
-        return this.ev.toast("Photo taken", `Earth and Moon from ${where} · D5, 400 mm`);
-      }
+      case "worf":
+        return this.photograph();
       case "ida":
         return this.leave();
       default: {
@@ -221,9 +299,29 @@ export class Aboard {
     }
   }
 
-  private inBox([mn, mx]: [number[], number[]], pad: number) {
-    const p = this.crew!.position;
-    return p.x > mn[0] - pad && p.x < mx[0] + pad && p.y > mn[1] - pad && p.y < mx[1] + pad && p.z > mn[2] - pad && p.z < mx[2] + pad;
+  /** A hatch being pulled shut with you still in its way: drift out on your side; give up if you will not go. */
+  private backOut(dt: number) {
+    const s = this.shutting!, h = HATCHES.find((x) => x.id === s.id)!, crew = this.crew!;
+    if (!this.inTheWay(h)) {
+      this.shutting = null;
+      this.interior.setHatch(s.id, false);
+      this.did.add(`hatch:${s.id}:closed`);
+      this.ev.sound("latch");
+      return this.ev.toast(`${h.label} hatch closed`, "Module isolated · watch dP/dt on the PCS");
+    }
+    if ((s.t += dt) > 5) return void ((this.shutting = null), this.ev.toast(h.label, "Clear the hatchway first"));
+    const v = crew.velocity;
+    // Straight out, by its middle: what stands beside the hatchway must not hold you in it.
+    const to = this.tmp.fromArray(h.at).sub(crew.position).multiplyScalar(1.5);
+    to[h.axis] = (this.sides.get(h.id) ?? 1) * 0.7;
+    v.addScaledVector(to.sub(v), Math.min(1, dt * 4));
+  }
+
+  /** Where the door would hit you: a door's width out on the side it swings to; on the other only close to the door itself (you stay in reach of it). */
+  private inTheWay(h: HatchDef) {
+    const d = this.tmp.copy(this.crew!.position).sub(this.tmp2.fromArray(h.at)), out = d[h.axis] * h.swing;
+    d[h.axis] = 0;
+    return out > -0.4 && out < 0.9 && Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)) < h.half + 0.3;
   }
 
   /** The crew's camera (call only while floating). */
@@ -248,15 +346,14 @@ export class Aboard {
   prompt(): { key: string; text: string } | null {
     if (this.state === "hatch") return { key: "…", text: `Opening the hatch · ${Math.round(Math.min(this.t / HATCH_TIME, this.interior.progress) * 100)} %` };
     if (this.state !== "in" || this.screens.open) return null;
-    const f = this.crew!.focus;
-    if (!f) return null;
-    if (f.kind === "hatch") {
-      const id = f.id.slice("hatch:".length);
-      return { key: "F", text: `${this.interior.isOpen(id) ? "Close" : "Open"} the ${f.label} hatch` };
-    }
-    if (f.kind === "ida") return { key: "F", text: "Back to the Lazarus" };
-    if (f.kind === "port") return { key: "F", text: f.label };
-    if (f.kind === "cupola" || f.kind === "window" || f.kind === "worf") return { key: "F", text: "Take a photo" };
-    return { key: "F", text: f.label };
+    return this.crew!.hands.prompt();
+  }
+
+  /** What F says it will do at something of the old interior. */
+  private label(f: Interactable) {
+    if (f.kind === "hatch") return `${this.interior.isOpen(f.id.slice("hatch:".length)) ? "Close" : "Open"} the ${f.label} hatch`;
+    if (f.kind === "ida") return "Back to the Lazarus";
+    if (f.kind === "cupola" || f.kind === "window" || f.kind === "worf") return "Take a photo";
+    return f.label;
   }
 }

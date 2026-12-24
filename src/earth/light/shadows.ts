@@ -2,7 +2,7 @@ import {
   BatchedMesh, ClampToEdgeWrapping, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
   Scene, ShaderMaterial, Sphere, Box3, Vector2, Vector3, Vector4, WebGLArrayRenderTarget, WebGLRenderTarget, type Material, type Object3D, type WebGLRenderer,
 } from "three";
-import { CITY, EARTH, FIELD } from "../layout";
+import { EARTH, FIELD, fromGrid, GRID } from "../layout";
 import type { EarthCtx } from "../types";
 import { SHADOW_LAYERS, SUN_FLAT } from "./glsl";
 import { compiled, nextFrame, offscreen, pass, passMaterial, screenTriangle } from "./gpu";
@@ -21,23 +21,49 @@ import { compiled, nextFrame, offscreen, pass, passMaterial, screenTriangle } fr
  * whole number of texels: no resampling, no blur, and each band of rows can be
  * swept on its own (that is how the work is sliced).
  *
- * Four layers of one array texture: downtown (2 m), the spaceport (1.4 m), the
- * range (14 m), and the far coast (100 m). Finer ones start from coarser ones,
- * so a peak outside a map still darkens it.
+ * Six maps on five sheets of an array texture. Manhattan has two, laid slantwise: every row still runs towards the sun, but starts
+ * a little further along than the row before, so the map leans with the island (its axis is 44° off the sun's) and
+ * wastes nothing on the rivers: 1.9 × 1.75 m a texel (towards the sun × across), tip to tip. Then the airfield (2.0 × 0.8 m), the boroughs and Jersey's
+ * shore (6.7 × 6.7 m); and, side by side on the last sheet, the detailed square and the far country (40 × 17 and 293 × 117 m:
+ * coarser towards the sun, where the maps are straight ramps anyway). Finer ones start from coarser ones, so what
+ * stands outside a map still darkens it.
  */
 const tan = EARTH.sun.y / Math.hypot(EARTH.sun.x, EARTH.sun.z);
 const along = (x: number, z: number) => x * SUN_FLAT.x + z * SUN_FLAT.y;
 const across = (x: number, z: number) => -x * SUN_FLAT.y + z * SUN_FLAT.x;
-interface Layer { u: number; v: number; size: number; passes: number; from: number; casters: boolean }
+interface Layer {
+  /** Middle (metres towards the sun, metres across), and size in each. */
+  u: number;
+  v: number;
+  su: number;
+  sv: number;
+  /** How far each metre across moves the start of a row towards the sun. */
+  lean: number;
+  passes: number;
+  from: number;
+  casters: boolean;
+}
+/** Metres towards the sun per metre across, going up an avenue. */
+const LEAN = along(GRID.sin, -GRID.cos) / across(GRID.sin, -GRID.cos);
+const island = (v: number): Layer => {
+  // The middle of the island (e = 140) at this v.
+  const o = fromGrid(0, 140), v0 = across(o.x, o.z);
+  return { u: along(o.x, o.z) + (v - v0) * LEAN, v, su: 3480, sv: 4000, lean: LEAN, passes: 10, from: 3, casters: true };
+};
+const BATTERY = across(GRID.x, GRID.z);
 const LAYERS: Layer[] = [
-  { u: along(CITY.x, CITY.z), v: across(CITY.x, CITY.z), size: 5500, passes: 10, from: 2, casters: true },
-  { u: along(FIELD.center.x, FIELD.center.z), v: across(FIELD.center.x, FIELD.center.z), size: 3560, passes: 10, from: 2, casters: true },
-  { u: 0, v: 0, size: 36000, passes: 10, from: 3, casters: false },
-  { u: 0, v: 0, size: EARTH.outerSize, passes: 7, from: -1, casters: false },
+  island(BATTERY + 1700),
+  island(BATTERY + 5685),
+  { u: along(FIELD.center.x, FIELD.center.z), v: across(FIELD.center.x, FIELD.center.z), su: 3640, sv: 1760, lean: 0, passes: 10, from: 3, casters: true },
+  { u: along(500, 0), v: across(500, 0), su: 12000, sv: 15000, lean: 0, passes: 9, from: 4, casters: true },
+  { u: 0, v: 0, su: 36000, sv: 36000, lean: 0, passes: 10, from: 5, casters: false },
+  { u: 0, v: 0, su: EARTH.outerSize, sv: EARTH.outerSize, lean: 0, passes: 7, from: -1, casters: false },
 ];
 /** Coarse to fine. */
-const ORDER = [3, 2, 0, 1];
+const ORDER = [5, 4, 3, 0, 1, 2];
 const BAND = 256;
+/** Which sheet a map is on, and where: the last two have half of one each. */
+const place = (k: number) => (k < 4 ? { sheet: k, part: 1, at: 0 } : { sheet: 4, part: 0.5, at: (k - 4) * 0.5 });
 /** Casters' heights are drawn with this vertical range (m). */
 const TOP = 5000;
 
@@ -45,6 +71,7 @@ const CASTER_VERT = /* glsl */ `
 #include <common>
 #include <batching_pars_vertex>
 uniform vec4 uRect;
+uniform float uLean;
 varying float vY;
 void main() {
   #include <batching_vertex>
@@ -58,6 +85,7 @@ void main() {
   wp = modelMatrix * wp;
   vY = wp.y;
   vec2 p = vec2(dot(wp.xz, vec2(${SUN_FLAT.x}, ${SUN_FLAT.y})), dot(wp.xz, vec2(${-SUN_FLAT.y}, ${SUN_FLAT.x})));
+  p.x -= uLean * p.y;
   gl_Position = vec4((p - uRect.xy) * uRect.zw * 2.0 - 1.0, -wp.y / ${TOP.toFixed(1)}, 1.0);
 }`;
 
@@ -66,16 +94,25 @@ uniform sampler2D tInner;
 uniform sampler2D tOuter;
 uniform sampler2D tCasters;
 uniform highp sampler2DArray tShadow;
-uniform vec4 uRect;   // u0, v0 of this band, metres per texel, 1: has casters
-uniform vec4 uFrom;   // the coarser layer: u0, v0, 1/size, metres per texel
-uniform float uLayer; // its index (−1: none)
-void main() {
-  vec2 q = uRect.xy + gl_FragCoord.xy * uRect.z;
+uniform vec4 uRect;   // u0, v0 of this band, metres per texel each way
+uniform vec3 uKind;   // lean, 1: has casters, half a texel along for the wide maps
+uniform vec2 uPart;   // where on its sheet the coarser map lies: width, start
+uniform vec4 uFrom;   // the coarser layer: u0, v0, 1/size each way (none of those lean)
+uniform float uFromTexel;
+uniform float uLayer; // its sheet (−1: none)
+float landAt(vec2 q) {
   vec2 xz = vec2(q.x * ${SUN_FLAT.x} - q.y * ${SUN_FLAT.y}, q.x * ${SUN_FLAT.y} + q.y * ${SUN_FLAT.x});
   vec2 a = xz / ${EARTH.innerSize.toFixed(1)} + 0.5, b = xz / ${EARTH.outerSize.toFixed(1)} + 0.5;
   bool inside = max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.499;
-  float h = max(inside ? textureLod(tInner, a, 0.0).r : textureLod(tOuter, b, 0.0).r, 0.0);
-  if (uRect.w > 0.0) {
+  return max(inside ? textureLod(tInner, a, 0.0).r : textureLod(tOuter, b, 0.0).r, 0.0);
+}
+void main() {
+  vec2 q = uRect.xy + gl_FragCoord.xy * uRect.zw;
+  q.x += uKind.x * q.y;
+  float h = landAt(q);
+  // Long texels: a crest half-way to the next one counts as well.
+  if (uKind.z > 0.0) h = max(h, landAt(q + vec2(uKind.z, 0.0)) - uKind.z * ${tan.toFixed(6)});
+  if (uKind.y > 0.0) {
     // A lamp post caught by one row of texels would cast the shadow of a wall: things one row wide cast none.
     ivec2 c = ivec2(gl_FragCoord.xy);
     float top = texelFetch(tCasters, c, 0).r;
@@ -84,10 +121,11 @@ void main() {
   }
   vec2 s = vec2(h, 0.0);
   if (uLayer >= 0.0) {
-    vec2 c = textureLod(tShadow, vec3((q - uFrom.xy) * uFrom.z, uLayer), 0.0).rg;
+    vec2 k = (q - uFrom.xy) * uFrom.zw;
+    vec2 c = textureLod(tShadow, vec3(clamp(k.x, 0.001, 0.999) * uPart.x + uPart.y, k.y, uLayer), 0.0).rg;
     // Only what is well beyond the coarse map's own roughness: nearer things are in this map, sharper.
-    c.r -= uFrom.w * 0.3;
-    if (c.g > uFrom.w * 5.0 && c.r > s.r) s = c;
+    c.r -= uFromTexel * 0.3;
+    if (c.g > uFromTexel * 5.0 && c.r > s.r) s = c;
   }
   gl_FragColor = vec4(s, 0.0, 1.0);
 }`;
@@ -108,16 +146,17 @@ void main() {
 
 const STORE_FRAG = /* glsl */ `
 uniform sampler2D tSrc;
-uniform int uRow;
-void main() { gl_FragColor = vec4(texelFetch(tSrc, ivec2(gl_FragCoord.xy) - ivec2(0, uRow), 0).rg, 0.0, 1.0); }`;
+uniform vec2 uAt;
+void main() { gl_FragColor = vec4(texelFetch(tSrc, ivec2(gl_FragCoord.xy) - ivec2(uAt), 0).rg, 0.0, 1.0); }`;
 
 export class StaticShadows {
   private rt: WebGLArrayRenderTarget;
   constructor(
     private renderer: WebGLRenderer,
-    private size: number,
+    /** Texels towards the sun, and across. Fewer the first way: along it a shadow is a straight ramp, which filtering gives back whole. */
+    private size: readonly [number, number],
   ) {
-    this.rt = new WebGLArrayRenderTarget(size, size, SHADOW_LAYERS, { type: HalfFloatType, format: RGFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
+    this.rt = new WebGLArrayRenderTarget(size[0], size[1], SHADOW_LAYERS - 1, { type: HalfFloatType, format: RGFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
     this.rt.texture.wrapS = this.rt.texture.wrapT = ClampToEdgeWrapping;
   }
 
@@ -125,19 +164,19 @@ export class StaticShadows {
     return this.rt.texture;
   }
 
-  async bake(ctx: EarthCtx, casters: Object3D[], rects: Vector4[]) {
-    const { renderer, size: n, rt } = this;
+  async bake(ctx: EarthCtx, casters: Object3D[], rects: Vector4[], texels: Vector4[]) {
+    const { renderer, rt } = this, [n, m] = this.size;
     const opts = { type: FloatType, format: RGFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false } as const;
     const ping = [new WebGLRenderTarget(n, BAND, opts), new WebGLRenderTarget(n, BAND, opts)];
     const tops = new WebGLRenderTarget(n, BAND, { ...opts, format: RedFormat, depthBuffer: true });
     const start = passMaterial(START_FRAG, {
       tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer }, tCasters: { value: tops.texture }, tShadow: { value: rt.texture },
-      uRect: { value: new Vector4() }, uFrom: { value: new Vector4() }, uLayer: { value: -1 },
+      uRect: { value: new Vector4() }, uKind: { value: new Vector3() }, uPart: { value: new Vector2(1, 0) }, uFrom: { value: new Vector4() }, uFromTexel: { value: 0 }, uLayer: { value: -1 },
     });
     const sweep = passMaterial(SWEEP_FRAG, { tSrc: { value: null }, uStep: { value: new Vector2() }, uDrop: { value: new Vector2() } });
-    const store = passMaterial(STORE_FRAG, { tSrc: { value: null }, uRow: { value: 0 } });
+    const store = passMaterial(STORE_FRAG, { tSrc: { value: null }, uAt: { value: new Vector2() } });
     const caster = new ShaderMaterial({
-      uniforms: { uRect: { value: new Vector4() } }, vertexShader: CASTER_VERT,
+      uniforms: { uRect: { value: new Vector4() }, uLean: { value: 0 } }, vertexShader: CASTER_VERT,
       fragmentShader: "varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }", side: DoubleSide, blending: NoBlending,
     });
     await compiled(renderer, ctx.breathe, [start, sweep, store]);
@@ -165,40 +204,45 @@ export class StaticShadows {
     scene.children = casters;
 
     for (const k of ORDER) {
-      const L = LAYERS[k], texel = L.size / n, u0 = L.u - L.size / 2, v0 = L.v - L.size / 2, withCasters = L.casters && casters.length > 0;
-      for (let row = 0; row < n; row += BAND) {
-        const rows = Math.min(BAND, n - row);
+      const L = LAYERS[k], { sheet, part, at: left } = place(k), wide = n * part, tu = L.su / wide, tv = L.sv / m, u0 = L.u - L.lean * L.v - L.su / 2, v0 = L.v - L.sv / 2, withCasters = L.casters && casters.length > 0;
+      for (let row = 0; row < m; row += BAND) {
+        const rows = Math.min(BAND, m - row);
         offscreen(renderer, () => {
           if (withCasters) {
-            caster.uniforms.uRect.value.set(u0, v0 + row * texel, 1 / L.size, 1 / (BAND * texel));
+            caster.uniforms.uRect.value.set(u0, v0 + row * tv, 1 / L.su, 1 / (BAND * tv));
+            caster.uniforms.uLean.value = L.lean;
             renderer.setRenderTarget(tops);
             renderer.clear(true, true, false);
             renderer.render(scene, camera);
           }
-          start.uniforms.uRect.value.set(u0, v0 + row * texel, texel, withCasters ? 1 : 0);
-          start.uniforms.uLayer.value = L.from;
-          if (L.from >= 0) start.uniforms.uFrom.value.copy(rects[L.from]);
+          start.uniforms.uRect.value.set(u0, v0 + row * tv, tu, tv);
+          start.uniforms.uKind.value.set(L.lean, withCasters ? 1 : 0, part < 1 ? tu / 2 : 0);
+          const from = place(L.from);
+          start.uniforms.uLayer.value = L.from < 0 ? -1 : from.sheet;
+          start.uniforms.uPart.value.set(from.part, from.at);
+          if (L.from >= 0) start.uniforms.uFrom.value.copy(rects[L.from]), (start.uniforms.uFromTexel.value = Math.min(texels[L.from].y, texels[L.from].z));
           pass(renderer, start, ping[0]);
           let at = 0;
           for (let i = 0; i < L.passes; i++) {
             const step = 1 << i;
             sweep.uniforms.tSrc.value = ping[at].texture;
-            sweep.uniforms.uStep.value.set(step, n);
-            sweep.uniforms.uDrop.value.set(step * texel * tan, step * texel);
+            sweep.uniforms.uStep.value.set(step, wide);
+            sweep.uniforms.uDrop.value.set(step * tu * tan, step * tu);
             at = 1 - at;
             pass(renderer, sweep, ping[at]);
           }
           store.uniforms.tSrc.value = ping[at].texture;
-          store.uniforms.uRow.value = row;
-          rt.viewport.set(0, row, n, rows);
-          pass(renderer, store, rt, k);
+          store.uniforms.uAt.value.set(left * n, row);
+          rt.viewport.set(left * n, row, wide, rows);
+          pass(renderer, store, rt, sheet);
         });
         if (row % (BAND * 3) === 0) await nextFrame();
         await ctx.breathe();
       }
-      rects[k].set(u0, v0, 1 / L.size, texel);
+      rects[k].set(u0, v0, 1 / L.su, 1 / L.sv);
+      texels[k].set(L.lean, tu, tv, 1);
     }
-    rt.viewport.set(0, 0, n, n);
+    rt.viewport.set(0, 0, n, m);
     scene.children = [];
     for (const t of [...ping, tops]) t.dispose();
     for (const m of [start, sweep, store, caster]) m.dispose();

@@ -2,6 +2,7 @@ import { EARTH } from "../layout";
 import { EARTH_LIGHT_GLSL } from "../light";
 import { HAZE_POWER } from "../light/atmosphere";
 import { HEIGHT_GLSL, NOISE_GLSL } from "../terrain";
+import { PARK_GLSL } from "../terrain/parkMap";
 import { SWELL_GLSL } from "./waves";
 
 /** Ground height (m) from the terrain's textures: `groundHeight` is one bilinear read, `groundExact` the surface as drawn. */
@@ -60,6 +61,9 @@ void main() {
     vec3 p = position;
     vFlow = flow;
     vShelter = 0.0;
+  #elif defined(LAKE)
+    vec3 p = position;
+    vShelter = 0.0;
   #else
     float r = position.z == 0.0 ? 0.0 : uRing.x * exp(uRing.y * position.z);
     vec3 p = vec3(cameraPosition.x + position.x * r, 0.0, cameraPosition.z + position.y * r);
@@ -100,6 +104,9 @@ uniform sampler2D uTile2;
 uniform vec4 uTurn[3]; // cos, sin, 1 / size, variance carried
 uniform sampler2D uNoise;
 uniform vec2 uWind;
+#ifdef LAKE
+${PARK_GLSL}
+#endif
 #ifdef RIVER
 varying vec4 vFlow;
 #endif
@@ -128,7 +135,7 @@ void main() {
   // are drawn after it, over the sand.
   #if defined(DEEP)
     if (depth < ${DEEP}.0) discard;
-  #elif !defined(RIVER)
+  #elif !defined(RIVER) && !defined(LAKE)
     if (depth >= ${DEEP}.0) discard;
   #endif
 
@@ -169,6 +176,9 @@ void main() {
     shoal *= shoal * (3.0 - 2.0 * shoal);
     slope = swellSlope(vWp.xz, uTime, px, py, vShelter * shoal * (1.0 + 0.9 * smoothstep(400.0, 4000.0, dist)), variance); // a little stronger from the air: long lines are what the eye looks for
     float calm = 0.35 + 0.65 * smoothstep(0.0, 2.5, depth);
+    #ifdef LAKE
+      wind *= 0.6; // trees all round
+    #endif
     crest = 0.8 * ripple(uTile0, uTurn[0], vWp.xz, wind * mix(0.35, 1.0, open) * calm, slope, variance);
     crest += 0.6 * ripple(uTile1, uTurn[1], vWp.xz, wind * calm, slope, variance);
     ripple(uTile2, uTurn[2], vWp.xz, (0.35 + 0.65 * wind) * calm, slope, variance);
@@ -206,11 +216,31 @@ void main() {
     }
     if (hide > 0.0) {
       vec3 q = vWp + r * hit;
-      vec3 hill = mix(vec3(0.05, 0.06, 0.035), vec3(0.7), smoothstep(1300.0, 2000.0, groundHeight(q.xz)));
+      vec3 hill = mix(vec3(0.05, 0.06, 0.035), vec3(0.7), smoothstep(1650.0, 2100.0, groundHeight(q.xz)));
       hill *= eSkyColor * 0.35 + eSunColor * 0.16;
       // Haze over the reflected path: borrow the haze between the eye and a point as far away.
       mirror = mix(mirror, eAerial(hill, cameraPosition + vec3(r.x, max(r.y, 0.0), r.z) * hit), hide);
     }
+  }
+  #endif
+
+  // A lake among trees shows you the trees: walk the reflected ray over the park's own map of them.
+  #ifdef LAKE
+  {
+    float at = 12.0, hide = 0.0;
+    vec2 seen = vWp.xz;
+    for (int i = 0; i < 8; i++) {
+      vec3 q = vWp + r * at;
+      vec2 k = tParkUv(q.xz);
+      float wood = tInPark(k) ? textureLod(tPark, k, 3.0).a : 0.6;
+      float top = groundHeight(q.xz) + 16.0 * smoothstep(0.05, 0.6, wood) * (0.7 + 0.6 * textureLod(uNoise, q.xz / 90.0, 0.0).r);
+      float c = smoothstep(-0.05, 0.07, (top - q.y) / at);
+      if (c > hide) { hide = c; seen = q.xz; }
+      at *= 1.45;
+    }
+    // Crowns green, gold and russet, run together by the ripples.
+    vec3 crowns = mix(vec3(0.026, 0.034, 0.015), vec3(0.078, 0.052, 0.020), smoothstep(0.3, 0.7, textureLod(uNoise, seen / 260.0, 2.0).r));
+    mirror = mix(mirror, crowns * (eSkyColor * 0.36 + eSunColor * (0.06 + 0.10 * max(dot(-r.xz, eSunDir.xz), 0.0))), hide);
   }
   #endif
 
@@ -231,9 +261,14 @@ void main() {
     vec3 absorb = vec3(0.95, 0.5, 0.62);
     vec3 body = vec3(0.022, 0.055, 0.045);
   #else
-    vec3 absorb = vec3(0.42, 0.105, 0.085);
+    // The harbour is green-grey with silt, not a lagoon: you see your hand at a metre, not at five.
+    vec3 absorb = vec3(0.72, 0.36, 0.42);
     float turbid = exp(-depth / 7.0);
-    vec3 body = mix(vec3(0.006, 0.030, 0.052), vec3(0.035, 0.17, 0.19), turbid);
+    vec3 body = mix(vec3(0.007, 0.027, 0.040), vec3(0.030, 0.078, 0.068), turbid);
+    #ifdef LAKE
+      absorb = vec3(1.0, 0.95, 1.2);
+      body = vec3(0.017, 0.022, 0.013);
+    #endif
     // Weather mottles the deep water too.
     body *= 0.75 + 0.5 * weather;
   #endif
@@ -241,7 +276,7 @@ void main() {
   // The bed is already in the frame, but blending can only dim it evenly: let it through as the most absorbed colour
   // is, and add back what green and blue it should have kept (over pale sand).
   float bed = through.r;
-  vec3 under = body * (1.0 - through) + vec3(0.42, 0.36, 0.26) * (through - bed);
+  vec3 under = body * (1.0 - through) + mix(vec3(0.11, 0.10, 0.070), vec3(0.42, 0.36, 0.26), smoothstep(0.15, 0.5, vShelter)) * (through - bed);
   // Low sun shining through the tops of the waves towards you.
   float glow = max(crest, 0.0) * pow(max(dot(-v.xz, eSunDir.xz), 0.0), 3.0) * sun * open;
   under += vec3(0.004, 0.022, 0.018) * glow;
@@ -272,10 +307,14 @@ void main() {
       float roll = fract(x * 1.9 + uTime * 0.075 + wobble), gap = smoothstep(0.32, 0.55, texture2D(uNoise, vWp.xz / 230.0 + 0.5).r);
       // A breaker: sharp on the side facing the beach, a trail of lace behind it.
       float surf = smoothstep(0.0, 0.05, roll) * pow(1.0 - roll, 2.6) * smoothstep(1.35, 0.6, x) * gap * (0.4 + energy);
-      surf = max(surf, smoothstep(0.24, 0.02, x + 0.12 * (patchy - 0.5)) * 0.8);
+      reach = smoothstep(0.13, 0.32, vShelter); // no breakers in the marsh creeks or along a quay
+      surf = max(surf, smoothstep(0.24, 0.02, x + 0.12 * (patchy - 0.5)) * 0.8) * reach;
       float torn = smoothstep(0.85 - 0.85 * surf, 1.05 - 0.55 * surf, lace);
       foam = max(foam, 0.95 * mix(torn, 0.62 * surf, smoothstep(150.0, 1200.0, dist)));
     }
+  #endif
+  #ifdef LAKE
+    foam = 0.0;
   #endif
   foam = clamp(foam, 0.0, 1.0);
 

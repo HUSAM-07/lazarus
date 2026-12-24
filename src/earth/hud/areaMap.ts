@@ -1,4 +1,4 @@
-import { CITY, FIELD, RIVER, inland, mountain, riverDistance } from "../layout";
+import { BRIDGES, FIELD, fromGrid, GRID, HIGHWAY, inland, LANDMARKS, LIBERTY, mountain, PARK_LAND, RIVER, type P2 } from "../layout";
 
 /**
  * The area map, drawn once from the layout functions themselves (so it can't
@@ -83,16 +83,23 @@ export function drawAreaMap(x: number, z: number, span: number, detail: boolean)
   g.beginPath();
   RIVER.forEach((p, i) => (i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))));
   g.stroke();
-  // Downtown: a street-grid hatch, only where there is land to build on.
+  const line = (points: readonly P2[], width: number, alpha: number) => {
+    g.strokeStyle = `rgba(${INK},${alpha})`;
+    g.lineWidth = width;
+    g.beginPath();
+    points.forEach((p, i) => (i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))));
+    g.stroke();
+  };
   if (detail) {
-    g.fillStyle = `rgba(${INK},0.62)`;
-    for (let wx = -CITY.radius; wx <= CITY.radius; wx += 260)
-      for (let wz = -CITY.radius; wz <= CITY.radius; wz += 260) {
-        const r = Math.hypot(wx, wz), cx = CITY.x + wx, cz = CITY.z + wz;
-        if (r > CITY.radius || inland(cx, cz) < 60 || riverDistance(cx, cz) < 60) continue;
-        const s = r < CITY.core ? 5 : 2.6;
-        g.fillRect(X(cx) - s / 2, Z(cz) - s / 2, s, s);
-      }
+    // What you steer by from the air: the park, the bridges, the road from the field, and the towers that stand out.
+    const { s0, s1, e0, e1 } = PARK_LAND;
+    line([fromGrid(s0, e0), fromGrid(s1, e0), fromGrid(s1, e1), fromGrid(s0, e1), fromGrid(s0, e0)], 1.5, 0.6);
+    for (const b of BRIDGES) line([b.a, b.b], 3, 0.95);
+    line(HIGHWAY, 1.8, 0.5);
+    g.fillStyle = `rgba(${INK},0.95)`;
+    const dot = (p: P2, r: number) => (g.beginPath(), g.arc(X(p.x), Z(p.z), r, 0, 7), g.fill());
+    for (const l of LANDMARKS) if (l.h > 235) dot(fromGrid(l.s, l.e), 1.4 + l.h / 200);
+    dot(LIBERTY, 4);
   }
   // Coast: the line everything else hangs on.
   g.strokeStyle = `rgba(${ICE},0.95)`;
@@ -115,17 +122,34 @@ export function drawAreaMap(x: number, z: number, span: number, detail: boolean)
     g.lineWidth = 2;
     g.strokeRect(X(FIELD.center.x) - 5, Z(FIELD.center.z) - 5, 10, 10);
   }
-  // Fade the square's edges away, then the scale: one fine line.
+  // Names: only the ones a pilot asks for. On a map this small six is a crowd already.
+  g.fillStyle = `rgba(${INK},0.95)`;
+  g.shadowColor = "rgba(5,12,22,0.9)";
+  g.shadowBlur = 6;
+  const name = (word: string, p: P2, align: CanvasTextAlign = "center", turn = 0) => {
+    g.save();
+    g.translate(X(p.x), Z(p.z));
+    g.rotate(turn);
+    g.font = '400 25px "PP Frama Text", "Helvetica Neue", Arial, sans-serif';
+    g.textAlign = align;
+    g.fillText(word, 0, 9);
+    g.restore();
+  };
+  if (detail) {
+    name("Manhattan", fromGrid(7000, 60), "center", Math.atan2(-GRID.cos, GRID.sin));
+    name("Queens", { x: 4300, z: -500 });
+    name("Brooklyn", { x: 900, z: 5300 });
+    name("Idlewild", { x: 7000, z: 1500 });
+    name("Liberty", { x: LIBERTY.x - 420, z: LIBERTY.z }, "right");
+  } else name("New York", { x: FIELD.center.x + 9000, z: FIELD.center.z }, "left");
+  g.shadowBlur = 0;
+  // Fade the edge away to a disc, then the scale: one fine line.
   g.globalCompositeOperation = "destination-in";
-  for (const [x1, y1] of [[S, 0], [0, S]]) {
-    const f = g.createLinearGradient(0, 0, x1, y1);
-    f.addColorStop(0, "transparent");
-    f.addColorStop(0.09, "#000");
-    f.addColorStop(0.91, "#000");
-    f.addColorStop(1, "transparent");
-    g.fillStyle = f;
-    g.fillRect(0, 0, S, S);
-  }
+  const f = g.createRadialGradient(S / 2, S / 2, S * 0.4, S / 2, S / 2, S * 0.5);
+  f.addColorStop(0, "#000");
+  f.addColorStop(1, "transparent");
+  g.fillStyle = f;
+  g.fillRect(0, 0, S, S);
   g.globalCompositeOperation = "source-over";
   const bar = detail ? 5000 : 50000, w = (bar / span) * S;
   g.fillStyle = `rgba(${INK},0.8)`;

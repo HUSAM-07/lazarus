@@ -8,10 +8,9 @@ import {
   PMREMGenerator,
   Scene,
   SRGBColorSpace,
-  Vector3,
+  Quaternion, Vector3,
   WebGLRenderer,
-  Object3D,
-} from "three";
+  Object3D, type Light } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { SHIP, WORLD } from "./config";
 import { Input } from "./engine/input";
@@ -312,6 +311,13 @@ function boot() {
     },
     get toField() { return earthSide?.active ? earthSide.toField : Infinity; },
     get agl() { return earthSide?.tele.agl ?? Infinity; },
+    get outside() { return !!earthSide?.active && (earthSide.walk.onFoot || earthSide.walk.driving); },
+    get driving() { return !!earthSide?.active && earthSide.walk.driving; },
+    get toSquare() { return earthSide?.active ? earthSide.toSquare : Infinity; },
+    get toDrive() {
+      const by = earthSide?.car.tele.toGo ?? -1;
+      return by >= 0 ? by : earthStatus.toSquare;
+    },
     target(out, from) {
       if (!onEarth()) {
         // The bay you'll arrive over, while this side of the globe shows it; else just the planet: any way in will do.
@@ -615,7 +621,7 @@ function boot() {
   /** The camera followed the astronaut last frame (hand-overs to and from the ship's chase camera are cuts). */
   let wasOnFoot = false;
   runner.onStage = (next) => {
-    hud.toast("New objective", next.objective);
+    if (!next.quiet) hud.toast("New objective", next.objective);
     audio.chime(5);
   };
 
@@ -657,7 +663,8 @@ function boot() {
     const def = missionById(id);
     if (!def) return;
     earthSide?.leave();
-    if (id === "m10") loadEarth();
+    if (def.earth) loadEarth();
+    homeward = 0;
     currentId = id;
     setVehicle(def.vehicle ?? "lazarus");
     const spawn = runner.start(def, missionEnv);
@@ -714,10 +721,50 @@ function boot() {
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
+    if (spawn.home) return wakeOnPad(def.title, def.code);
     hud.toast(def.title, def.id === "free" ? "Free flight" : def.code, true);
   }
 
+  /** Start on the pad at Idlewild. The city may still be building: a black screen says so, and the clock waits. */
+  let homeward = 0;
+  function wakeOnPad(title: string, code: string) {
+    const turn = (homeward = ++wakes);
+    mode = "paused";
+    hud.show(false);
+    fadeEl.classList.add("wait");
+    const t0 = performance.now();
+    const step = () => {
+      if (homeward !== turn) return; // another mission, or back to the menu
+      loadEarth(); // again after a failed download
+      const w = earthSide?.world;
+      if (w) w.hurry = true;
+      fadeEl.textContent = `New York · ${Math.round((w?.progress ?? 0) * 100)} %${performance.now() - t0 > 20000 ? " · Esc for the menu" : ""}`;
+      if (!earthSide?.ready) return void setTimeout(step, 80);
+      homeward = 0;
+      fadeEl.classList.remove("wait");
+      fadeEl.textContent = "";
+      // Nose to the hangar, feet on the concrete.
+      const feet = Math.min(...ship.belly!.feet.map((f) => f.y));
+      goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
+      shipPrev.copy(craft.position);
+      mode = "flying";
+      lockGrace = 1.5;
+      hud.show(true);
+      input.requestLock();
+      fade();
+      hud.toast(title, code, true);
+    };
+    step();
+  }
+  let wakes = 0;
+  addEventListener("keydown", (e) => {
+    if (homeward && e.code === "Escape") toMenu();
+  });
+
   function toMenu() {
+    homeward = 0;
+    fadeEl.classList.remove("wait");
+    fadeEl.textContent = "";
     earthSide?.leave();
     runner.dispose();
     debris.restoreAll();
@@ -746,7 +793,7 @@ function boot() {
       else menus.show("missions");
     },
     settingsChanged: applySettings,
-    briefing: (id) => void (id === "m10" && loadEarth()), // the world builds while you read
+    briefing: (id) => void (missionById(id)?.earth && loadEarth()), // the world builds while you read
   });
   applySettings(save.settings);
 
@@ -1118,7 +1165,8 @@ function boot() {
     const active = mode === "flying" && (input.locked || devActive) && !dead;
     if (mode === "flying") {
       // V: first ↔ third person (ship, moonwalk or station). N: the next third-person shot.
-      if (input.justPressed("KeyV") && !aboard.inside) {
+      const driving = onEarth() && earthSide!.walk.driving; // the car has views of its own
+      if (input.justPressed("KeyV") && !aboard.inside && !driving) {
         const a = walker();
         if (a) {
           a.firstPerson = !a.firstPerson;
@@ -1126,7 +1174,7 @@ function boot() {
           hud.toast(a.firstPerson ? "First person" : "Third person");
         } else hud.toast(chase.firstPerson ? "Third person" : "First person", chase.togglePerson());
       }
-      if (input.justPressed("KeyN") && !walker() && !aboard.inside) hud.toast("Third person", chase.cycleView());
+      if (input.justPressed("KeyN") && !walker() && !aboard.inside && !driving) hud.toast("Third person", chase.cycleView());
       if (input.justPressed("KeyM")) audio.toggleMute();
       if (onEarth()) earthKeys(active);
       else spaceKeys(active);
@@ -1218,6 +1266,7 @@ function boot() {
   function spaceTick(dt: number, draw: boolean, active: boolean) {
     // Aboard Harbor: the crew member moves; the ship stays on the hooks.
     if (aboard.inside) aboard.update(active ? dt : 0, active ? input : null);
+    else if (harborDock.engaged) aboard.expect(harborDock.docked);
 
     let altitude = 0;
     let nearest = Infinity;
@@ -1437,14 +1486,15 @@ function boot() {
   }
 
   /** Ease the camera to `evaCam` (a cut on the first frame outside). */
-  function followOnFoot(dt: number, near: number) {
+  function followOnFoot(dt: number, near: number, fov = camera.fov) {
     const k = mode === "paused" ? 0 : wasOnFoot ? 1 - Math.exp(-7 * dt) : 1;
     wasOnFoot = true;
     camera.position.lerp(evaCam.position, k);
     camera.quaternion.slerp(evaCam.quaternion, k);
     camera.up.copy(evaCam.up);
-    if (camera.near !== near) {
+    if (camera.near !== near || camera.fov !== fov) {
       camera.near = near;
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
   }
@@ -1479,7 +1529,9 @@ function boot() {
         hudRoot.classList.toggle("cockpit", deck);
         ship.flightDeck!(deck);
       }
-      ship.crew.root.visible = true;
+      // Home, he takes the suit off and walks out as himself: nobody is left in the seat.
+      const out = onEarth() && earthSide!.walk;
+      ship.crew.root.visible = !out || !out.active || out.state === "exiting";
       ship.crew.bones.neck.visible = !walker()?.firstPerson && !deck;
     }
   }
@@ -1548,17 +1600,21 @@ function boot() {
       audio.ui("click");
     }
     if (input.justPressed("KeyP") && !tele.landed) {
-      air.autopilot = air.autopilot === "off" ? "approach" : "off";
       input.stick.x = input.stick.y = 0;
-      hud.toast(air.autopilot === "off" ? "Manual control" : "Approach autopilot", air.autopilot === "off" ? "Autopilot off" : "Flying to Halden Field · any input takes over");
+      if (air.autopilot === "off") hud.toast("Landing", `${air.land()} · any input takes over`);
+      else {
+        air.autopilot = "off";
+        hud.toast("Manual control", "Autopilot off");
+      }
       audio.ui("click");
-    } else if (air.autopilot !== "off" && DockAutopilot.override(input)) {
+    } else if (air.autopilot !== "off" && (input.down(...FLY_KEYS) || Math.hypot(input.look.x, input.look.y) > 0.05)) {
       air.autopilot = "off";
       hud.toast("Manual control", "Autopilot off");
     }
-    // The autopilot puts the gear down itself, once it's slow enough.
-    if (air.autopilot === "approach" && tele.agl < 250 && tele.airspeed < 90) ship.belly!.gearTarget = 1;
   }
+
+  /** Any of these takes the ship back from the autopilot in the air (a nudge of the mouse doesn't). */
+  const FLY_KEYS = ["KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyB", "KeyT", "Space", "KeyC", "ShiftLeft", "ShiftRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
   /** One step on the Earth: the session flies, the game keeps score. */
   function earthTick(dt: number, draw: boolean, active: boolean) {
@@ -1587,9 +1643,12 @@ function boot() {
     collar.update(sim);
     hullChips.update(sim);
     missionTick(dt, active);
-    if (e.walk.onFoot && mode !== "menu") {
+    if (e.walk.driving && mode !== "menu") {
+      e.car.cameraPose(camera, sim);
+      wasOnFoot = true; // stepping out eases, it doesn't cut
+    } else if (e.walk.onFoot && mode !== "menu") {
       e.walk.cameraPose(evaCam);
-      followOnFoot(dt, 1);
+      followOnFoot(dt, 0.3, 50); // a car's door or a shop window is nearer than a metre
     } else if (mode === "flying" || mode === "paused") {
       if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, air);
@@ -1619,7 +1678,7 @@ function boot() {
     const down = onEarth();
     if (!down) setOccluders({ position: craft.position, radius: model.shadowRadius }, debris.bigOccluders());
     timing?.push(performance.now());
-    if (!down) reflections.update(craft.position);
+    if (!down && !aboard.floating) reflections.update(craft.position); // from inside nobody sees the hull shine
     timing?.push(performance.now());
     if (mode === "flying") {
       const hs = hudState(lastAltitude, lastNearest);
@@ -1647,7 +1706,16 @@ function boot() {
       earthSide?.glow(dt, time, craft.velocity);
       composer.setIndoors(aboard.floating || eva.inHab);
     }
+    const unseen = !down && aboard.floating && !aboard.interior.seesOut(camera) ? outside() : null;
     composer.render(dt);
+    if (unseen) for (const o of unseen) o.visible = true;
+  }
+
+  /** Aboard with no window in the picture: hides all that is outside (and returns it, to show again). */
+  function outside() {
+    const hide = [...scene.children.filter((o) => o !== harbor.root), ...harbor.root.children.filter((o) => o !== aboard.interior.root)].filter((o) => o.visible && !(o as Light).isLight);
+    for (const o of hide) o.visible = false;
+    return hide;
   }
 
   /** Velocity relative to what you're flying against (the station / the ground) — what the pilot cares about. */
@@ -1683,7 +1751,7 @@ function boot() {
 
     // Waypoint: on screen → diamond; off screen or behind → arrow on an ellipse.
     let waypoint: HudState["waypoint"] = null;
-    const from = aboard.floating ? camera.position : eva.onFoot ? eva.astro.position : craft.position;
+    const from = aboard.floating ? camera.position : eva.onFoot ? eva.astro.position : earthStatus.outside ? earthSide!.walk.position : craft.position;
     const wp = runner.waypoint(wpWorld, from) || (vehicle === "lazarus" && harborDock.engaged && !harborDock.docked && !!harborDock.waypoint(wpWorld)) || (onEarth() && !earthStatus.landed && (earthStatus.target(wpWorld, from), true));
     mapState.waypoint = wp ? wpWorld : null;
     if (wp) {
@@ -1786,7 +1854,8 @@ function boot() {
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
     dock: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake"], ["P", "Autopilot"], ["K", "Abort"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     docked: [["G", "Board Harbor"], ["K", "Undock"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Use"], ["V", "1st · 3rd person"]],
+    station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Take · use"], ["V", "1st · 3rd person"]],
+    stationHeld: [["Click", "Use it"], ["R", "Look closer"], ["Q E", "Turn it"], ["X", "Other hand"], ["T", "Toss"], ["Right click", "Let go"], ["F", "Put back"]],
     ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Rudder · sidestep"], ["Q E", "Roll"], ["B", "Brake to hover"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
     walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
@@ -1804,10 +1873,9 @@ function boot() {
       ctxState.keys = walk.active ? (walk.onFoot ? KEYS.walk : KEYS.none) : earthStatus.landed ? KEYS.airLanded : KEYS.air;
       if (walk.active) ctxState.prompt = walk.prompt;
       else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: earthSide!.tele.afloat ? "Hold to lift off" : "Hold to lift off  ·  G  step outside" };
-      else if (earthStatus.toField < 9000 && ship.belly!.gearTarget < 0.5 && craft.speed < GEAR_LIMIT) ctxState.prompt = { key: "L", text: "Gear down  ·  P  approach autopilot" };
     }
     else if (aboard.inside) {
-      ctxState.keys = aboard.floating ? KEYS.station : KEYS.none;
+      ctxState.keys = aboard.floating ? (aboard.holding ? KEYS.stationHeld : KEYS.station) : KEYS.none;
       ctxState.prompt = aboard.prompt();
     }
     else if (vehicle === "ranger") ctxState.keys = KEYS.ranger;

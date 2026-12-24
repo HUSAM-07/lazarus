@@ -3,10 +3,12 @@ import type { Input } from "../../engine/input";
 import type { Craft } from "../../ship/craft";
 import { Ground } from "../ground";
 import { EARTH } from "../layout";
-import type { GroundKind, Solids } from "../types";
+import type { GroundKind, SolidBox, Solids } from "../types";
 import { aeroCoeffs, atmosphere, clamp, heatFlux, HULL, smooth, type AeroCoeffs, type Air } from "./air";
 import { BELLY, Contacts, INERTIA, type WheelInput } from "./contacts";
-import { bearing, blankCommand, clearCommand, CRUISE, entryBraking, entryPath, Pilot, wrap, type ShipState } from "./guidance";
+import { Aim } from "./aim";
+import { Guard, LEVEL_OFF } from "./guard";
+import { Arrival, bearing, blankCommand, clearCommand, CRUISE, PAD, Pilot, STEEP_BANK, wrap, type ShipState, type Site } from "./guidance";
 import type { AirEvents, AirTelemetry } from "./types";
 
 const DEG = 180 / Math.PI;
@@ -25,8 +27,8 @@ const BURNER = 2.4 * WEIGHT;
 /** Hover jets along the belly: 1.6 weights, so 0.6 g spare to stop a sink. Side jets: 4 m/s² any way across. */
 const HOVER = 1.6 * WEIGHT;
 const SIDE = 4 * M;
-/** Attitude jets (rad/s²: pitch, yaw, roll): the same as in space. Good for the hover and for thin air. */
-const JETS = new Vector3(0.55, 0.45, 0.8);
+/** Attitude jets (rad/s²: pitch, yaw, roll), with the hover jets throttled left against right for the roll. Good for the hover and for thin air. */
+const JETS = new Vector3(0.7, 0.6, 1.7);
 /** Control surfaces and natural stability (moment coefficients). Surface torque grows with q: at 100 m/s it is already twice the jets'. */
 const SURFACE = new Vector3(0.14, 0.035, 0.04);
 const STABLE = { pitch: 0.25, trim: 0.05, yaw: 0.09, roll: 0.03 };
@@ -34,20 +36,21 @@ const DAMP = { pitch: 3.2, yaw: 0.35, roll: 0.45 };
 
 /** Load factor the computer allows, and the angle of attack it will not go past (rad): 1° short of the stall. */
 const G_MAX = 6;
-const G_MIN = -2;
+const G_MIN = -0.8;
 const ALPHA_MAX = 0.29;
 const ALPHA_MIN = -0.16;
 
 /**
- * The throttle lever. Its last 70 % is thrust, and stays where you leave it.
- * The first 30 % is a speed: 0–90 m/s, held by the jets, brakes and engines
- * together, with 0 meaning stop. So one lever runs from hovering to
- * Mach 0.86, and pulling it right back always ends in a hover.
+ * How fast she closes on the aim: rad/s per rad of error, after taking off
+ * what she will still turn while rolling level. That lead is what makes it
+ * arrive without overshoot at any speed: the loop through the bank's lag is
+ * then critically damped or better, whatever the gain.
  */
-const DETENT = 0.3;
-const HOVER_TOP = 90;
-/** Thrust just past the detent: what holds 90 m/s level. */
-const IDLE_THRUST = 0.13;
+const CLOSE = 1.7;
+/** Below this the aim counts as level (rad): she locks onto the height she has, instead of creeping up or down half a degree. */
+const LEVEL = 0.014;
+/** Under this speed (m/s) letting go of W stops her: small moves over a pad are press-and-release. */
+const NUDGE = 5;
 
 /** Skin: J/m²K of the leading edge (sets how fast it follows the heating), and where it starts to come apart (K). */
 const SKIN_HEAT = 2500;
@@ -57,6 +60,8 @@ const SIGMA = 5.670374e-8 * 0.85;
 /** Beyond this from the city she is turned back (m). */
 const EDGE = 110000;
 const STEP = 1 / 120;
+/** How far ahead the ground is looked at (s). */
+const AHEAD = [1, 2, 3.2, 4.8, 6.8, 9];
 
 /**
  * The Lazarus in air: a six-degree-of-freedom rigid body pushed about by
@@ -66,8 +71,8 @@ const STEP = 1 / 120;
  * The computer never moves the ship: it works out which angle of attack,
  * thrust and jet force would do what was asked, and commands those. The air
  * does the rest. (This is "dynamic inversion", with the "Unified" STOVL law
- * the F-35B inherited: the stick asks for g and bank at speed, which fade
- * into vertical speed and turn rate as the hover jets take the weight.)
+ * the F-35B inherited: the aim asks for a direction of flight, by bank and
+ * g at speed, by turn rate and vertical speed once the hover jets have the weight.)
  */
 export class AirFlight implements Craft {
   readonly position = new Vector3();
@@ -86,10 +91,13 @@ export class AirFlight implements Craft {
   readonly tele: AirTelemetry = {
     airspeed: 0, mach: 0, asl: 0, agl: 0, vs: 0, aoa: 0, slip: 0, g: 1, q: 0, density: 1.225, heat: 0, skin: 288, stall: 0, hover: 0,
     pitch: 0, bank: 0, heading: 0, flightPath: 0, throttle: 0, thrust: 0, airbrake: 0, gear: 0, landed: false, afloat: false, surface: "ground", assist: "Flight",
+    aim: null, set: 0, dodge: 0, touch: null,
   };
+  /** Where the pilot points. The camera looks along it, the ship flies onto it. */
+  readonly aim = new Aim();
   gearDown = false;
   autopilot: "off" | "approach" | "hover" = "off";
-  /** Fly-by-wire on (T toggles). Off: the stick moves the surfaces and jets, and that's all. */
+  /** Fly-by-wire on (T toggles). Off: the mouse is a stick that moves the surfaces and jets, and that's all. */
   assist = true;
   /** The clock the sea is drawn with (EarthFrame.time), so she floats on the waves you see. Runs on its own if nobody sets it. */
   time = 0;
@@ -98,7 +106,14 @@ export class AirFlight implements Craft {
     return this.contacts.reach;
   }
 
+  /** Speed she keeps when no key asks for another (m/s), and whether it was reached on the afterburner. Raw mode: the thrust lever, 0..1. */
+  private set = 0;
+  private hot = false;
   private lever = 0;
+  /** W or Shift was down last frame. */
+  private pushing = false;
+  private pulling = 0;
+  private stopping = false;
   private contacts: Contacts;
   private pilot: Pilot;
   private cmd = blankCommand();
@@ -114,10 +129,20 @@ export class AirFlight implements Craft {
   private airbrake = 0;
 
   // The computer's memory.
-  private path = 0;
+  private lookout: Guard;
+  private arrival = new Arrival();
+  private level: number | null = null;
+  private side = 0;
+  /** Load factor she could pull right now (g). */
+  private able = 1;
+  /** The gear was put down by the computer, or she took off with it: it may come up by itself. */
+  private gearOurs = false;
+  private gearWas = false;
+  private boxes: SolidBox[] = [];
+  private spot = { x: 0, y: 0, z: 0, ok: true };
   private entry = false;
   private entryBrake = false;
-  private hands = 0;
+  private carrying = false;
   private flying = "off";
   private turningBack = false;
 
@@ -139,7 +164,6 @@ export class AirFlight implements Craft {
   private hurtT = 0;
   private wasFast = false;
   private felt = 1;
-  private ahead = Infinity;
   private under: GroundKind = "ground";
 
   private accel = new Vector3();
@@ -165,12 +189,13 @@ export class AirFlight implements Craft {
 
   constructor(
     private ground: Ground,
-    solids: Solids,
+    private solids: Solids,
     private feet: Vector3[],
     private events: AirEvents,
   ) {
     this.contacts = new Contacts(ground, solids, feet);
     this.pilot = new Pilot(ground);
+    this.lookout = new Guard(solids, ground.height);
     this.state = { position: this.position, velocity: this.velocity, heading: 0, mach: 0, agl: 0, below: BELLY };
   }
 
@@ -191,16 +216,24 @@ export class AirFlight implements Craft {
     this.accel.set(0, 0, 0);
     this.contacts.reset();
     const v = velocity.length();
-    this.path = v > 5 ? Math.asin(clamp(velocity.y / v, -1, 1)) : 0;
+    this.forward(this.fwd);
+    if (Math.hypot(velocity.x, velocity.z) > 5) this.aim.set(bearing(velocity.x, velocity.z), Math.asin(clamp(velocity.y / v, -1, 1)));
+    else this.aim.set(bearing(this.fwd.x, this.fwd.z), 0);
+    this.aim.idle = 9;
+    this.aim.cuts++;
+    this.lookout.reset();
+    this.arrival.begin();
+    this.carrying = false;
+    this.level = null;
+    this.gearOurs = false;
+    this.gearWas = this.gearDown;
     atmosphere(position.y, this.air);
     this.entry = this.entryBrake = position.y > 12000 && v / this.air.sound > 1.8;
-    this.hands = 9;
     this.wasFast = v > this.air.sound;
     this.assist = true;
-    this.lever = this.main = this.hover = this.airbrake = 0;
-    // Dropped into level flight: the lever where it holds this speed. Into a hover: right back.
-    if (!this.entry && v > HOVER_TOP) this.lever = clamp(DETENT + (v - HOVER_TOP) * 0.0014, DETENT, 0.7);
-    else if (!this.entry) this.lever = (v / HOVER_TOP) * DETENT;
+    this.lever = this.main = this.hover = this.airbrake = this.pulling = this.side = 0;
+    this.pushing = this.stopping = this.hot = false;
+    this.set = this.entry ? CRUISE : v < NUDGE ? 0 : v;
     this.tele.gear = this.gearDown ? 1 : 0;
     this.tele.skin = this.entry ? 1000 : this.air.temperature;
     this.tele.landed = this.tele.afloat = false;
@@ -215,8 +248,9 @@ export class AirFlight implements Craft {
     this.good.q.copy(this.quaternion);
     this.good.v.copy(velocity);
     this.look();
+    this.tele.surface = this.under;
     // The hover jets are already lit if that's what is holding her up.
-    this.hover = this.tele.agl > 1 ? WEIGHT * (1 - smooth(45, 90, v * Math.sqrt(this.air.density / 1.225))) : 0;
+    this.hover = this.tele.agl > 0.25 ? WEIGHT * (1 - smooth(45, 90, v * Math.sqrt(this.air.density / 1.225))) : 0;
   }
 
   reset(position: Vector3, lookAt: Vector3, velocity?: Vector3) {
@@ -231,8 +265,9 @@ export class AirFlight implements Craft {
     this.time += dt;
     if (input.justPressed("KeyT")) {
       this.assist = !this.assist;
-      this.path = this.tele.flightPath / DEG;
-      this.events.toast(this.assist ? "Flight assist on" : "Flight assist off", this.assist ? "The computer holds your path" : "Raw controls: she can stall");
+      if (this.assist) this.aim.set(this.course(), clamp(this.tele.flightPath, -30, 30) / DEG), (this.set = this.tele.airspeed), (this.level = null);
+      else this.lever = clamp(this.main / DRY, 0, 1);
+      this.events.toast(this.assist ? "Point and fly" : "Raw controls", this.assist ? "She goes where you point" : "The mouse is the stick, W and S the throttle: she can stall · T goes back");
     }
     const gear = this.gearDown || (this.autopilot === "approach" && this.pilot.phase !== "transit") ? 1 : 0;
     this.tele.gear += clamp(gear - this.tele.gear, -dt / 3.2, dt / 3.2);
@@ -275,127 +310,313 @@ export class AirFlight implements Craft {
     const y = this.ground.at(p.x, p.z, p.y - below, this.hit).y;
     this.under = this.hit.kind;
     t.agl = p.y - below - (Number.isFinite(y) ? y : 0);
-    // The lowest she'd be over the terrain (not the towers) if she flew on level for up to 9 s.
-    this.ahead = Infinity;
-    if (speed > 90 && t.agl < 3500 && t.gear < 0.5)
-      for (let s = 3; s <= 9; s += 2) {
-        const top = this.ground.at(p.x + v.x * s, p.z + v.z * s, -1e7, this.hit).y;
-        if (top === top) this.ahead = Math.min(this.ahead, p.y - below - top);
-      }
     this.state.mach = t.mach;
     this.state.agl = t.agl;
     this.state.below = below;
   }
 
+  /** Bearing she is going, or pointing when that means nothing. */
+  private course() {
+    const v = this.velocity;
+    return Math.hypot(v.x, v.z) > 12 ? bearing(v.x, v.z) : this.state.heading;
+  }
+
   private hands_(dt: number, input: Input) {
-    const c = this.cmd, t = this.tele;
+    const c = this.cmd, t = this.tele, V = t.airspeed, aim = this.aim;
     clearCommand(c);
+    // From here on a gamepad's buttons count as the keys they stand for.
+    input.usePad();
     const key = (...k: string[]) => (input.down(...k) ? 1 : 0);
-    const dz = (v: number) => (Math.abs(v) < 0.05 ? 0 : (v - Math.sign(v) * 0.05) / 0.95);
-    c.pull = clamp(-dz(input.stick.y) + key("ArrowUp") - key("ArrowDown"), -1, 1);
-    c.turn = clamp(dz(input.stick.x) + key("ArrowRight") - key("ArrowLeft"), -1, 1);
-    c.roll = key("KeyQ") - key("KeyE");
-    c.rudder = key("KeyD") - key("KeyA");
     const w = key("KeyW"), s = key("KeyS"), up = key("Space", "KeyR"), dn = key("KeyC", "KeyF", "ControlLeft"), stop = key("KeyB");
-    const shift = key("ShiftLeft", "ShiftRight");
-    const hovering = t.airspeed < HOVER_TOP;
-
-    // ---- the lever: a nudge is a few m/s in the hover, two seconds end to end in flight.
-    const slow = this.lever < DETENT;
-    if (w || shift) {
-      this.lever += dt * (slow ? (hovering ? 0.055 : 0.4) : 0.35);
-      this.entryBrake = false;
-    }
-    if (s || stop) this.lever -= dt * (stop ? 3 : slow ? 0.12 : 0.5);
-    // Let go under 12 m/s and she stops: small moves over a pad are press-and-release.
-    if (!w && !shift && this.lever < 0.04) this.lever = 0;
-    this.lever = clamp(this.lever, 0, 1);
-    c.brake = !!(s || stop);
+    const shift = key("ShiftLeft", "ShiftRight"), side = key("KeyD") - key("KeyA");
+    c.roll = key("KeyQ") - key("KeyE");
     c.burner = !!shift;
-    if (this.lever < DETENT) {
-      c.speed = (this.lever / DETENT) * HOVER_TOP;
-      // Idle eases off; S and B mean it.
-      c.slow = stop ? 16 : s ? 12 : 3.5;
-    }
-
-    // ---- vertical
-    if (up) c.climb = 10;
-    if (dn) c.climb = -clamp(0.14 * t.agl + 0.5, 0.8, 14);
-    if (stop && !up && !dn && !c.pull) c.climb = 0;
-
+    c.brake = !!(s || stop);
     this.fwdInput = w - Math.max(s, stop);
-    this.strafeInput = c.rudder;
+    this.strafeInput = side;
     this.liftInput = up - dn;
-
-    // ---- entry: the computer flies the line and spends the energy until somebody takes the stick
-    this.hands = Math.abs(c.pull) > 0.15 || up || dn || stop ? 0 : this.hands + dt;
-    if (t.mach < 1.05) this.entryBrake = false;
-    if (this.entryBrake) {
-      c.speed = CRUISE;
-      c.slow = entryBraking(this.state);
-      // Diving on purpose closes the airbrake: that's how you come in too steep, and too hot.
-      if (c.pull < -0.2) c.speed = 3000;
-    }
-    if (this.entry && this.hands > 5 && t.flightPath < 0) {
-      c.pull = 0;
-      const path = entryPath(this.state);
-      c.climb = this.velocity.length() * Math.sin(path);
-      if (this.lever < DETENT && !c.brake) {
-        c.speed = CRUISE;
-        c.slow = entryBraking(this.state);
-      }
-      if (path > -0.03 && t.flightPath > -5 && t.mach < 0.9) {
-        // Down: hand her over level, with the lever where it holds this speed.
-        this.entry = false;
-        this.path = 0;
-        this.lever = Math.max(this.lever, 0.38);
-      }
-    } else if (t.mach < 0.8 && this.hands === 0) this.entry = false;
-
-    // ---- the edge of the world: a wide, gentle turn home
-    const r = Math.hypot(this.position.x, this.position.z);
-    const homeErr = wrap(bearing(-this.position.x, -this.position.z) - bearing(this.velocity.x, this.velocity.z));
-    if (r > EDGE && Math.abs(homeErr) > 0.5 && !this.turningBack) {
-      this.turningBack = true;
-      this.events.toast("Turning back", "Nothing but ocean out here. Port Halden is behind you");
-    }
-    if (this.turningBack && (r < EDGE - 12000 || (r < EDGE + 40000 && Math.abs(homeErr) < 0.2))) this.turningBack = false;
-    if (this.turningBack && this.autopilot === "off") {
-      c.bank = clamp(homeErr * 1.2, -0.75, 0.75);
-      c.yaw = clamp(homeErr, -0.3, 0.3);
-      c.speed = 260;
-      c.slow = 25;
-      c.burner = false;
+    if (this.assist || this.autopilot !== "off") this.point(dt, input, side);
+    else {
+      // ---- raw: the mouse is a stick that springs back, W and S a thrust lever.
+      const dz = (a: number) => (Math.abs(a) < 0.05 ? 0 : (a - Math.sign(a) * 0.05) / 0.95);
+      c.pull = clamp(-dz(input.stick.y) + key("ArrowUp") - key("ArrowDown"), -1, 1);
+      c.turn = clamp(dz(input.stick.x) + key("ArrowRight") - key("ArrowLeft"), -1, 1);
+      c.rudder = side;
+      this.lever = clamp(this.lever + dt * ((w || shift ? 0.35 : 0) - (s || stop ? 0.5 : 0)), 0, 1);
+      aim.set(this.course(), t.flightPath / DEG);
+      this.entry = this.entryBrake = false;
     }
 
-    // ---- autopilots
     if (this.autopilot !== this.flying) {
       this.flying = this.autopilot;
-      this.path = t.flightPath / DEG;
-      this.pilot.begin();
-      this.lever = clamp(t.airspeed > HOVER_TOP ? DETENT + (t.airspeed - HOVER_TOP) * 0.0014 : (t.airspeed / HOVER_TOP) * DETENT, 0, 0.7);
-      if (t.airspeed < 4) this.lever = 0;
-      this.entry = this.entryBrake = false;
+      if (this.autopilot === "off") (this.set = V < NUDGE ? 0 : V), (this.level = null), aim.set(this.course(), clamp(t.flightPath, -20, 20) / DEG);
+      else this.pilot.begin(this.autopilot === "approach" ? this.pickSite() : PAD);
+      this.entry = this.entryBrake = this.stopping = false;
+      this.lookout.reset();
     }
     if (this.autopilot !== "off" && !this.crashed) {
       clearCommand(c);
       if (this.autopilot === "approach") this.pilot.approach(this.state, c, dt);
       else this.pilot.hold(this.state, c);
       this.fwdInput = this.strafeInput = this.liftInput = 0;
-      this.lever = clamp(((c.speed ?? 0) / HOVER_TOP) * DETENT, 0, 0.5);
+      aim.carry(c.course ?? this.state.heading, V > 20 ? Math.asin(clamp(c.climb / V, -0.6, 0.6)) : -0.12, dt);
+      this.set = c.speed;
       if (t.landed && this.pilot.phase === "descent") {
         this.autopilot = this.flying = "off";
-        this.lever = 0;
+        this.set = 0;
+        aim.set(this.state.heading, 0);
       }
     }
+    this.gearCare(up, dt);
 
     // ---- on the ground: what counts as wanting to leave it
     this.liftKey = up ? this.liftKey + dt : 0;
-    const wantsUp = this.liftKey > (t.landed ? 0.35 : 0) || (c.pull > 0.15 && t.airspeed > 50) || (this.autopilot !== "off" && (c.climb ?? 0) > 1);
+    const pulled = this.assist ? aim.pitch > 0.06 && V > 72 && !!(w || shift) : c.pull > 0.15 && V > 50;
+    const wantsUp = this.liftKey > (t.landed ? 0.35 : 0) || pulled || (this.autopilot !== "off" && c.climb > 1);
     if (wantsUp) this.lifting = true;
     else if (!this.down || dn) this.lifting = false;
-    if (this.asleep && (this.lifting || this.lever > 0 || c.burner)) this.asleep = false;
+    if (this.asleep && (this.lifting || w || shift || this.lever > 0)) this.asleep = false;
     if (this.crashed) clearCommand(c);
+  }
+
+  /**
+   * Point and fly: the hand moves the aim, the keys the speed and the height,
+   * and this turns them into a bearing, a vertical speed and a speed for the
+   * laws in `step`, bent where that would end in the ground or a tower.
+   */
+  private point(dt: number, input: Input, side: number) {
+    const c = this.cmd, t = this.tele, v = this.velocity, V = t.airspeed, aim = this.aim;
+    const up = this.liftInput > 0, dn = this.liftInput < 0;
+    const x0 = aim.yaw, y0 = aim.pitch;
+    const moved = aim.hand(dt, input, !input.freeLook);
+    if (moved && this.lookout.insist(wrap(aim.yaw - x0), aim.pitch - y0)) this.events.toast("Guard off", "Your aim, your way · back in 4 s");
+
+    // ---- A and D: slide sideways in the hover; at speed they sweep the aim round just as fast as a steep turn follows it.
+    const wing = smooth(22, 42, V);
+    c.rudder = side * (1 - wing);
+    if (side && wing > 0 && !this.down) {
+      const rate = Math.min(0.5, (G * 1.7) / Math.max(V, 20));
+      if (wrap(aim.yaw - this.course()) * side < rate * 2.4 + 0.1) aim.set(aim.yaw + side * wing * rate * 1.25 * dt, aim.pitch);
+      aim.idle = 0;
+    }
+
+    // ---- speed: hold a key to change it, let go to keep it.
+    const push = this.fwdInput > 0 || c.burner, slowing = input.down("KeyS"), stop = input.down("KeyB");
+    const ahead = V > 40 ? V : v.x * Math.sin(this.state.heading) - v.z * Math.cos(this.state.heading);
+    this.pulling = slowing && !push ? this.pulling + (ahead < 0.6 ? dt : 0) : 0;
+    if (push) {
+      c.speed = 4000;
+      this.set = Math.max(ahead, 0);
+      this.hot = c.burner && V > 200;
+      this.entryBrake = this.stopping = false;
+    } else if (this.pushing) this.set = ahead < NUDGE ? 0 : ahead + Math.min(2, V * 0.02);
+    this.pushing = push;
+    if (stop) (this.stopping = true), (this.set = 0), (this.entryBrake = false);
+    if (slowing && !push) {
+      // Right back and still held, in the hover: she backs away at 4 m/s.
+      this.set = ahead < NUDGE ? 0 : ahead;
+      this.stopping = false;
+      c.speed = this.pulling > 0.5 && !this.down && !t.afloat && V < 8 ? -4 : 0;
+      c.slow = 12;
+    } else if (!push) {
+      c.speed = this.set;
+      c.slow = this.stopping ? 16 : 5;
+      if (this.stopping) c.brake = V > 1 || stop;
+      if (this.stopping && V < 1) this.stopping = false;
+    }
+
+    // ---- entry: until a hand takes the ring, the computer carries it down the line to the city
+    if (t.mach < 1.05 && this.entryBrake) this.entryBrake = false;
+    let course = aim.yaw, path = this.stopping && aim.idle > 0.5 ? 0 : aim.pitch;
+    if (this.entry) {
+      const a = this.arrival, done = a.update(this.state);
+      // Near the line is near enough to be given it back: generously while she is still too high and too fast, never out of a dive.
+      const over = aim.pitch - a.path, near = Math.abs(wrap(a.course - aim.yaw)) < (this.entryBrake ? 0.36 : 0.2) && over > -0.25 && over < (this.entryBrake ? 0.6 : 0.25);
+      // A hand takes the ring; let go near the line for 4 s and the computer has it again.
+      const mine = aim.idle < 4 || !(near || this.carrying) || up || dn || stop;
+      this.carrying = !mine;
+      if (this.entryBrake) {
+        c.speed = CRUISE;
+        c.slow = a.slow;
+        // Diving on purpose closes the airbrake: that's how you come in too steep, and too hot.
+        if (path < a.path - 0.3) c.speed = 3000;
+      }
+      if (!mine) {
+        aim.carry(a.course, a.path, dt, 0.9);
+        (course = aim.yaw), (path = aim.pitch);
+        if (!push && !slowing) this.set = a.speed;
+        if (!push && !slowing && !this.entryBrake) c.speed = a.speed;
+        if (done) {
+          this.entry = false;
+          this.autopilot = "approach";
+          this.events.toast("Turning right for Idlewild", "The autopilot has it · move the mouse to take over");
+        }
+      } else if (t.mach < 0.8 || t.mach > 1 && this.position.y > 31000) this.entry = false;
+    }
+
+    // ---- the edge of the world: a wide, gentle turn home
+    const r = Math.hypot(this.position.x, this.position.z), home = bearing(-this.position.x, -this.position.z);
+    const homeErr = Math.abs(wrap(home - bearing(v.x, v.z)));
+    if (r > EDGE && homeErr > 0.5 && !this.turningBack) {
+      this.turningBack = true;
+      this.events.toast("Turning back", "Nothing but ocean out here. New York is behind you");
+    }
+    if (this.turningBack && (r < EDGE - 12000 || (r < EDGE + 40000 && homeErr < 0.2))) this.turningBack = false;
+    if (this.turningBack) {
+      aim.carry(home, clamp(aim.pitch, -0.2, 0.2), dt, 2);
+      course = home;
+      c.bank = 0.75;
+      c.speed = 260;
+      c.slow = 25;
+      c.burner = false;
+    }
+
+    // ---- too slow to climb that steeply on the wings: keep the speed she needs instead
+    path = Math.min(path, 0.35 + 1.1 * smooth(60, 130, V * Math.sqrt(t.density / 1.225)));
+
+    // ---- towers and bridges
+    if (!this.down && !this.turningBack) {
+      this.lookout.update(dt, this.position, v, course, path, t.bank / DEG, Math.acos(clamp(1.05 / Math.max(this.able, 1.1), 0, 1)), Math.min(0.4, (G / Math.max(V, 20)) * clamp(0.7 * (this.able - 1), 0.2, 2)), this.state.below);
+      const moving = smooth(8, 20, V);
+      course += this.lookout.yaw * moving;
+      const over = this.lookout.pitch * moving;
+      path += (Math.max(path, LEVEL_OFF) - path) * Math.min(1, over / 0.05) + over;
+      if (this.lookout.limit < c.speed) (c.speed = Math.max(this.lookout.limit, 0)), (c.slow = 14), (c.brake = true);
+      // In the hover nothing turns fast enough to matter: stop short of the wall. Holding W creeps on.
+      if (V < 45) {
+        const room = this.lookout.ahead(this.position, v, this.state.below, 160), most = room >= 160 ? Infinity : Math.sqrt(2 * 1.6 * Math.max(0, room - 5)) + (this.fwdInput > 0 ? 2 : 0);
+        if (most < Math.abs(c.speed)) (c.speed = Math.sign(c.speed) * most), (c.slow = 10);
+        if (room < 60 && most < 9) c.rudder *= Math.max(0.15, most / 9);
+      }
+    } else this.lookout.reset();
+
+    // ---- height
+    let climb = V * Math.sin(path);
+    if (Math.abs(path) < LEVEL && !up && !dn) {
+      if (this.level === null && Math.abs(v.y) < 3 + V * 0.01) this.level = this.position.y + v.y * 0.6;
+      climb = this.level === null ? 0 : clamp((this.level - this.position.y) * 0.5, -4 - V * 0.02, 4 + V * 0.02);
+    } else this.level = null;
+    const brisk = smooth(40, 70, V);
+    if (up) climb = Math.max(0, climb) + Math.min(40, 10 + 0.12 * V);
+    // Down on the jets: the lower, the slower, 0.8 m/s at the ground, whatever is under her.
+    if (dn) climb = -clamp(0.14 * t.agl + 0.5, 0.8, 14 + 0.1 * V) + brisk * Math.min(0, climb);
+    if (!this.down) climb = Math.max(climb, dn ? (V > 60 && t.gear < 0.5 ? (7 - t.agl) * 0.8 : -99) : this.floor(V));
+    if (this.entryBrake) climb = clamp(climb, v.y - 160, v.y + 160);
+    c.course = course;
+    c.climb = climb;
+  }
+
+  /**
+   * She looks after herself near the ground: the fastest she may sink (m/s,
+   * negative) from here. Gear up, she rounds out 15 to 40 m above whatever the
+   * terrain does in the next nine seconds; gear down, it's a flare that meets
+   * the runway at about 1.5 m/s. Holding C goes lower all the same.
+   */
+  private floor(V: number) {
+    const t = this.tele, p = this.position, v = this.velocity;
+    if (t.gear > 0.5) return -(0.2 * Math.max(0, t.agl) + 1 + 0.03 * Math.max(0, t.agl - 60));
+    const least = 12 + 0.11 * V, a = 15;
+    // Sink v needs v·τ + v²/2a to stop, with τ ≈ 1 s to get the g on.
+    const stop = (h: number) => (h > 0 ? a - Math.sqrt(a * a + 2 * a * h) : Math.min(-h / 1.5, 3 + V * 0.4));
+    let need = stop(t.agl - least);
+    if (V > 40 && t.agl < 3500)
+      for (const s of AHEAD) {
+        const top = this.ground.at(p.x + v.x * s, p.z + v.z * s, -1e7, this.hit).y;
+        if (top !== top) continue;
+        // By then she could have pulled up this much harder: a hill ahead only counts once it takes a real climb.
+        const late = Math.max(0, s - 1.5), gain = Math.min(4 * late * late, 0.3 * V * late);
+        need = Math.max(need, (top + least - (p.y - this.state.below) - gain) / s);
+      }
+    return Math.min(need, V * 0.5 + 3);
+  }
+
+  /** The gear looks after itself when she is slow and low, and says so; it comes up again once she is on her way. */
+  private gearCare(up: number, dt: number) {
+    const t = this.tele;
+    if (this.gearDown !== this.gearWas) {
+      // Somebody pulled the handle: theirs until the next landing.
+      this.gearWas = this.gearDown;
+      this.gearOurs = false;
+      this.gearRest = 20;
+    }
+    this.gearRest = Math.max(0, this.gearRest - dt);
+    if (this.down) this.gearOurs = true;
+    const landing = this.autopilot === "approach" && t.agl < 160 && t.airspeed < 80;
+    if (!this.gearDown && !this.down && !up && t.surface !== "water" && (landing || (this.assist && t.agl < 60 && t.airspeed < 28 && this.set < 30 && !this.pushing && this.gearRest === 0))) this.setGear(true);
+    else if (this.gearDown && this.gearOurs && this.autopilot === "off" && t.agl > 40 && t.airspeed > 95) this.setGear(false);
+  }
+  private gearRest = 0;
+
+  private setGear(down: boolean) {
+    if (!this.events.gear) return;
+    this.gearDown = this.gearWas = down;
+    this.gearOurs = true;
+    this.events.gear(down);
+    this.events.toast(down ? "Gear down" : "Gear up", down ? "Slow and low: ready to land" : "");
+  }
+
+  /** P: land. Hovering low over a clear spot she takes that; from anywhere else, the pad at Idlewild. Returns what to tell the pilot. */
+  land(): string {
+    const here = this.pickSite() !== PAD;
+    this.autopilot = "approach";
+    return here ? "Setting down right here" : "Flying to Idlewild Field";
+  }
+
+  private pickSite(): Site {
+    const p = this.position, t = this.tele;
+    if (t.airspeed > 30 || t.agl > 130 || Math.hypot(p.x - PAD.x, p.z - PAD.z) < 250) return PAD;
+    // Under her, or the nearest clear spot within 60 m.
+    for (let r = 0; r <= 60; r += 12)
+      for (let i = 0; i < (r ? 10 : 1); i++) {
+        const a = (i / 10) * 6.283, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+        if (this.flat(x, z)) return { x, z, y: this.hit.y };
+      }
+    return PAD;
+  }
+
+  /** Is there room to stand at (x, z)? Leaves the height of the spot in `hit.y`. */
+  private flat(x: number, z: number): boolean {
+    const y = this.position.y - this.state.below, h = this.state.heading, sin = Math.sin(h), cos = Math.cos(h);
+    let lo = Infinity, hi = -Infinity;
+    for (const f of this.feet) {
+      const g = this.ground.at(x + f.x * cos - f.z * sin, z + f.x * sin + f.z * cos, y, this.hit);
+      if (g.kind === "water" || g.y !== g.y) return false;
+      lo = Math.min(lo, g.y);
+      hi = Math.max(hi, g.y);
+    }
+    if (hi - lo > 2.4) return false;
+    const n = this.solids.query(x, z, 27, this.boxes) || 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.boxes[i];
+      if (b.y1 < hi + 3 || b.y0 > y + 12) continue;
+      const c = Math.cos(b.angle), s = Math.sin(b.angle), dx = x - b.x, dz = z - b.z;
+      if (Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - b.hx), Math.max(0, Math.abs(dx * s + dz * c) - b.hz)) < 24) return false;
+    }
+    this.hit.y = (lo + hi) / 2;
+    return true;
+  }
+
+  /** Camera: how much of the way from `from` to `to` is clear of buildings, 0..1. */
+  sight(from: Vector3, to: Vector3, margin = 3): number {
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, half = Math.hypot(dx, dz) / 2;
+    const n = this.solids.query((from.x + to.x) / 2, (from.z + to.z) / 2, half + margin, this.boxes) || 0;
+    let clear = 1;
+    for (let i = 0; i < n; i++) {
+      const b = this.boxes[i], c = Math.cos(b.angle), s = Math.sin(b.angle), px = from.x - b.x, pz = from.z - b.z;
+      let t0 = 0, t1 = clear;
+      const slab = (o: number, d: number, lo: number, hi: number) => {
+        if (Math.abs(d) < 1e-6) return void (o < lo || o > hi ? (t1 = -1) : 0);
+        const a = (lo - o) / d, e = (hi - o) / d;
+        t0 = Math.max(t0, Math.min(a, e));
+        t1 = Math.min(t1, Math.max(a, e));
+      };
+      slab(px * c - pz * s, dx * c - dz * s, -b.hx - margin, b.hx + margin);
+      slab(from.y, dy, b.y0 - margin, b.y1 + margin);
+      slab(px * s + pz * c, dx * s + dz * c, -b.hz - margin, b.hz + margin);
+      // Starting inside (she is brushing the wall) doesn't count: only what stands between.
+      if (t0 <= t1 && t0 > 0) clear = Math.min(clear, t0);
+    }
+    return clear;
   }
 
   // ------------------------------------------------------------------ one slice of physics
@@ -441,7 +662,7 @@ export class AirFlight implements Craft {
     const grounded = this.down && !this.lifting;
     const equivalent = V * Math.sqrt(air.density / 1.225);
     /** 1: hanging on the jets, 0: on the wings. By true speed for the control law, by air pressure for the weight. */
-    const slow = 1 - smooth(45, 90, V);
+    const slow = 1 - smooth(18, 40, V);
     const share = 1 - smooth(45, 90, equivalent);
     const torque = this.torque;
     let mainWant = 0, brakeWant = 0, hoverWant = 0, sideX = 0, sideZ = 0;
@@ -455,7 +676,6 @@ export class AirFlight implements Craft {
       brakeWant = c.brake && this.lever === 0 ? 1 : 0;
       hoverWant = this.liftInput > 0 ? HOVER : 0;
       if (this.liftInput < 0) force.addScaledVector(this.up, -SIDE);
-      this.path = Math.asin(clamp(v.y / Math.max(V, 1), -1, 1));
     } else {
       // ---- along: speed wanted, or thrust from the lever
       const back = this.vh.set(v.x, 0, v.z);
@@ -465,7 +685,7 @@ export class AirFlight implements Craft {
         this.t1.set(this.fwd.x, 0, this.fwd.z);
         if (this.t1.lengthSq() < 0.01) this.t1.copy(this.up).setY(0).multiplyScalar(-Math.sign(this.fwd.y));
         this.t1.normalize();
-        wanted.copy(this.t1).multiplyScalar(c.speed ?? V);
+        wanted.copy(this.t1).multiplyScalar(c.speed);
         // Right of the nose, level: a sidestep of up to 9 m/s.
         wanted.x += -this.t1.z * c.rudder * 9;
         wanted.z += this.t1.x * c.rudder * 9;
@@ -473,67 +693,88 @@ export class AirFlight implements Craft {
       const maxA = c.slow > 10 ? 6 : 4.5;
       const push = wanted.sub(back).multiplyScalar(0.9).clampLength(0, maxA);
 
-      // ---- up: load factor on the wings, vertical speed on the jets
+      // ---- the turn: how hard to bend the path sideways and up (m/s²) to bring it onto the aim
       const gamma = Math.asin(clamp(v.y / Math.max(V, 1), -1, 1));
       const cosG = Math.max(0.05, Math.cos(gamma));
       const phi = Math.atan2(-this.right.y, this.up.y);
+      const vh = Math.max(Math.hypot(v.x, v.z), 8), chi = V > 12 ? bearing(v.x, v.z) : this.state.heading;
+      const nose = Math.abs(this.fwd.y) < 0.995 ? bearing(this.fwd.x, this.fwd.z) : this.state.heading;
+      const roll = authZ / INERTIA.z;
+      // Fast, a degree is a lot of metres a second: close more slowly, or a hair's breadth would mean a 60° bank.
+      const close = CLOSE * Math.min(1, 330 / V);
+      let across = 0;
+      if (c.course !== null) {
+        let e = wrap(c.course - chi);
+        // Dead astern either way round will do, but not both by turns.
+        if (Math.abs(e) > 2.7 && this.side) e = this.side * (e * this.side > 0 ? Math.abs(e) : 2 * Math.PI - Math.abs(e));
+        else this.side = Math.sign(e);
+        // From the lift alone: side force comes and goes with every breath of slip, and following it makes her wag.
+        const now = (((aero.dot(this.up) + this.hover) / M) * (this.up.x * Math.cos(chi) + this.up.z * Math.sin(chi))) / vh;
+        // Half of what the turn would still do while she rolls level, plus the lag of the controls.
+        const lead = 0.3 + 0.5 * Math.max(Math.abs(phi) / 1.6, 2 * Math.sqrt(Math.abs(phi) / (roll * 0.6)));
+        across = vh * close * (e - now * lead);
+      }
+      const gammaNow = (this.accel.y * cosG - (this.accel.x * Math.sin(chi) - this.accel.z * Math.cos(chi)) * Math.sin(gamma)) / Math.max(V, 20);
+      const rise = Math.max(V, 20) * close * (Math.asin(clamp(c.climb / Math.max(V, 1), -0.985, 0.985)) - gamma - clamp(gammaNow, -0.5, 0.5) * 0.35);
+
+      // ---- what she can carry here: wings to the edge of the stall, plus the hover jets where they reach
+      const top = ALPHA_MAX + 0.14 * smooth(1, 2.5, mach);
+      const perRad = qS * co.slope + this.main;
+      const carry = 1 - smooth(85, 115, equivalent);
+      const able = Math.min(G_MAX, (0.93 * (qS * co.slope * (top - co.zero) + this.main * top + HOVER * carry)) / WEIGHT);
+      // Both bends at once within that, with her weight taken first.
+      let ay = clamp(rise / G, G_MIN - cosG, G_MAX), ax = across / G;
+      ax = clamp(ax, -9, 9);
+      const A = ax * ax + ay * ay, B = cosG * ay, C = cosG * cosG - able * able;
+      if (A > 1e-9 && A + 2 * B + C > 0) {
+        const k = clamp((-B + Math.sqrt(Math.max(0, B * B - A * C))) / A, 0, 1);
+        (ax *= k), (ay *= k);
+      }
+      this.able = able;
+      // Turning and diving at once: a push would turn a banked ship the wrong way. So, as long as there is a turn to
+      // make, she rolls just past a right angle and pulls through both (or, on an autopilot's gentler bank, eases off
+      // to 0.35 g and lets her weight take her down). Straight ahead she may push.
+      const turning = smooth(0.1, 0.8, Math.abs(ax)), diving = c.bank < STEEP_BANK ? 0 : turning * smooth(0.3, 1, -ay);
+      const least = G_MIN + (Math.min(0.35, cosG) * (1 - diving) + Math.max(-0.15 * Math.abs(ax), -0.6) * diving - G_MIN) * turning;
+      const liftUp = Math.max(cosG + ay, least), most = c.bank + 0.35 * diving;
+      const bank = clamp(Math.atan2(ax, Math.max(0.65, liftUp) * (1 - diving) + liftUp * diving), -most, most) * (diving + (1 - diving) * smooth(-0.2, 0.4, liftUp));
+
+      // ---- load factor: whatever puts that much of it upwards at the bank she has right now
       // How much of the lift points up, along the plane the path climbs in.
-      const upright = V > 5 ? clamp((this.lift.y / cosG), -1, 1) : 1;
-      let climb = c.climb;
-      let n: number;
-      const held = Math.max(0.35, upright);
-      if (c.pull !== 0) {
-        const pull = c.pull * Math.pow(Math.abs(c.pull), 0.4);
-        // Up to +5 / −3 g on top of level, but turning the path no faster than 26°/s.
-        const most = (V * 0.45) / G;
-        n = (upright > 0 ? cosG / held : cosG) + clamp(pull * (pull > 0 ? 5 : 3), -most, most);
-        // Where she'll be heading once the g has come off again: that's the path to hold when the stick is let go.
-        this.path = clamp(gamma + clamp(((n * upright - cosG) * G) / Math.max(V, 40), -0.4, 0.4) * 0.7, -1.5, 1.5);
-        if (slow > 0 && climb === null) climb = V * Math.sin(gamma) * (1 - slow) + pull * 9 * slow;
-      } else {
-        if (climb !== null) this.path = Math.asin(clamp(climb / Math.max(V, 20), -0.97, 0.97));
-        else this.path *= Math.exp(-h * 1.5 * smooth(0.6, 1, slow));
-        const bend = clamp((this.path - gamma) * 1.1 * V, (this.entry ? -1.6 : -1.2) * G, 1.6 * G);
-        n = upright > 0.05 ? (cosG + bend / G) / held : 0.4;
-      }
-      // A stick that's nearly centred counts as centred here: a mouse never is, quite.
-      if (c.pull > -0.15 && climb === null && upright > 0.05) {
-        const floor = this.floor(V);
-        if (gamma < floor + 0.1) n = Math.max(n, (cosG + clamp((floor - gamma) * 1.1 * V, -1.2 * G, 1.6 * G) / G) / held);
-        this.path = Math.max(this.path, Math.min(floor, 0));
-      }
-      n = clamp(n, G_MIN, G_MAX);
-      const climbWant = climb ?? V * Math.sin(this.path);
-      const lift1 = n * G * (1 - slow) + slow * ((G + clamp(1.6 * (climbWant - v.y), -5, 5.2)) / Math.max(0.6, this.up.y));
+      const upright = V > 5 ? clamp(this.lift.y / cosG, -1, 1) : 1;
+      let n = upright > 0.05 ? liftUp / Math.max(0.17, upright) : 0.4;
+      n += (ax * Math.sin(phi) + liftUp * Math.cos(phi) - n) * diving;
+      if (c.roll && upright < 0.35) n = 1;
+      n = clamp(n, G_MIN, Math.max(1, able));
+      const lift1 = n * G * (1 - slow) + slow * ((G + clamp(1.6 * (c.climb - v.y), -5, 5.2)) / Math.max(0.6, this.up.y));
 
       // Angle of attack that gives that lift (the inverse of aeroCoeffs' straight part, plus the engine's own lift).
-      const perRad = qS * co.slope + this.main;
-      const top = ALPHA_MAX + 0.14 * smooth(1, 2.5, mach);
       let aoa = perRad > 1 ? (lift1 * M * (1 - share) + qS * co.slope * co.zero) / perRad : 0;
       aoa = clamp(aoa, ALPHA_MIN, top);
 
       // The jets make up what the wings don't: nothing above ~110 m/s of air, all of it at a standstill.
-      const carry = 1 - smooth(85, 115, equivalent);
       const wing = aero.dot(this.up);
       hoverWant = clamp((lift1 * M - wing) * carry, 0, HOVER);
 
-      // ---- bank and yaw
-      const most = Math.min(0.45 + 0.75 * smooth(50, 130, V), Math.atan((V * 0.36) / G));
-      const bank = c.bank ?? c.turn * most;
-      // No quicker round than the lean and the side jets can bend the path: she turns, she doesn't skid.
-      const yawH = c.bank === null ? c.turn * Math.min(0.36, (G * Math.tan(most) + 2) / Math.max(V, 1)) : c.yaw;
+      // ---- bank and yaw. In the hover the nose goes to the aim, no faster than it can stop again.
+      let yawH = 0;
+      if (c.course !== null) {
+        const e = wrap(c.course - nose), a = Math.abs(e);
+        yawH = Math.sign(e) * Math.min(1.5 * a, Math.sqrt(2 * 0.3 * a), 0.55);
+      }
 
       // Flight: turn with the path (v × a / v²), and close the error in angle of attack, slip and bank.
       const V2 = Math.max(V * V, 900);
       const turn = this.t1.crossVectors(v, this.accel).multiplyScalar(1 / V2).clampLength(0, 1).applyQuaternion(this.inv);
       const rate = this.rate;
       rate.x = turn.x + clamp((aoa - alpha) * 2.6, -0.8, 0.8);
-      rate.y = turn.y + clamp((-0.11 * c.rudder - beta) * 2.2, -0.6, 0.6);
-      let rollErr = wrap(bank - phi);
-      // Over the top of a loop there is no "level": hold still until the pull is over. Near vertical, likewise.
-      if (c.pull > 0.25 && Math.abs(phi) > 1.6 && c.turn === 0 && c.bank === null) rollErr = 0;
-      rate.z = turn.z - clamp(rollErr * 2, -1.1, 1.1) * clamp(cosG * 2.5 - 0.25, 0, 1);
-      if (c.roll) rate.z = c.roll * 1.6;
+      rate.y = turn.y + clamp(-beta * 2.2, -0.6, 0.6);
+      // Roll no faster than she can stop in time. Near vertical there is no "level": hold still.
+      const rollErr = wrap(bank - phi), ra = Math.abs(rollErr);
+      rate.z = turn.z - Math.sign(rollErr) * Math.min(2.6 * ra, Math.sqrt(2 * 0.55 * roll * ra), 1.7) * clamp(cosG * 2.5 - 0.25, 0, 1);
+      if (c.roll) rate.z = c.roll * 1.8;
+      // Roll about the way she flies, not about her own spine: nose high, that would swing her into a sideslip.
+      rate.y += (w.z - turn.z) * Math.tan(clamp(alpha, -0.3, 0.45));
 
       // Hover: stand upright, leaning a little into every push so you can see it coming.
       if (slow > 0) {
@@ -541,8 +782,6 @@ export class AirFlight implements Craft {
         const up = this.t2.set(push.x * lean, G, push.z * lean);
         const side = this.t1.set(-this.fwd.z, 0, this.fwd.x).normalize();
         up.addScaledVector(side, V * yawH * 0.8 + c.roll * -2.5);
-        // Nose: up with a pull, and a few degrees high as she settles onto the jets.
-        up.addScaledVector(this.t1.set(this.fwd.x, 0, this.fwd.z).normalize(), -G * (c.pull * 0.12));
         up.normalize().applyQuaternion(this.inv);
         this.rateH.set(clamp(up.z * 1.3, -0.35, 0.35), -yawH, clamp(-up.x * 1.4, -0.4, 0.4));
         rate.multiplyScalar(1 - slow).addScaledVector(this.rateH, slow);
@@ -563,7 +802,7 @@ export class AirFlight implements Craft {
       torque.set(
         INERTIA.x * clamp((rate.x - w.x) * k, -1.8, 1.8) - this.moment.x,
         INERTIA.y * clamp((rate.y - w.y) * k, -1.0, 1.0) - this.moment.y,
-        INERTIA.z * clamp((rate.z - w.z) * k, -2.8, 2.8) - this.moment.z,
+        INERTIA.z * clamp((rate.z - w.z) * 6, -4, 4) - this.moment.z,
       );
       // Standing on two legs, the hover jets at the other end hold it up and let it down slowly (the load is
       // measured, so they answer it before it turns her).
@@ -576,31 +815,25 @@ export class AirFlight implements Craft {
 
       // ---- along the hull: engines push, brakes and the forward jets hold back
       const along = force.dot(this.fwd) + (this.airbrake * HULL.brakeDrag * qS);
-      if (c.speed !== null) {
-        const fast = clamp((c.speed - V) * 0.55, -c.slow, 7);
-        const level = push.dot(this.fwd);
-        const need = M * (fast * (1 - slow) + level * slow) - along;
-        mainWant = clamp(need, 0, DRY);
-        if (need < 0) {
-          brakeWant = clamp(-need / Math.max(1, HULL.brakeDrag * qS), 0, 1);
-          sideZ = clamp(need + brakeWant * HULL.brakeDrag * qS, -SIDE, 0) * (1 - smooth(70, 120, V));
-        }
-      } else mainWant = DRY * (IDLE_THRUST + ((this.lever - DETENT) / (1 - DETENT)) * (1 - IDLE_THRUST));
-      if (c.brake) brakeWant = Math.max(brakeWant, this.lever < DETENT ? 1 : 0.4);
+      const fast = clamp((c.speed - V) * 0.55, -c.slow, 7);
+      const level = push.dot(this.fwd);
+      const need = M * (fast * (1 - slow) + level * slow) - along;
+      // Past Mach 0.86 only the afterburner got her there, so only it can keep her there.
+      mainWant = clamp(need, 0, this.hot ? BURNER : DRY);
+      if (need < 0) {
+        brakeWant = clamp(-need / Math.max(1, HULL.brakeDrag * qS), 0, 1);
+        sideZ = clamp(need + brakeWant * HULL.brakeDrag * qS, -SIDE, 0) * (1 - smooth(70, 120, V));
+      }
+      if (c.brake && c.speed < V) brakeWant = 1;
       // Sideways in the hover: cancel drift. (Weight leaning over the wing is counted in `force`.)
       if (slow > 0) sideX = clamp(M * push.dot(this.right) - (force.dot(this.right)), -SIDE, SIDE) * slow;
       if (grounded) {
         sideX = 0;
         sideZ = 0;
-        if (c.speed !== null) mainWant = clamp(M * (c.speed - V * Math.sign(-vb.z || 1)) * 0.6, 0, 0.5 * DRY);
-        brakeWant = Math.max(brakeWant, V > 25 && this.lever === 0 ? 1 : 0);
+        mainWant = clamp(M * (c.speed - V * Math.sign(-vb.z || 1)) * 0.6, 0, 0.9 * DRY);
+        brakeWant = Math.max(brakeWant, V > 25 && c.speed === 0 ? 1 : 0);
       }
       if (this.contacts.wet > 1 && !this.lifting) hoverWant = Math.min(hoverWant, this.hover);
-      // The jets work at speed too: Space and C are always there.
-      if (this.liftInput !== 0 && this.autopilot === "off" && !grounded) {
-        if (this.liftInput > 0) hoverWant = Math.max(hoverWant, 0.6 * WEIGHT * smooth(60, 110, V));
-        else force.addScaledVector(this.up, -SIDE * smooth(60, 110, V));
-      }
     }
     if (c.burner && !this.crashed) mainWant = BURNER;
 
@@ -618,9 +851,12 @@ export class AirFlight implements Craft {
     const ct = this.contacts, wh = this.wheels;
     wh.gear = t.gear;
     // Idle on the ground is brakes: gently while rolling, hard with S or B, parked at walking pace.
-    const idle = c.speed !== null && this.assist ? clamp((V - c.speed) * 0.12, 0, 0.45) : 0;
-    wh.brake = this.lifting ? 0 : c.brake ? 1 : this.lever === 0 && V < 3 ? 1 : idle;
-    wh.steer = (c.turn + c.rudder ? clamp(c.turn + c.rudder, -1, 1) : 0) * 0.6 * (1 - 0.9 * smooth(5, 60, V));
+    const raw = !this.assist && this.autopilot === "off", parked = raw ? this.lever === 0 : c.speed === 0;
+    const idle = raw ? 0 : clamp((V - c.speed) * 0.12, 0, 0.45);
+    wh.brake = this.lifting ? 0 : c.brake ? 1 : parked && V < 3 ? 1 : idle;
+    // Taxiing, the nose legs follow the ring too; A and D turn them all the way.
+    const steer = raw ? c.turn + c.rudder : c.rudder + (c.course === null ? 0 : wrap(c.course - this.state.heading) * 1.5);
+    wh.steer = clamp(steer, -1, 1) * 0.6 * (1 - 0.9 * smooth(5, 60, V));
     ct.step(h, this, wh, this.time);
     force.add(ct.force);
     torque.add(ct.torque);
@@ -656,20 +892,6 @@ export class AirFlight implements Craft {
 
   private legsAll() {
     return this.contacts.legs === (1 << this.feet.length) - 1;
-  }
-
-  /**
-   * Hands off, she looks after herself: the steepest flight path (rad) the
-   * computer lets her keep near the ground. Gear up, it levels 80 m over
-   * whatever is ahead (a hill ahead counts as the ground, and she climbs over
-   * it); gear down, it's a flare that meets the runway at about 1.5 m/s.
-   * Push the stick, or hold C, to go lower.
-   */
-  private floor(V: number) {
-    const t = this.tele;
-    if (V < 30 || this.down || this.autopilot !== "off") return -9;
-    const least = t.gear > 0.5 ? -(0.22 * Math.max(0, t.agl) + 1) : Math.min((80 - Math.min(t.agl, this.ahead)) / 6, V * 0.35);
-    return Math.asin(clamp(least / V, -1, 0.35));
   }
 
   /** Heating, skin temperature, and what too much of it does. */
@@ -713,7 +935,7 @@ export class AirFlight implements Craft {
         this.touchT = -1;
         if (!this.crashed) {
           // Down is down: idle, unless W is held for a touch-and-go.
-          if (!this.lifting && this.fwdInput <= 0) this.lever = 0;
+          if (!this.lifting && this.fwdInput <= 0) this.lever = this.set = 0;
           this.events.touchdown(this.touchVs, ct.kind);
         }
       }
@@ -767,7 +989,7 @@ export class AirFlight implements Craft {
 
     // ---- at rest?
     const v = this.velocity.length();
-    const still = v < 0.12 && this.angular.length() < 0.012 && this.down && ct.wet === 0 && !this.lifting && !this.cmd.burner && this.lever === 0;
+    const still = v < 0.12 && this.angular.length() < 0.012 && this.down && ct.wet === 0 && !this.lifting && !this.cmd.burner && this.lever === 0 && this.set === 0 && this.fwdInput <= 0;
     this.rest = still ? this.rest + dt : 0;
     if (this.rest > 0.6 && !this.asleep && !this.crashed && this.hover < 0.02 * WEIGHT) {
       // Asleep: frozen exactly where the springs settled, so nothing can shiver.
@@ -790,7 +1012,11 @@ export class AirFlight implements Craft {
     t.surface = this.down || this.asleep ? ct.kind : this.under;
     t.g = this.felt;
     t.hover = clamp(this.hover / WEIGHT, 0, 1);
-    t.throttle = this.lever;
+    t.throttle = clamp(this.main / DRY, 0, 1);
+    t.set = this.assist || this.autopilot !== "off" ? this.set : -1;
+    t.aim = t.set < 0 ? null : this.aim;
+    t.dodge = this.lookout.active && this.autopilot === "off" ? Math.sign(this.lookout.yaw) || 1 : 0;
+    this.touchSpot();
     t.thrust = clamp(this.main / BURNER, 0, 1);
     t.airbrake = this.airbrake;
     this.boosting = c.burner && !this.crashed;
@@ -803,9 +1029,22 @@ export class AirFlight implements Craft {
       : !this.assist ? "Raw"
       : this.turningBack ? "Turning back"
       : this.down ? "Taxi"
-      : this.entry && t.mach > 0.9 ? "Entry"
-      : t.airspeed < 68 ? "Hover"
+      : this.entry ? (t.mach > 0.9 ? "Entry" : "Arrival")
+      : this.lookout.active ? "Avoiding"
+      : t.airspeed < 40 ? "Hover"
       : "Flight";
+  }
+
+  /** Slow and low: where the feet would meet the ground if she sank from here, and whether they could stand there. */
+  private touchSpot() {
+    const t = this.tele, p = this.position, v = this.velocity, s = this.spot;
+    if (t.landed || t.afloat || this.down || t.agl > 220 || t.airspeed > 45) return void (t.touch = null);
+    const k = Math.min(1.5, t.agl / 12);
+    const x = p.x + v.x * k, z = p.z + v.z * k;
+    s.ok = this.flat(x, z);
+    if (!s.ok) this.ground.at(x, z, p.y - this.state.below, this.hit);
+    (s.x = x), (s.z = z), (s.y = Number.isFinite(this.hit.y) ? this.hit.y : 0);
+    t.touch = s;
   }
 
   /** Whatever happens, never hand NaN to the renderer: go back to the last good frame, at half the speed. */

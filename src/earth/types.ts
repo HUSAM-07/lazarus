@@ -27,10 +27,15 @@ export interface SolidBox {
   y1: number;
 }
 
-/** Things standing on the ground. Implemented by `city/`. */
+/** Things standing on the ground. */
 export interface Solids {
   /** Boxes that may touch a circle (x, z, r); fills `out` and returns how many. No allocation. */
   query(x: number, z: number, r: number, out: SolidBox[]): number;
+  /**
+   * Sloping surfaces you can stand and drive on (bridge decks, ramps): the height of the highest one over (x, z)
+   * that is no higher than `y`, or -Infinity. Flat tops are boxes; the bare ground is the height field.
+   */
+  deckAt?(x: number, z: number, y: number): number;
 }
 
 export type GroundKind = "ground" | "water" | "paved" | "roof";
@@ -78,5 +83,9 @@ export interface EarthModule {
   update(f: EarthFrame): void;
   /** Full-screen passes to run after the scene is drawn, before bloom and tone mapping. */
   readonly passes?: Pass[];
+  /** What this part puts in the way: joined with everybody else's in `EarthWorld.solids` (read after `init`; boxes may move later, within their first footprint). */
+  readonly solids?: Solids;
+  /** Plain stand-ins for the baked sun shadows (not culled, no LOD), read after every `init`. */
+  shadowCasters?(): Object3D[];
   dispose(): void;
 }

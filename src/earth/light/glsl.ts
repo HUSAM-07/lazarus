@@ -17,7 +17,7 @@ for (const t of [white, black, clear, noSky, noShadow]) t.needsUpdate = true;
 const flat = new Vector2(EARTH.sun.x, EARTH.sun.z).normalize();
 /** Horizontal direction to the sun: the shadow maps' u axis (v is a quarter turn on). */
 export const SUN_FLAT = flat;
-export const SHADOW_LAYERS = 4;
+export const SHADOW_LAYERS = 6;
 
 export const earthUniforms = {
   eSunDir: { value: EARTH.sun.clone() },
@@ -28,6 +28,8 @@ export const earthUniforms = {
   eSkyColor: { value: new Vector3(0.42, 0.55, 0.8) },
   /** The same for any direction: E(n) = eAmb[0] + eAmb[1]·x + eAmb[2]·y + eAmb[3]·z. */
   eAmb: { value: [new Vector3(0.3, 0.38, 0.52), new Vector3(), new Vector3(0.12, 0.17, 0.28), new Vector3()] },
+  /** How far the eye has opened up for the shade (see `fillAt`): every sky and bounce light is drawn this much brighter. */
+  eFill: { value: new Vector3(1.2, 1.15, 1.05) },
   eTime: { value: 0 },
   eCurve: { value: 1 / (2 * EARTH.curveRadius) },
   eSkyTex: { value: noSky },
@@ -35,8 +37,10 @@ export const earthUniforms = {
   /** x: the horizon's direction.y from the camera, y: the camera's height in the sky table. */
   eAirAt: { value: new Vector4(horizonY(2), 0, 0, 0) },
   eShadowTex: { value: noShadow },
-  /** Per layer (city, field, range, far): u0, v0, 1/size, metres per texel (0: not baked). */
+  /** Per layer (Manhattan south, north, airfield, boroughs, range, far): u0, v0, 1/size each way. */
   eShadowRect: { value: Array.from({ length: SHADOW_LAYERS }, () => new Vector4(0, 0, 0, 0)) },
+  /** How far a row leans per metre across, metres per texel along and across, 1 once baked. */
+  eShadowTexel: { value: Array.from({ length: SHADOW_LAYERS }, () => new Vector4(0, 1, 1, 0)) },
   /** Filled by the clouds: sun let through (0..1), read where the sun's ray through a point meets sea level. */
   eCloudShadow: { value: white },
   eCloudShadowRect: { value: new Vector4(0, 0, 0, 0) },
@@ -47,6 +51,16 @@ export const earthUniforms = {
   /** Someone on foot: where they stand, and w = 1 while they do. */
   eWalker: { value: new Vector4(0, 0, 0, 0) },
 } as Record<string, { value: unknown }>;
+
+/**
+ * The light in the shade is right by the book (a wall turned from the sun gets 9 % of what one facing it does; the IES clear
+ * sky says 10), but nobody sees a street that way: eyes and cameras open up for it, and take its blue for grey. So sky and
+ * bounce are drawn brighter, and warmer, the nearer the eye is to the ground. Sunlit walls hardly change: the sun does most there.
+ */
+export function fillAt(agl: number, out: Vector3): Vector3 {
+  const t = Math.max(0, Math.min(1, (agl - 40) / 260)), k = 1 - t * t * (3 - 2 * t);
+  return out.set(1.2 + 0.8 * k, 1.15 + 0.6 * k, 1.05 + 0.35 * k);
+}
 
 /** Vertex helper: bend a world position down with distance from the camera (the planet's curve). */
 export const EARTH_CURVE_GLSL = /* glsl */ `
@@ -91,10 +105,12 @@ uniform vec3 eSunColor;
 uniform vec3 eSunHigh;
 uniform vec3 eSkyColor;
 uniform vec3 eAmb[4];
+uniform vec3 eFill;
 uniform float eTime;
 uniform sampler2D eAirTex;
 uniform highp sampler2DArray eShadowTex;
 uniform vec4 eShadowRect[${SHADOW_LAYERS}];
+uniform vec4 eShadowTexel[${SHADOW_LAYERS}];
 uniform sampler2D eCloudShadow;
 uniform vec4 eCloudShadowRect;
 uniform sampler2D eShipTex;
@@ -107,31 +123,49 @@ vec3 eSunAt(float y) { return mix(eSunColor, eSunHigh, 1.0 - exp(-max(y, 0.0) / 
 
 // The baked shadow: for every (x, z), the height below which the sun is hidden, and how far off the thing hiding it is.
 // The maps lie along the sun's direction, so the long sides of every shadow run along texel rows: no staircase.
-bool eIn(vec2 p, vec4 r) { return r.w > 0.0 && max(abs((p.x - r.x) * r.z - 0.5), abs((p.y - r.y) * r.z - 0.5)) < 0.498; }
+vec2 eOn(vec2 p, int i) { return (vec2(p.x - eShadowTexel[i].x * p.y, p.y) - eShadowRect[i].xy) * eShadowRect[i].zw; }
+bool eIn(vec2 uv) { return max(abs(uv.x - 0.5), abs(uv.y - 0.5)) < 0.498; }
 float eLand(vec3 wp) {
+  if (eShadowTexel[0].w <= 0.0) return 1.0;
   vec2 p = vec2(dot(wp.xz, vec2(${n(flat.x)}, ${n(flat.y)})), dot(wp.xz, vec2(${n(-flat.y)}, ${n(flat.x)})));
-  int layer = eIn(p, eShadowRect[1]) ? 1 : eIn(p, eShadowRect[0]) ? 0 : eIn(p, eShadowRect[2]) ? 2 : 3;
-  vec4 r = eShadowRect[layer];
-  vec2 uv = (p - r.xy) * r.z;
-  if (r.w <= 0.0 || max(abs(uv.x - 0.5), abs(uv.y - 0.5)) > 0.498) return 1.0;
+  int layer = 0;
+  vec2 uv = eOn(p, 0);
+  // The two of the island share a lean and an origin line: which one is only a matter of how far across.
+  if (uv.y > 0.997) uv = eOn(p, layer = 1);
+  if (!eIn(uv)) {
+    uv = eOn(p, layer = 2);
+    if (!eIn(uv)) {
+      uv = eOn(p, layer = 3);
+      if (!eIn(uv)) uv = eOn(p, layer = 4);
+      if (!eIn(uv)) uv = eOn(p, layer = 5);
+      if (!eIn(uv)) return 1.0;
+    }
+  }
+  vec4 r = eShadowRect[layer], q = eShadowTexel[layer];
   // Step along the ray to the sun first: a lit slope or wall must not shade itself (texels are flat, the ground isn't).
-  float push = layer < 2 ? r.w * 1.7 : r.w * 1.5;
+  // On the island a neighbouring row lies 2.4 m up the avenue, which is straight into a wall that faces down it: further there.
+  // The hangar's long side is the same case. The two widest have texels twice as long as wide: half of that is step enough.
+  float along = layer < 4 ? q.y : q.y * 0.5, push = along * (layer < 3 ? 2.4 : 1.5);
   uv.x += push * ${n(Math.hypot(EARTH.sun.x, EARTH.sun.z))} * r.z;
   float y = wp.y + push * eSunDir.y;
   vec3 v = wp - cameraPosition;
   // The wide maps are smooth, and 2.5 km away a texel of the fine ones is smaller than a pixel: one filtered read will do.
-  if (layer >= 2 || dot(v, v) > 6.25e6) {
-    vec2 s = textureLod(eShadowTex, vec3(uv, float(layer)), 0.0).rg;
-    float a = r.w * 0.16 + s.g * 0.006;
+  if (layer >= 4 || dot(v, v) > 6.25e6) {
+    // Far ground is drawn with ever larger triangles, metres off the true height: near-grazing slopes would flicker in and out of shade.
+    float loose = 0.0005 * length(v);
+    y += loose;
+    // The two widest maps have half a sheet each.
+    vec2 s = textureLod(eShadowTex, layer < 4 ? vec3(uv, float(layer)) : vec3(uv.x * 0.5 + float(layer - 4) * 0.5, uv.y, 4.0), 0.0).rg;
+    float a = along * 0.16 + s.g * 0.006 + loose;
     return smoothstep(-a, a, y - s.r);
   }
-  vec2 t = uv / (r.z * r.w) - 0.5, f = fract(t);
+  vec2 t = uv / (r.zw * q.yz) - 0.5, f = fract(t);
   ivec3 c = ivec3(ivec2(floor(t)), layer);
   vec2 s0 = mix(texelFetch(eShadowTex, c, 0).rg, texelFetch(eShadowTex, c + ivec3(1, 0, 0), 0).rg, f.x);
   vec2 s1 = mix(texelFetch(eShadowTex, c + ivec3(0, 1, 0), 0).rg, texelFetch(eShadowTex, c + ivec3(1, 1, 0), 0).rg, f.x);
   // Two rows shaded by the same edge differ a little: blend the heights, and a slanting roof line comes out straight.
   // Two rows with an edge between them differ a lot: blend the answers, and that edge is one texel soft.
-  float side = smoothstep(1.0, 3.0, abs(s0.r - s1.r) / r.w);
+  float side = smoothstep(1.0, 3.0, abs(s0.r - s1.r) / q.y);
   vec2 s = mix(s0, s1, f.y);
   float a = 0.12 + s.g * 0.006, a0 = 0.12 + s0.g * 0.006, a1 = 0.12 + s1.g * 0.006;
   return mix(smoothstep(-a, a, y - s.r), mix(smoothstep(-a0, a0, y - s0.r), smoothstep(-a1, a1, y - s1.r), f.y * f.y * (3.0 - 2.0 * f.y)), side);
@@ -223,7 +257,9 @@ vec3 eAerialAdd(vec3 color, vec3 wp) {
 }
 
 // Light of the sky and the bounce off the ground on a face turned to n (irradiance).
-vec3 eAmbient(vec3 n) { return max(eAmb[0] + eAmb[1] * n.x + eAmb[2] * n.y + eAmb[3] * n.z, vec3(0.0)); }
+vec3 eAmbientRaw(vec3 n) { return max(eAmb[0] + eAmb[1] * n.x + eAmb[2] * n.y + eAmb[3] * n.z, vec3(0.0)); }
+// The same as the eye takes it (see fillAt): what surfaces use. Raw is for things as bright as the sky itself, like clouds.
+vec3 eAmbient(vec3 n) { return eAmbientRaw(n) * eFill; }
 
 // Diffuse light on a surface: sun (shadowed) + sky + bounce. Multiply by albedo.
 vec3 eDiffuse(vec3 n, vec3 wp, float ao) {

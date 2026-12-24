@@ -3,14 +3,14 @@ import { mulberry32 } from "../../engine/noise";
 import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "../light";
 import type { EarthFrame } from "../types";
 
-/** Gulls: a few loose flocks wheeling over the harbour mouth, the bay and the islands. All motion is in the vertex shader. */
+/** Gulls: a few loose flocks wheeling off the Battery, by Liberty, over the Narrows, the marsh and the Reservoir. All motion is in the vertex shader. */
 const FLOCKS: readonly [number, number, number, number][] = [
   // x, z, height, radius of the round they fly
-  [-1700, 2300, 42, 190],
-  [900, 2100, 30, 130],
-  [3300, 2300, 38, 220],
-  [-5200, 5000, 60, 240],
-  [2300, 6700, 55, 260],
+  [-1500, 3650, 42, 190],
+  [-2300, 5200, 34, 160],
+  [900, 9300, 38, 220],
+  [5600, 4300, 45, 260],
+  [900, -1560, 40, 120],
 ];
 const EACH = 26, SEEN = 2200;
 

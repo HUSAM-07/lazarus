@@ -5,9 +5,16 @@ import { inland } from "../layout";
 import { CITY_FRAGMENT, CITY_VERTEX } from "./glsl";
 import { Mat, Mason, type RGB } from "./mason";
 import { STRUCT_FRAGMENT, STRUCT_VERTEX } from "./struct.glsl";
-import { Boat, type Structures } from "./structures";
 
-const WHITE: RGB = [0.75, 0.74, 0.71], DARK: RGB = [0.03, 0.035, 0.045], DECK: RGB = [0.34, 0.24, 0.15];
+export const enum Boat {
+  Sail = 0,
+  Yacht = 1,
+  Cargo = 2,
+  Ferry = 3,
+  Cruise = 4,
+}
+
+const WHITE: RGB = [0.75, 0.74, 0.71], DARK: RGB = [0.03, 0.035, 0.045], FERRY: RGB = [0.62, 0.26, 0.05], DECK: RGB = [0.34, 0.24, 0.15];
 const BOXES: RGB[] = [[0.42, 0.09, 0.05], [0.05, 0.16, 0.34], [0.5, 0.24, 0.05], [0.09, 0.26, 0.17], [0.5, 0.49, 0.46], [0.36, 0.05, 0.07]];
 
 /** A hull from cross-sections: [x, half-beam at deck, half-beam at waterline, deck height]. Bow last. */
@@ -56,11 +63,11 @@ function model(kind: Boat): { geometry: BufferGeometry; length: number } {
     return { geometry: m.geometry(), length: 236 };
   }
   if (kind === Boat.Ferry) {
-    hull(m, [[-34, 7, 6, 5], [-26, 8.4, 7.4, 5], [22, 8.4, 7.4, 5], [31, 5, 3, 5.6], [36, 0.5, 0.2, 6.4]], [0.05, 0.2, 0.26], Mat.Matte, [0.3, 0.32, 0.32]);
-    m.box(-4, 0, 26, 8, 5, 11.6, WHITE, Mat.Hull);
-    m.box(-6, 0, 20, 6.4, 11.6, 14.6, WHITE, Mat.Hull);
+    hull(m, [[-34, 7, 6, 5], [-26, 8.4, 7.4, 5], [22, 8.4, 7.4, 5], [31, 5, 3, 5.6], [36, 0.5, 0.2, 6.4]], [0.5, 0.17, 0.02], Mat.Matte, [0.3, 0.32, 0.32]);
+    m.box(-4, 0, 26, 8, 5, 11.6, FERRY, Mat.Hull);
+    m.box(-6, 0, 20, 6.4, 11.6, 14.6, FERRY, Mat.Hull);
     m.box(14, 0, 3.4, 7.6, 14.6, 17.4, WHITE, Mat.Hull);
-    m.box(-15, 0, 3, 2, 14.6, 19.5, [0.05, 0.2, 0.26]);
+    m.box(-15, 0, 3, 2, 14.6, 19.5, [0.12, 0.12, 0.12]);
     return { geometry: m.geometry(), length: 70 };
   }
   hull(m, [[-126, 14, 12, 14], [-108, 15.6, 14.6, 14], [78, 15.6, 14.6, 14], [106, 9.5, 5, 16], [130, 0.6, 0.2, 18.5]], WHITE, Mat.Hull, DECK);
@@ -76,35 +83,36 @@ function model(kind: Boat): { geometry: BufferGeometry; length: number } {
 
 /** Ships under way: centre and radius of their circuit, m/s (sign: way round), and the boat. All clear of land (checked in the tests). */
 export const CIRCUITS: readonly { x: number; z: number; r: number; v: number; kind: Boat; phase: number }[] = [
-  { x: 100, z: 4300, r: 2050, v: 9, kind: Boat.Ferry, phase: 0.9 },
-  { x: 100, z: 4300, r: 2050, v: 9, kind: Boat.Ferry, phase: 4.1 },
-  { x: -300, z: 4700, r: 2600, v: -7, kind: Boat.Cargo, phase: 2.6 },
-  { x: 300, z: 14800, r: 4300, v: 8, kind: Boat.Cargo, phase: 4.4 },
-  { x: 4600, z: 1500, r: 560, v: 6, kind: Boat.Ferry, phase: 1.5 },
-  { x: -2300, z: 2500, r: 700, v: 3.2, kind: Boat.Sail, phase: 0.4 },
-  { x: -2250, z: 2550, r: 560, v: 3, kind: Boat.Sail, phase: 1.2 },
-  { x: -1200, z: 3000, r: 480, v: 2.7, kind: Boat.Sail, phase: 2.2 },
-  { x: -1250, z: 3050, r: 610, v: -3.1, kind: Boat.Sail, phase: 4.2 },
-  { x: 3500, z: 1300, r: 320, v: 2.6, kind: Boat.Sail, phase: 3.3 },
-  { x: 3450, z: 1350, r: 410, v: 2.9, kind: Boat.Sail, phase: 5.2 },
-  { x: 1500, z: 2900, r: 420, v: -2.6, kind: Boat.Sail, phase: 5.8 },
-  { x: -700, z: 2600, r: 520, v: 9.5, kind: Boat.Yacht, phase: 3.7 },
-  { x: 2700, z: 2500, r: 560, v: -11, kind: Boat.Yacht, phase: 0.2 },
-  { x: -3300, z: 1900, r: 380, v: 8, kind: Boat.Yacht, phase: 5.1 },
+  // The Upper Bay: orange ferries on one round, sails and yachts inside it.
+  { x: -2300, z: 4700, r: 880, v: 8, kind: Boat.Ferry, phase: 1.2 },
+  { x: -2300, z: 4700, r: 880, v: 8, kind: Boat.Ferry, phase: 4.3 },
+  { x: -2300, z: 4700, r: 520, v: 3, kind: Boat.Sail, phase: 0.4 },
+  { x: -2250, z: 4650, r: 420, v: 2.8, kind: Boat.Sail, phase: 1.9 },
+  { x: -2350, z: 4720, r: 620, v: -10, kind: Boat.Yacht, phase: 3.1 },
+  { x: -2000, z: 3400, r: 440, v: 2.6, kind: Boat.Sail, phase: 5.0 },
+  { x: -2000, z: 3400, r: 340, v: 9, kind: Boat.Yacht, phase: 2.2 },
+  // The way in from the sea.
+  { x: 2700, z: 9000, r: 1650, v: 7, kind: Boat.Cargo, phase: 3.9 },
+  { x: -2700, z: 9000, r: 1200, v: -7, kind: Boat.Cargo, phase: 5.4 },
+  { x: 6300, z: 7300, r: 2850, v: 9, kind: Boat.Cruise, phase: 3.3 },
+  { x: 6300, z: 7300, r: 2100, v: 8, kind: Boat.Cargo, phase: 4.6 },
+  // Off Long Island and in the Sound.
+  { x: 6000, z: 5200, r: 900, v: 3.1, kind: Boat.Sail, phase: 4.2 },
+  { x: 6050, z: 5150, r: 760, v: -2.9, kind: Boat.Sail, phase: 1.2 },
+  { x: 6000, z: 5200, r: 1150, v: 11, kind: Boat.Yacht, phase: 0.2 },
+  { x: 8700, z: -3500, r: 850, v: 3, kind: Boat.Sail, phase: 2.7 },
+  { x: 7800, z: -3100, r: 640, v: -9, kind: Boat.Yacht, phase: 5.1 },
 ];
 export const circuitsOnLand = () => CIRCUITS.filter((c) => Array.from({ length: 90 }, (_, i) => inland(c.x + Math.cos(i / 14.32) * c.r, c.z + Math.sin(i / 14.32) * c.r)).some((d) => d > -60));
 
 const TONES: RGB[] = [[1, 1, 1], [1, 1, 1], [1, 0.97, 0.9], [0.12, 0.2, 0.36], [0.95, 0.95, 0.93], [0.45, 0.1, 0.08]];
 
-export function createBoats(s: Structures, uPx: { value: number }): Group {
+export function createBoats(uPx: { value: number }): Group {
   const rand = mulberry32(31), group = new Group();
   const material = new ShaderMaterial({ uniforms: { ...earthUniforms, uPx }, defines: { BOAT: "" }, vertexShader: STRUCT_VERTEX, fragmentShader: STRUCT_FRAGMENT, side: DoubleSide });
   for (const kind of [Boat.Sail, Boat.Yacht, Boat.Cargo, Boat.Ferry, Boat.Cruise]) {
     const { geometry, length } = model(kind);
-    const list = [
-      ...s.moored.filter((b) => b.kind === kind).map((b) => ({ at: [b.x, b.z, b.angle, b.scale], orbit: [0, 0, 0, 0] })),
-      ...CIRCUITS.filter((c) => c.kind === kind).map((c) => ({ at: [0, 0, c.phase, 1], orbit: [c.x, c.z, c.r, c.v / c.r] })),
-    ];
+    const list = CIRCUITS.filter((c) => c.kind === kind).map((c) => ({ at: [0, 0, c.phase, 1], orbit: [c.x, c.z, c.r, c.v / c.r] }));
     if (!list.length) continue;
     const g = new InstancedBufferGeometry();
     for (const [k, a] of Object.entries(geometry.attributes)) g.setAttribute(k, a);

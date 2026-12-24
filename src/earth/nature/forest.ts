@@ -7,9 +7,10 @@ import { earthUniforms, EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL } from "../light";
 import { EARTH } from "../layout";
 import type { Terrain } from "../terrain";
 import { MORPH_FROM, RANGE } from "../terrain/mesh";
+import { inPark } from "../terrain/place";
 import type { EarthCtx, EarthFrame } from "../types";
 import { AIR_GLSL, GROUND_GLSL } from "../water/shader";
-import { ALBEDO_GLSL, ATLAS_COLUMNS, ATLAS_ROWS, bakeImpostors, FRAME_RADIUS, FRAMES, leafUniforms, OCTA_GLSL } from "./impostor";
+import { ALBEDO_GLSL, ATLAS_COLUMNS, ATLAS_ROWS, bakeImpostors, FRAME_RADIUS, FRAMES, leafUniforms, NORMAL_GLSL, OCTA_GLSL } from "./impostor";
 import { coverUniforms, smooth, SPACING, TREE_GLSL, treeAt, treeDensity, type Tree } from "./placement";
 import { LEAF_GLSL, SWAY_GLSL } from "./shade";
 import type { TreeModel } from "./trees";
@@ -23,33 +24,21 @@ const CELL = 16;
 const STRIDE = 12;
 const MAX_CLOSE = 260, MAX_LIGHT = 1800;
 
-/** Sunlight, sky and haze, worked out in the vertex shader: the fragment one only shades leaves. */
-const LIT_VERTEX = /* glsl */ `
-${AIR_GLSL}
-varying vec3 vHaze;
-varying vec3 vClear;
-varying vec3 vSun;
-void light(vec3 wp) {
-  vSun = eSunAt(wp.y) * eSun(wp);
-  airAt(wp, vHaze, vClear);
-}
-`;
-
 const MESH_VERTEX = /* glsl */ `
 ${EARTH_CURVE_GLSL}
 ${EARTH_LIGHT_GLSL}
-${LIT_VERTEX}
+${LEAF_GLSL}
+${AIR_GLSL}
 ${SWAY_GLSL}
 attribute vec4 aux;
 attribute vec4 iPlace; // foot (x, y, z), scale up
 attribute vec4 iTurn;  // cos, sin, scale sideways, fade
 attribute vec4 iLook;  // tint, density, height (m), 1 if it turns in autumn
 varying vec2 vUv;
-varying vec3 vN;
-varying vec3 vEye;
-varying vec4 vAux;
-varying vec3 vTree; // height share, density, tint
-flat varying float vTurns;
+varying vec2 vLeaf; // 1 leaf, 0 bark; the card's own chance
+varying vec3 vOwn;  // light × tint, for the leaf's colour and for its brightness (treeTints)
+varying vec3 vGrey;
+varying vec3 vHaze;
 flat varying float vFade;
 void main() {
   vec3 p = position * vec3(iTurn.z, iPlace.w, iTurn.z);
@@ -58,13 +47,15 @@ void main() {
   p += swayAt(iPlace.xz, aux.y * up, aux.w, eTime);
   vec3 wp = iPlace.xyz + p;
   vUv = uv;
-  vAux = aux;
-  vN = vec3(iTurn.x * normal.x + iTurn.y * normal.z, normal.y, -iTurn.y * normal.x + iTurn.x * normal.z);
-  vEye = cameraPosition - wp;
-  vTree = vec3(up, iLook.y, iLook.x);
+  vLeaf = aux.zw;
   vFade = iTurn.w;
-  vTurns = iLook.w;
-  light(wp);
+  vec3 n = normalize(vec3(iTurn.x * normal.x + iTurn.y * normal.z, normal.y, -iTurn.y * normal.x + iTurn.x * normal.z)), clear;
+  airAt(wp, vHaze, clear);
+  vec3 sun = eSunAt(wp.y) * eSun(wp) * canopySun(up, iLook.y) * mix(0.35, 1.0, smoothstep(0.2, 0.75, aux.x));
+  vec3 lit = leafLight(vec3(1.0), n, normalize(cameraPosition - wp), sun, aux.x * canopySky(up, iLook.y), aux.z) * clear;
+  treeTints(iLook.x, iLook.w * aux.z, vOwn, vGrey);
+  vOwn *= lit;
+  vGrey *= lit;
   gl_Position = projectionMatrix * viewMatrix * vec4(eBend(wp), 1.0);
 }
 `;
@@ -72,28 +63,21 @@ const MESH_FRAGMENT = /* glsl */ `
 ${EARTH_LIGHT_GLSL}
 ${LEAF_GLSL}
 ${ALBEDO_GLSL}
-varying vec3 vHaze;
-varying vec3 vClear;
-varying vec3 vSun;
 varying vec2 vUv;
-varying vec3 vN;
-varying vec3 vEye;
-varying vec4 vAux;
-varying vec3 vTree;
-flat varying float vTurns;
+varying vec2 vLeaf;
+varying vec3 vOwn;
+varying vec3 vGrey;
+varying vec3 vHaze;
 flat varying float vFade;
 void main() {
   if (vFade < 1.0) {
     float d = ditherAt(gl_FragCoord.xy);
     if (vFade >= 0.0 ? d >= vFade : d < -vFade) discard;
   }
-  vec4 c = leafAlbedo(vUv, vAux);
+  vec4 c = leafAlbedo(vUv, vec4(0.0, 0.0, vLeaf));
   float a = clamp((c.a - 0.5) / max(fwidth(c.a), 0.001) + 0.5, 0.0, 1.0);
   if (a < CUT) discard;
-  float sky = vAux.x * canopySky(vTree.x, vTree.y);
-  vec3 sun = vSun * canopySun(vTree.x, vTree.y) * mix(0.35, 1.0, smoothstep(0.2, 0.75, vAux.x));
-  vec3 color = leafLight(treeTint(c.rgb, vTree.z, vTurns * vAux.z), normalize(vN), normalize(vEye), sun, sky, vAux.z);
-  gl_FragColor = vec4(color * vClear + vHaze, a);
+  gl_FragColor = vec4(c.rgb * vOwn + leafGrey(c.rgb) * vGrey + vHaze, a);
 }
 `;
 
@@ -189,6 +173,8 @@ void main() {
   if (keep <= 0.0) return;
   t.pos.y = drawnHeight(t.pos);
   vec2 s = vec2(t.h * keep / uTall[t.kind]);
+  // Only in a wood do the ones that stay fill in for their neighbours: a lone tree made wider is just a giant.
+  wide = 1.0 + (wide - 1.0) * smoothstep(0.25, 0.7, t.density);
   s.x *= t.w * wide;
   s.y *= 1.0 + (wide - 1.0) * 0.45;
   float radius = uTall[t.kind] * ${FRAME_RADIUS};
@@ -243,8 +229,10 @@ void main() {
 const FAR_FRAGMENT = /* glsl */ `
 ${EARTH_LIGHT_GLSL}
 ${LEAF_GLSL}
+${NORMAL_GLSL}
 uniform sampler2D uAlbedo;
 uniform sampler2D uNormal;
+uniform sampler2D uOpen;
 flat varying vec3 vHaze;
 flat varying vec3 vClear;
 flat varying vec3 vSun;
@@ -275,13 +263,14 @@ void main() {
   vec3 share = vMix * (vec3(ta.a, tb.a, tc.a) + 0.01);
   share /= share.x + share.y + share.z;
   vec3 albedo = ta.rgb * share.x + tb.rgb * share.y + tc.rgb * share.z;
-  vec4 nt = vMix.x > max(vMix.y, vMix.z) ? textureLod(uNormal, a, vLod) : vMix.y > vMix.z ? textureLod(uNormal, b, vLod) : textureLod(uNormal, c, vLod);
-  vec3 n = nt.xyz * 2.0 - 1.0;
+  vec2 at = vMix.x > max(vMix.y, vMix.z) ? a : vMix.y > vMix.z ? b : c;
+  vec3 n = normalFrom(textureLod(uNormal, at, vLod).xy);
+  float open = textureLod(uOpen, at, max(vLod - 1.0, 0.0)).x; // its sheet is half the size
   n = normalize(vec3(vTurn.x * n.x + vTurn.y * n.z, n.y, -vTurn.y * n.x + vTurn.x * n.z) + vec3(0.0, 0.001, 0.0));
   float up = clamp(vTree.x, 0.0, 1.0);
-  float sky = nt.a * canopySky(up, vTree.y);
-  vec3 sun = vSun * canopySun(up, vTree.y) * mix(0.35, 1.0, smoothstep(0.2, 0.75, nt.a));
-  vec3 color = leafLight(treeTint(albedo * albedo, mix(vTree.z, 0.45, vFlat), vTurns) * (1.0 - 0.25 * vFlat), n, normalize(vEye), sun, sky, 1.0);
+  float sky = open * canopySky(up, vTree.y);
+  vec3 sun = vSun * canopySun(up, vTree.y) * mix(0.35, 1.0, smoothstep(0.2, 0.75, open));
+  vec3 color = leafLight(mix(treeTint(albedo * albedo, vTree.z, vTurns), treeMean(albedo * albedo, vTurns), 0.55 * vFlat) * (1.0 - 0.2 * vFlat), n, normalize(vEye), sun, sky, 1.0);
   gl_FragColor = vec4(color * vClear + vHaze, alpha);
 }
 `;
@@ -341,7 +330,8 @@ void main() {
   shade = max(shade, smoothstep(0.09, 0.03, x) * step(y, 0.5) * smoothstep(0.0, 0.02, y));
   // What's left without the sun, colour by colour: blue shade.
   vec3 left = eSkyColor / (eSkyColor + eSunColor * eSunDir.y);
-  gl_FragColor = vec4(mix(vec3(1.0), left, clamp(shade * vStrength, 0.0, 1.0) * 0.92), 1.0);
+  left = mix(left, vec3(dot(left, vec3(0.3333))), 0.35); // and what neighbours, bark and turf send back is not blue
+  gl_FragColor = vec4(mix(vec3(1.0), left, clamp(shade * vStrength, 0.0, 1.0) * 0.84), 1.0);
 }
 `;
 
@@ -357,16 +347,16 @@ const TABLE = 64;
 
 export async function createForest(ctx: EarthCtx, models: TreeModel[], leaves: Texture, height: Record<string, IUniform>) {
   const high = ctx.quality === "high";
-  const reach = high ? REACH : REACH_LOW, frame = high ? 160 : 64;
-  const mesh = high ? new Vector2(68, 74) : new Vector2(50, 56), closeTo = high ? 34 : 24;
+  const reach = high ? REACH : REACH_LOW, frame = high ? 120 : 96;
+  const mesh = high ? new Vector2(68, 74) : new Vector2(50, 56), closeTo = high ? 34 : 20;
   const atlas = await bakeImpostors(ctx.renderer, models, leaves, frame, ctx.breathe);
   const object = new Group();
-  const defines = { CUT: high ? "0.04" : "0.5" };
-  const px = { value: 1000 }, ground = (ctx.height as Terrain).object as Mesh<BufferGeometry, ShaderMaterial> | undefined;
+  const defines: Record<string, string | number> = high ? { CUT: "0.04" } : { CUT: "0.5", PLAIN: 1 };
+  const px = { value: 1000 }, ground = (ctx.height as Terrain).ground as Mesh<BufferGeometry, ShaderMaterial> | null;
   // The terrain's own uniform (height above the ground around), so both always pick the same squares.
   const clear = ground?.material.uniforms.uClear ?? { value: 0 };
   const shared = { ...earthUniforms, ...height, ...coverUniforms };
-  const trash: { dispose(): void }[] = [atlas.albedo, atlas.normal];
+  const trash: { dispose(): void }[] = [atlas.albedo, atlas.normal, atlas.open];
 
   // --- Impostors: one draw up to the first thinning, one for all beyond ----------------------------------------
   const quads = new Uint16Array(CELL * CELL * 6);
@@ -376,7 +366,7 @@ export async function createForest(ctx: EarthCtx, models: TreeModel[], leaves: T
     vertexShader: FAR_VERTEX, fragmentShader: FAR_FRAGMENT, defines, alphaToCoverage: high, side: DoubleSide,
     uniforms: {
       ...shared, uReach: { value: reach }, uMesh: { value: mesh }, uFrame: { value: frame }, uClear: clear, uPx: px, uTall: { value: models.map((m) => m.height) }, uWide: { value: models.map(crownWidth) },
-      uAlbedo: { value: (atlas.albedo as WebGLRenderTarget).texture }, uNormal: { value: (atlas.normal as WebGLRenderTarget).texture },
+      uAlbedo: { value: (atlas.albedo as WebGLRenderTarget).texture }, uNormal: { value: (atlas.normal as WebGLRenderTarget).texture }, uOpen: { value: (atlas.open as WebGLRenderTarget).texture },
     },
   });
   const [front, back] = ["forest", "far forest"].map((name) => {
@@ -413,6 +403,7 @@ export async function createForest(ctx: EarthCtx, models: TreeModel[], leaves: T
 
   // --- Meshes: 6 kinds × 2 weights -----------------------------------------------------------------------------
   const pools = models.flatMap((m, kind) => {
+    // Both sides: with only the outward ones a crown has half its leaves, and the sky shows through it.
     const material = new ShaderMaterial({ vertexShader: MESH_VERTEX, fragmentShader: MESH_FRAGMENT, defines, alphaToCoverage: high, side: DoubleSide, uniforms: { ...shared, ...leafUniforms(m, leaves) } });
     trash.push(material);
     return [m.close, m.light].map((model, weight) => {
@@ -447,7 +438,7 @@ export async function createForest(ctx: EarthCtx, models: TreeModel[], leaves: T
     let any = false, lo = Infinity, hi = -Infinity;
     const steps = level === 0 ? 4 : 6;
     for (let b = 0; b <= steps; b++)
-      for (let a = 0; a <= steps; a++) if (treeDensity((ci + a / steps) * edge, (cj + b / steps) * edge) > 0.004) any = true;
+      for (let a = 0; a <= steps; a++) if (treeDensity((ci + a / steps) * edge, (cj + b / steps) * edge) > 0.004 || inPark((ci + a / steps) * edge, (cj + b / steps) * edge)) any = true;
     if (any)
       for (let b = 0; b <= 2; b++)
         for (let a = 0; a <= 2; a++) {

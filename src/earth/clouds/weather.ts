@@ -14,7 +14,7 @@ export const DECK = {
   cellTile: 65536,
   regionSize: 131072,
   cirrus: 9000,
-  /** Wind (m/s): a light westerly, so clouds drift in from the sea over the harbour. */
+  /** Wind (m/s): a light westerly, so clouds drift in over New Jersey and out to sea. */
   wind: { x: 9, z: -4 },
 } as const;
 export const CELL_RES = 512;
@@ -57,15 +57,15 @@ export function region(x: number, z: number, out: [number, number]) {
   const sea = smooth(1500, 9000, -shore);
   let cover = 0.34 + 0.2 * sea + 0.3 * smooth(0.05, 0.6, hills);
   let tall = 0.5 + 0.35 * sea + 0.45 * smooth(0.1, 0.7, hills);
-  // The front range keeps broken, low cloud so its snow stands clear behind the city; the heavy deck is beyond it.
-  const front = smooth(0.02, 0.3, hills) * (1 - smooth(15000, 27000, Math.hypot(x * 0.7, z)));
+  // The Highlands you see up the Hudson keep broken, low cloud, so their ridges stand clear behind the city; the heavy deck is beyond.
+  const front = smooth(0.02, 0.3, hills) * (1 - smooth(17000, 29000, Math.hypot(x * 0.7, z)));
   cover += (0.22 - cover) * front;
   tall += (0.4 - tall) * front;
-  // Open sky over the city and the field, stretched towards the sun: at 18° up, the
-  // clouds that would shade the runway stand 4–11 km to the west-south-west of it.
-  const clear = 1 - smooth(0.55, 1.15, Math.hypot((x + 4200) / 13000, (z - 300) / 9500));
-  cover += (0.17 - cover) * clear;
-  tall += (0.3 - tall) * clear;
+  // Open sky over the harbour, Manhattan and the way in from the south, stretched west: the sun is 20° up, so the
+  // clouds that would shade the city stand 4–10 km that way.
+  const clear = 1 - smooth(0.55, 1.15, Math.hypot((x + 2600) / 12500, (z - 2500) / 13500));
+  cover += (0.10 - cover) * clear;
+  tall += (0.25 - tall) * clear;
   out[0] = cover;
   out[1] = Math.min(1, tall);
 }

@@ -467,7 +467,7 @@ with real gravity and aerodynamics, and land. Performance no worse than before. 
 - [x] Terrain · light/sky/shadows · city + spaceport · clouds · water + nature · flight model · HUD/entry FX/wind (one builder each)
 - [x] Space: baseline, fixes, rebuilt globe (one builder)
 - [x] main.ts: transfer burn, entry, scene swap, Earth tick, camera, HUD, crash/restart, back to space, mission M-10
-- [x] Whole-frame budget on the Earth: 60 fps held at 1512×945 @2 (M4), by starting at 3.7 MP and climbing if frames allow
+- [x] Whole-frame budget on the Earth: first held 60 fps at 1.6×; now always the full 2×, even below 60 fps (the user's choice)
 - [x] Tests: flight suite, entry → landing in the browser, Moon landing + rock landing + EVA still work
 - [x] Commit, deploy, check live
 
@@ -475,7 +475,48 @@ with real gravity and aerodynamics, and land. Performance no worse than before. 
 - Whole trip works in the browser: globe → plasma → descent → autopilot landing → walk → back to space. Also:
   floats on water, first person, low quality, M-10 completes. Flight suite 27/27; Moon, asteroid, M-01…M-09 unchanged.
 - Space is faster at 1440p: spawn 15.9 → 13.1 ms, shards 16.2 → 12.6, 3 km over the globe 26.4 → 9.8 (`docs/earth/perf.md`).
-- Earth at full 5.7 MP is 15.7–19.6 ms, so an M4 can't hold 60 there: it settles at 1.6× instead of 2×. City edges
-  are slightly softer at 1.6×; everything else looks the same.
+- Earth at full 5.7 MP is 15.7–19.6 ms, so an M4 can't always hold 60 there. The user chose sharpness: the Earth draws
+  at space's own resolution (2× on a MacBook) and nothing lowers it. Timings and what was tried: `docs/earth/perf.md`.
 - Open: cars cross through each other at junctions; no trees beyond ±16 km; sea doesn't reflect the city; moving
   ships, cars, trees and lamp posts aren't solid; no wind; hitches of 65 and 118 ms at the swap (behind the plasma).
+
+---
+
+# v1.1 New York: fly in, walk to the hangar, drive into Manhattan (2026-12-23)
+
+Request: easier flying on the Earth; a pilot who looks like a real person; walk to the airport hangar, get in a car,
+drive into the city; the city should be Manhattan. Brief and ownership: `docs/earth/NEWYORK.md`.
+
+- [x] Geography: `layout.ts` as New York (half-size plan, true-size buildings), checked with `scripts/earth-map.mjs`
+- [x] Contracts: joined solids, sloping decks, module stubs, brief
+- [x] Terrain, water, planting, shadows for the new map
+- [x] Manhattan: plan, buildings, facades, roads, boroughs
+- [x] Landmarks and bridges
+- [x] Street life: cabs, people, signals, Times Square
+- [x] Idlewild Field and the hangar
+- [x] Car: model, physics, camera, sound, dashboard; getting in and out
+- [x] Person: face, hair, clothes, skinned body, walk / run / sit / drive
+- [x] Flight: mouse aim, HUD and map for New York
+- [x] Join: session, main, missions M-10 and M-11 (City Lights: pad → hangar → Times Square), names, README
+- [x] Test: fly in → land → walk → drive to Times Square; space missions unchanged
+- [x] Frame times at 2× no worse than the old city; pictures judged at 30 km, 5 km, 500 m, street level
+
+## v1.2 Harbor, up close (2026-12-23)
+Request: the space station in real detail, everything looking real; in first person a real human handling and picking things up. Fable for the hard parts, Opus for the rest.
+Brief and contracts: `docs/station/BRIEF.md`.
+- [x] Hands, zero-g hand over hand, controls, props (Fable)
+- [x] Kit: materials, baked light, pipeline (Blender, if approved; otherwise our own scripts)
+- [x] Modules: Destiny + Harmony / Unity + Tranquility + Cupola + Quest / Columbus + Kibo / Zarya + Zvezda + adapters
+- [x] Props to pick up
+- [x] Join, M-09 end to end, frame times aboard, pictures
+
+## Review of v1.1 and v1.2 (2026-12-24)
+- New York: flight, car, entry, landing, walk, water and the drive to Times Square all pass (581 s, one light knock). Loads in
+  12 s (was 55–59), holds 54–56 fps at 2×. Terrain and car mesh are prebuilt; the build stops if they're out of date.
+- Station: M-09 passes 10 of 10; every loose thing can be reached and taken; 14–15 ms a frame; let in 13.5 s after docking.
+- Shipped in two phases: first the full-sharpness Earth, then everything else. The live check found that the menu screens
+  never scrolled: on a laptop window M-05's Launch button and M-10's card were cut off. Fixed in phase two.
+- Open, city: floating awning near (2100, −340); a tree in Fifth Avenue near 59th; some blank Times Square walls; nine closed
+  crossings still painted; Broadway bridge mouth has no light; car mirrors show no traffic.
+- Open, station: the hand on a hatch frame looks unsupported when backing out; cupboards not tried with F; a few stretched facets
+  in baked rooms; streaks on Destiny's freezer door; fingers over the page of the tablet and cue book; stiff towel.

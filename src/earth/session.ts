@@ -8,9 +8,12 @@ import { Explosions } from "../fx/explosions";
 import { ImpactFX } from "../fx/impacts";
 import type { createPostFX } from "../fx/post";
 import { rtUniforms } from "../render/raytrace";
+import { createPerson, type Person } from "../person";
 import type { ChaseCamera } from "../ship/chaseCamera";
 import type { ShipModel } from "../ship/shipModel";
-import { AirFlight, type AirTelemetry } from "./flight";
+import { type Car, createCar } from "./car";
+import { TIMES_SQUARE } from "./car/roads";
+import { AirFlight, ENTRY, type AirTelemetry } from "./flight";
 import { createEntryFx } from "./fx";
 import { createAirHud } from "./hud";
 import { Ground } from "./ground";
@@ -44,7 +47,6 @@ export interface EarthHost {
   left(): void;
 }
 
-const ENTRY = { x: -8000, z: 75000, speed: 1700 };
 /** Seconds the plasma covers the view after the swap, while the first frames upload their textures. */
 const REVEAL = 1.6;
 
@@ -58,8 +60,12 @@ export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
   readonly tele: AirTelemetry;
-  /** Out of the ship, on foot. */
+  /** Out of the ship: on foot, or at the wheel. */
   readonly walk: EarthWalk;
+  /** Waits in the hangar. */
+  readonly car: Car;
+  /** The pilot without the space suit (the man in the seat keeps his on). */
+  readonly pilot: Person;
   active = false;
   private hud: ReturnType<typeof createAirHud>;
   private fx: ReturnType<typeof createEntryFx>;
@@ -75,7 +81,7 @@ export class EarthSession {
   private built: Promise<void> | null = null;
   private exiting = false;
   private inCloud = 0;
-  /** On foot, the flight instruments stay with the ship. */
+  /** Away from the ship, its flight instruments stay with it. */
   private hudHidden = false;
   private hudExtra: Parameters<ReturnType<typeof createAirHud>["update"]>[1];
   private side = new Vector3();
@@ -87,7 +93,7 @@ export class EarthSession {
   constructor(private host: EarthHost) {
     const { renderer, camera, ship } = host;
     this.world = new EarthWorld(renderer, camera, host.quality);
-    this.air = new AirFlight(this.world.ground, this.world.city, ship.belly!.feet, {
+    this.air = new AirFlight(this.world.ground, this.world.solids, ship.belly!.feet, {
       touchdown: (vs, kind) => {
         host.touchdown(vs, kind);
         if (kind === "water") {
@@ -101,13 +107,19 @@ export class EarthSession {
       crash: (reason) => host.crash(reason),
       damage: (points, shake) => host.damage(points, shake),
       toast: (t, s, b) => host.toast(t, s, b),
+      gear: (down) => void (ship.belly!.gearTarget = down ? 1 : 0),
       boom: () => {
         this.audio?.boom();
         host.chase.addShake(0.35);
       },
     });
     this.tele = this.air.tele;
-    this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.city, ship.root, ship.belly!, ship.crew!, host.crew);
+    this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
+    this.car = createCar({
+      renderer, ground: this.world.ground, solids: this.world.solids, quality: host.quality,
+      plan: () => this.world.city.plan, street: this.world.street, airport: this.world.airport,
+      hudRoot: host.hudRoot, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
+    });
     this.impacts = new ImpactFX(this.world.scene);
     this.explosions = new Explosions(this.world.scene, EARTH.sun, this.impacts);
     this.fx = createEntryFx(ship.root, { renderer, feet: ship.belly!.feet, low: host.quality === "low" });
@@ -123,7 +135,14 @@ export class EarthSession {
 
   /** Start building the world in the background (safe to call every frame). */
   prepare() {
-    this.built ??= this.world.build().then(() => this.warm());
+    const breathe = () => new Promise<void>((r) => (this.world.hurry ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
+    this.built ??= this.world.build()
+      .then(() => this.car.init(breathe)) // needs the city's plan
+      .then(() => {
+        this.world.scene.add(this.car.object);
+        this.walk.car = this.car;
+        return this.warm();
+      });
     return this.built;
   }
 
@@ -132,7 +151,10 @@ export class EarthSession {
     const { renderer, camera, composer, ship } = this.host;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(composer.inputBuffer);
-    const jobs = [renderer.compileAsync(this.world.scene, camera, this.world.scene)];
+    const jobs = [
+      renderer.compileAsync(this.world.scene, camera, this.world.scene),
+      this.pilot.ready.then(() => renderer.compileAsync(this.pilot.root, camera, this.world.scene)),
+    ];
     // The ship as it will look under this sky: another environment map can mean another program.
     if (this.world.light.env) {
       const env = this.host.shipEnv();
@@ -185,7 +207,8 @@ export class EarthSession {
     const { composer, ship, chase, camera, hudRoot } = this.host;
     const from = camera.position.clone().sub(ship.root.position).applyQuaternion(this.q.copy(ship.root.quaternion).invert());
     const p = at?.position ?? new Vector3(ENTRY.x, EARTH.entryAltitude, ENTRY.z);
-    const heading = Math.atan2(FIELD.pad.x - p.x, FIELD.pad.z - p.z) + Math.PI; // yaw that points −z at the field
+    // From space: up the harbour, between Liberty and Brooklyn. Anywhere else: facing the field.
+    const heading = at ? Math.atan2(FIELD.pad.x - p.x, FIELD.pad.z - p.z) + Math.PI : -ENTRY.heading;
     const quat = at?.quaternion ?? new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), heading).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), at ? 0.05 : 0.35));
     const v = at?.velocity ?? new Vector3(0, -0.075, -1).applyAxisAngle(new Vector3(0, 1, 0), heading).multiplyScalar(ENTRY.speed);
     const belly = ship.belly!;
@@ -211,6 +234,7 @@ export class EarthSession {
     chase.flatGround = (q) => this.world.ground.at(q.x, q.z, q.y, this.hit).y;
     chase.follow = 0.75;
     hudRoot.classList.add("on-earth");
+    hudRoot.classList.remove("away");
     this.hud.show(true);
     this.hudHidden = false;
     this.reveal = at ? 0.4 : REVEAL;
@@ -237,7 +261,7 @@ export class EarthSession {
     chase.follow = 0;
     chase.farNear = 1;
     camera.near = 1;
-    hudRoot.classList.remove("on-earth");
+    hudRoot.classList.remove("on-earth", "away");
     this.hud.show(false);
     this.audio?.stop();
     this.audio = null;
@@ -253,7 +277,7 @@ export class EarthSession {
     const belly = host.ship.belly!;
     air.gearDown = belly.gearTarget > 0.5;
     // Out for a walk: the ship stands on its gear, locked.
-    if (this.walk.active) this.walk.update(live ? dt : 0, input, time);
+    if (this.walk.active) this.walk.update(live ? dt : 0, input, time, host.camera);
     else if (live) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
@@ -298,29 +322,42 @@ export class EarthSession {
     return Math.hypot(this.air.position.x - FIELD.pad.x, this.air.position.z - FIELD.pad.z);
   }
 
+  /** Metres from the car to Times Square, as the crow flies. */
+  get toSquare() {
+    return Math.hypot(this.car.position.x - TIMES_SQUARE.x, this.car.position.z - TIMES_SQUARE.z);
+  }
+
   /** After the camera is placed: world detail, light and the near plane follow it. */
   beforeRender(dt: number, time: number, firstPerson: boolean) {
     const { camera, renderer, ship, chase } = this.host;
     const f = this.frame;
     f.time = time;
     f.dt = dt;
-    const foot = this.walk.onFoot;
-    this.world.light.walker = foot ? this.walk.position : null;
-    f.focus = foot ? this.walk.position : this.air.position;
-    f.velocity = foot ? this.walk.astro.velocity : this.air.velocity;
-    f.agl = foot ? 0 : this.tele.agl;
+    const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, away = foot || wheel;
+    world.light.walker = foot ? walk.position : null;
+    world.light.shadowCaster = wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
+    f.focus = away ? walk.position : this.air.position;
+    f.velocity = away ? walk.velocity : this.air.velocity;
+    f.agl = away ? 0 : this.tele.agl;
     f.width = renderer.domElement.width;
     f.height = renderer.domElement.height;
     // High up, nothing is within 20 m of the chase camera: a farther near plane gives the mountains their depth precision back.
     chase.farNear = f.agl > 150 ? 12 : f.agl > 40 ? 4 : 1;
     const home = firstPerson ? this.deckScene : this.world.scene;
     if (ship.root.parent !== home) home.add(ship.root);
-    this.deckPass.enabled = firstPerson;
+    // On the bonnet or in the driver's seat the car goes there too, for the same reason.
+    const near = wheel && car.close, garage = near ? this.deckScene : world.scene;
+    if (car.object.parent !== garage) garage.add(car.object);
+    this.deckPass.enabled = firstPerson || near;
     this.shade();
+    car.beforeRender(camera, dt, foot);
     this.world.update(f);
     this.fx.update(this.tele, this.air.velocity, camera, dt, time);
-    if (foot !== this.hudHidden) this.hud.show(!(this.hudHidden = foot));
-    if (!foot) this.hud.update(this.tele, this.hudExtra, dt);
+    if (away !== this.hudHidden) {
+      this.hud.show(!(this.hudHidden = away));
+      this.host.hudRoot.classList.toggle("away", away);
+    }
+    if (!away) this.hud.update(this.tele, this.hudExtra, dt);
   }
 
   /**

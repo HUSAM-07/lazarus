@@ -10,6 +10,8 @@ export interface AirEvents {
   toast(title: string, text?: string, big?: boolean): void;
   /** Crossing Mach 1, either way. */
   boom(): void;
+  /** The computer wants the gear down (slow and low) or up again. Without it the gear is all the pilot's. */
+  gear?(down: boolean): void;
 }
 
 export interface AirTelemetry {
@@ -37,7 +39,7 @@ export interface AirTelemetry {
   bank: number;
   heading: number;
   flightPath: number;
-  /** The lever, 0..1 (see docs/earth/flight.md); the thrust it gives, 0..1 of full afterburner. */
+  /** Dry thrust in use, 0..1; and thrust as a share of full afterburner. */
   throttle: number;
   thrust: number;
   airbrake: number;
@@ -45,6 +47,14 @@ export interface AirTelemetry {
   landed: boolean;
   afloat: boolean;
   surface: GroundKind;
-  /** Label of the active flight mode: Entry, Flight, Hover, Taxi, Landed, Afloat, Raw, Approach, Hold, Turning back. */
+  /** Label of the active flight mode: Entry, Arrival, Flight, Avoiding, Hover, Taxi, Landed, Afloat, Raw, Approach, Hold, Turning back. */
   assist: string;
+  /** Where the pilot points (rad: bearing, elevation); null in raw mode. */
+  aim: { yaw: number; pitch: number } | null;
+  /** Speed being kept (m/s), -1 in raw mode. */
+  set: number;
+  /** Going round something in the way: −1 to the left, 1 to the right (or over), 0 not. */
+  dodge: number;
+  /** Slow and low: where she would touch down (world, m), and whether she could stand there. */
+  touch: { x: number; y: number; z: number; ok: boolean } | null;
 }

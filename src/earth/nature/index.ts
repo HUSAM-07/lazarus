@@ -18,7 +18,7 @@ export function createNature(): EarthModule {
     async init(ctx) {
       await bakeCover(ctx);
       const leaves = await drawFoliage(ctx.breathe, ctx.quality === "high" ? 4 : 1);
-      const models = await growTrees(ctx.breathe);
+      const models = await growTrees(ctx.breathe, ctx.quality === "high" ? 1 : 0.88);
       const height = { tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer } };
       const forest = await createForest(ctx, models, leaves, height);
       await ctx.breathe();

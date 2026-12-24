@@ -1,29 +1,18 @@
-Flight contract (main wires this into the game loop):
+Point and fly: the mouse moves `aim`, the computer brings her onto it. What it feels like, the numbers and the sources are in `docs/earth/flight.md`.
+
+- `airFlight.ts` the body, the forces, the fly-by-wire law, and what the pilot's hands turn into
+- `aim.ts` where the pilot points (true angles; nothing decays)
+- `guard.ts` keeps her out of towers and bridges; `bridges.ts` tells it where the cables are
+- `guidance.ts` the way in from space (`Arrival`, `ENTRY`) and the landing autopilot (`Pilot`)
+- `contacts.ts` gear, hull, water; `air.ts` atmosphere and aerodynamics
 
 ```ts
-export interface AirEvents {
-  touchdown(vs: number, kind: GroundKind): void;      // settled contact begins
-  crash(reason: string): void;                         // fatal
-  damage(points: number, shake: number): void;
-  toast(title: string, text?: string, big?: boolean): void;
-  boom(): void;                                        // crossing Mach 1
-}
-export interface AirTelemetry {
-  airspeed: number; mach: number; asl: number; agl: number; vs: number;   // m/s, m
-  aoa: number; slip: number; g: number;                                    // deg, deg, load factor (what the pilot feels)
-  q: number; density: number;                                              // Pa, kg/m³
-  heat: number; skin: number;                                              // 0..1 heating rate for FX, skin temperature K
-  stall: number; hover: number;                                            // 0..1
-  pitch: number; bank: number; heading: number; flightPath: number;        // deg
-  throttle: number; airbrake: number; gear: number; thrust: number;
-  landed: boolean; afloat: boolean; surface: GroundKind; assist: string;   // assist: label of the active flight mode
-}
-export class AirFlight implements Craft {
-  constructor(ground: Ground, solids: Solids, feet: Vector3[], events: AirEvents);
-  readonly tele: AirTelemetry;
-  gearDown: boolean;
-  autopilot: "off" | "approach" | "hover";
-  enter(position: Vector3, quaternion: Quaternion, velocity: Vector3): void;
-  update(dt: number, input: Input): void;               // all physics, contact included
-}
+const air = new AirFlight(ground, solids, feet, events);   // events: types.ts
+air.enter(position, quaternion, velocity);
+air.update(dt, input);                                     // everything, contact included
+air.tele;                                                  // read-only, refreshed by update
+air.land();                                                // P: returns what to tell the pilot
+air.sight(from, to, margin);                               // for the camera: 0..1 of the way is clear of buildings
 ```
+
+Test: `node scripts/flight-test.mjs [part of a test's name] [--trace]`, no browser needed.

@@ -1,8 +1,9 @@
 import { BufferAttribute, DynamicDrawUsage, Frustum, Group, IcosahedronGeometry, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, ShaderMaterial, Sphere, Vector3 } from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mulberry32, Simplex3 } from "../../engine/noise";
-import { EARTH, graded, riverDistance } from "../layout";
+import { EARTH, fromGrid, graded, riverDistance } from "../layout";
 import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "../light";
+import { OUTCROPS } from "../terrain/park";
 import type { EarthCtx, EarthFrame } from "../types";
 import { hx, hy, pcg, smooth, treeDensity } from "./placement";
 
@@ -112,6 +113,16 @@ export async function createRocks(ctx: EarthCtx) {
     let list = blocks.get(key);
     if (list) return list;
     list = [];
+    // Central Park's bedrock: each outcrop a few great backs of schist, sunk most of the way in.
+    for (const [s, e, r] of OUTCROPS) {
+      const c = fromGrid(s, e);
+      if (Math.floor(c.x / edge) !== bi || Math.floor(c.z / edge) !== bj) continue;
+      for (let k = 0; k < 5; k++) {
+        pcg(Math.round(s * 7) + k, Math.round(e * 7) - k);
+        const a = (hx & 0xffff) / 10430, d = k === 0 ? 0 : r * (0.45 + 0.4 * ((hx >>> 16) / 65536)), size = r * (k === 0 ? 0.72 : 0.26 + 0.22 * ((hy & 0xffff) / 65536)), x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+        list.push({ x, y: ctx.height.heightAt(x, z) - size * 0.42, z, size, yaw: 0.9 + ((hy >>> 16) / 65536) * 0.5, rnd: (hy >>> 16) / 65536, damp: 0, shape: k % 3 });
+      }
+    }
     for (let j = 0; j < BLOCK; j++)
       for (let i = 0; i < BLOCK; i++) {
         pcg(bi * BLOCK + i + 90001, bj * BLOCK + j - 70001);

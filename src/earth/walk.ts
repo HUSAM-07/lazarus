@@ -1,9 +1,12 @@
-import { Group, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
+import { Group, type LOD, Quaternion, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
 import type { Input } from "../engine/input";
 import { Astronaut, EARTH_GAIT, type EvaWorld } from "../eva/astronaut";
 import type { EvaHooks } from "../eva/eva";
-import type { Suit } from "../eva/suit";
+import { seatedPose, type Suit } from "../eva/suit";
+import { HIPS_UP, type Person, type PersonPose } from "../person";
 import type { BellyHardware } from "../ship/gear";
+import { DRIVER, SEAT, SPEC, type Car } from "./car";
+import { DriverArms } from "./car/hands";
 import { Ground } from "./ground";
 import type { SolidBox, Solids } from "./types";
 
@@ -15,12 +18,25 @@ import type { SolidBox, Solids } from "./types";
 const R = 1e7;
 /** Wading depth where the walk stops (m). */
 const WADE = 1.0;
+/** At home he may run: 6 m/s, a quick man in light clothes. */
+const GAIT = { ...EARTH_GAIT, lope: 6, accel: 9 };
+/** How near the car's side he must be to take it, and how far out of its flank he steps out. */
+const REACH = 1.8, SIDE = 1.0;
 /** Beside the ramp's foot: the shot while the way down is scripted. */
 const RAMP_SHOT = new Vector3(8, -7.2, -1.5);
 
-export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding";
+const BOARD = { key: "G", text: "Board the Lazarus" }, DRIVE = { key: "G", text: "Drive" }, OUT = { key: "G", text: "Get out" };
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
-/** Out of the ship on the Earth: down the ramp, a walk in real gravity, and back in. */
+export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving";
+
+/**
+ * Out of the ship on the Earth: down the ramp, a walk in real gravity, into the car and out of it wherever he likes,
+ * and back aboard. Who is where is decided here and nowhere else.
+ */
 export class EarthWalk {
   state: WalkState = "aboard";
   readonly astro: Astronaut;
@@ -33,8 +49,22 @@ export class EarthWalk {
   private tmp = new Vector3();
   private tmp2 = new Vector3();
   private last = new Vector3();
-  /** The walker's position in the world. */
+  /** The walker's position in the world (the driver's, at the wheel). */
   readonly position = new Vector3();
+  /** Set once it is built: without one there is nothing to drive. */
+  car: Car | null = null;
+  /** His hands as he sees them at the wheel. */
+  private arms: DriverArms | null = null;
+  private time = 0;
+  /** Whole man, or the space suit he replaces: a person moves himself. */
+  private person: Person | null;
+  private body: PersonPose = { mode: "idle", speed: 0, phase: NaN, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
+  /** Seconds into getting in or out, and where that began (the car's frame). */
+  private t = 0;
+  private from = new Vector3();
+  private q = new Quaternion();
+  private told = false;
+  private heading = 0;
 
   constructor(
     scene: Scene,
@@ -53,7 +83,9 @@ export class EarthWalk {
       footstep: (s) => hooks.sound.footstep(s),
       land: (v) => hooks.sound.landThud(v),
       flagThud: () => {},
-    }, EARTH_GAIT);
+    }, GAIT);
+    this.person = "pose" in suit ? (suit as Person) : null;
+    if (this.person) Object.assign(this.person.wheel, DRIVER.wheel);
   }
 
   get active() {
@@ -62,15 +94,35 @@ export class EarthWalk {
 
   /** The camera follows the walker. */
   get onFoot() {
-    return this.state === "descending" || this.state === "walking" || this.state === "boarding";
+    return this.state === "descending" || this.state === "walking" || this.state === "boarding" || this.state === "toCar";
+  }
+
+  /** The car has the camera and the keys: getting in, at the wheel, getting out. */
+  get driving() {
+    return this.state === "entering" || this.state === "driving" || this.state === "leaving";
+  }
+
+  /** Metres per second over the ground, on foot or on wheels. */
+  get velocity(): Vector3 {
+    return this.driving && this.car ? this.car.velocity : this.astro.velocity;
   }
 
   /** Back in the seat at once (restart, leaving). */
   reset() {
-    if (this.state !== "aboard") this.hooks.seat();
+    if (this.state !== "aboard") this.stow();
+    this.car?.reset();
+    this.told = false;
     this.state = "aboard";
     this.prompt = null;
     this.belly.rampTarget = 0;
+  }
+
+  /** Back in his seat. A person is only for outside: the ship has its own man in the suit. */
+  private stow() {
+    this.hooks.seat();
+    this.arms?.show(false);
+    this.car?.away();
+    this.person?.root.removeFromParent();
   }
 
   exit() {
@@ -81,8 +133,14 @@ export class EarthWalk {
     this.hooks.toast("Ramp down", "Mind the step: you weigh six times what you did on the Moon");
   }
 
-  update(dt: number, input: Input | null, time: number) {
+  /** `cam`: the game's camera, for the car to take over from where it is. */
+  update(dt: number, input: Input | null, time: number, cam: PerspectiveCamera | null = null) {
+    this.car?.update(this.state === "aboard" ? 0 : dt, this.state === "driving" ? input : null, time);
     if (this.state === "aboard" || dt <= 0) return;
+    this.time = time;
+    // Fetched and compiled while he walks over.
+    if (!this.arms && this.person && this.car?.ready) this.arms = new DriverArms(this.car.renderer, this.person, this.car.model);
+    if (this.driving) return this.ride(dt, input);
     this.ship.updateMatrixWorld(true);
     if (this.state === "exiting") {
       if (this.belly.ramp > 0.98) {
@@ -99,15 +157,21 @@ export class EarthWalk {
     }
     const a = this.astro;
     this.belly.feet.forEach((f, i) => this.legs[i].at.copy(this.toWalk(this.tmp.copy(f))));
+    this.t += dt;
     if (this.state !== "walking") this.follow();
     this.last.copy(a.position);
     a.update(dt, input, time);
     this.blockers();
     this.position.copy(a.position);
     this.position.y -= R;
+    this.dress(dt);
+    this.car?.warn(this.position);
+    if (this.state === "toCar" && !this.waypoints.length) return this.enter(cam);
 
     const near = this.state === "walking" && (this.toWalk(this.belly.rampFoot(this.tmp)).distanceTo(a.position) < 5 || this.onRamp(a.position));
-    this.prompt = near ? { key: "G", text: "Board the Lazarus" } : null;
+    const drive = !near && this.state === "walking" && this.byCar();
+    this.prompt = near ? BOARD : drive ? DRIVE : null;
+    if (drive && input?.justPressed("KeyG")) this.toCar();
     if (near && input?.justPressed("KeyG")) {
       const hatch = this.toWalk(this.belly.hatch(new Vector3())), foot = this.toWalk(this.belly.rampFoot(new Vector3()));
       this.waypoints = this.onRamp(a.position) ? [hatch] : [foot, hatch];
@@ -116,9 +180,192 @@ export class EarthWalk {
     }
   }
 
+  // ---------------------------------------------------------------- the car
+  /** Near enough to the car, and not on its roof, to get in. */
+  private byCar() {
+    const c = this.car;
+    if (!c?.ready || !c.canLeave) return false;
+    const p = this.inCar(this.tmp2.copy(this.position));
+    return Math.abs(p.y) < 1.2 && Math.max(Math.abs(p.x) - SPEC.width / 2, Math.abs(p.z) - SPEC.length / 2) < REACH;
+  }
+
+  /** A world point in the car's frame. */
+  private inCar(p: Vector3) {
+    const c = this.car!;
+    return p.sub(c.position).applyQuaternion(this.q.copy(c.object.quaternion).invert());
+  }
+  private fromCar(x: number, z: number) {
+    const p = this.car!.toWorld(new Vector3(x, 0, z));
+    p.y += R;
+    return p;
+  }
+
+  /** Round the nearer end of the car, if he's on the wrong side of it, to the driver's door. */
+  private toCar() {
+    const p = this.inCar(this.tmp2.copy(this.position)), end = (p.z < 0 ? -1 : 1) * (SPEC.length / 2 + 0.65), out = SPEC.width / 2 + 0.65;
+    this.waypoints = [];
+    if (p.x > -SPEC.width / 2) {
+      if (p.x > SPEC.width / 2 && Math.abs(p.z) < SPEC.length / 2 + 0.4) this.waypoints.push(this.fromCar(out, end));
+      this.waypoints.push(this.fromCar(-out, end));
+    }
+    this.waypoints.push(this.fromCar(SEAT.door.x, SEAT.door.z));
+    this.astro.scripted = true;
+    this.state = "toCar";
+    this.t = 0;
+  }
+
+  /** At the door: from here to the seat, in the car's own frame, so that it holds on a slope too. */
+  private enter(cam: PerspectiveCamera | null) {
+    const c = this.car!, { root } = this.suit;
+    this.from.copy(this.inCar(this.tmp2.copy(this.position)));
+    this.heading = Math.atan2(-this.astro.facing.x, -this.astro.facing.z) - Math.atan2(-this.ahead().x, -this.ahead().z);
+    root.removeFromParent();
+    c.object.add(root);
+    this.state = "entering";
+    this.t = 0;
+    this.prompt = null;
+    this.astro.scripted = false;
+    if (this.astro.firstPerson) c.view = "inside";
+    else if (c.view === "inside") c.view = "chase";
+    c.open(true);
+    if (cam) c.start(cam);
+    this.sit(0, 0);
+  }
+  private ahead() {
+    return this.tmp.set(0, 0, -1).applyQuaternion(this.car!.object.quaternion);
+  }
+
+  /** Between standing at the door (k 0) and seated (k 1): down and sideways, hips first, then the legs swing in. */
+  private sit(k: number, dt: number) {
+    const { root } = this.suit, s = SEAT.hip, turn = Math.atan2(Math.sin(this.heading), Math.cos(this.heading)) * (1 - smooth(0, 0.5, k));
+    const e = smooth(0.12, 1, k), low = smooth(0.05, 0.7, k), down = s.y - (this.person ? HIPS_UP : this.suit.dims.pelvis);
+    root.position.set(this.from.x + (s.x - this.from.x) * e, this.from.y + (down - this.from.y) * low, this.from.z + (s.z - this.from.z) * smooth(0, 0.6, k));
+    root.quaternion.setFromAxisAngle(this.tmp.set(0, 1, 0), turn + 0.5 * Math.sin(Math.PI * Math.min(1, k)));
+    root.scale.setScalar(1);
+    const c = this.car!, b = this.body;
+    if (!this.person) {
+      if (k > 0.3) seatedPose(this.suit);
+      return;
+    }
+    b.mode = k < 0.18 ? "idle" : k < 0.96 ? "sit" : "drive";
+    b.speed = k >= 0.96 ? Math.abs(c.tele.speed) : 0;
+    b.phase = NaN;
+    b.turn = 0;
+    b.steer = Math.max(-1.9, Math.min(1.9, c.model.pose.helm));
+    b.look.yaw = -c.tele.steer * 0.5;
+    b.look.pitch = 0;
+    this.person.pose(b, dt);
+    const inside = c.view === "inside" && c.close;
+    this.person.setHeadVisible(!inside);
+    this.arms?.show(inside && k > 0.3, this.time);
+    this.plain(!inside && k >= 1);
+  }
+
+  /** Behind tinted glass from the chase camera he is a few dozen pixels: his plain figure then starts at 3 m, not across the airfield. */
+  private plain(on: boolean) {
+    const lod = this.person?.root.children.find((o) => (o as LOD).isLOD) as LOD | undefined, far = lod?.levels[2];
+    if (!far) return;
+    this.farFrom ??= far.distance;
+    far.distance = on ? 3 : this.farFrom;
+  }
+  private farFrom: number | null = null;
+
+  private ride(dt: number, input: Input | null) {
+    const c = this.car!;
+    this.t += dt;
+    this.prompt = null;
+    if (this.state === "entering") {
+      this.sit(Math.min(1, Math.max(0, (this.t - 0.45) / 0.85)), dt);
+      if (this.t > 1.15) c.open(false);
+      if (this.t > 1.35) {
+        this.state = "driving";
+        if (c.state !== "driving") c.start(null);
+        if (!this.told) (this.told = true), this.hooks.toast("Manhattan", "Out of the west door · follow the blue line to Times Square");
+      }
+    } else if (this.state === "driving") {
+      this.sit(1, dt);
+      if (c.canLeave && Math.abs(c.tele.speed) < 0.3 && c.tele.throttle < 0.05) this.prompt = this.t > 2.5 ? OUT : null;
+      if (input?.justPressed("KeyG")) {
+        if (c.canLeave) (this.state = "leaving"), (this.t = 0), c.stop(), c.open(true), this.exitAt();
+        else this.hooks.toast(c.tele.speed > 1 || c.tele.speed < -1 ? "Stop first" : "On its side", c.tele.speed > 1 || c.tele.speed < -1 ? "S brakes, Space holds it" : "R puts it back on the road");
+      }
+    } else {
+      this.sit(1 - Math.min(1, Math.max(0, (this.t - 0.3) / 0.8)), dt);
+      if (this.t > 1.15) this.stepOut();
+    }
+    this.position.copy(c.position);
+    if (this.state !== "walking") c.warn(null);
+  }
+
+  /** Where there is room to stand beside the car: his own side, else the other, else behind it. */
+  private exitAt() {
+    const spots: [number, number][] = [[SEAT.door.x, SEAT.door.z], [SPEC.width / 2 + SIDE, SEAT.door.z], [0, SPEC.length / 2 + SIDE], [0, -SPEC.length / 2 - SIDE]];
+    for (const [x, z] of spots) {
+      const p = this.fromCar(x, z), y = p.y - R, floor = this.ground.footing(p.x, p.z, y, this.hit);
+      if (Math.abs(floor - y) > 0.9 || this.ground.depth(p.x, p.z) > WADE || this.walled(p.x, floor, p.z)) continue;
+      return void this.from.set(x, floor - y, z);
+    }
+    this.from.set(SEAT.door.x, 0, SEAT.door.z);
+  }
+  private walled(x: number, y: number, z: number) {
+    const n = this.solids.query(x, z, 0.5, this.boxes);
+    for (let i = 0; i < n; i++) {
+      const b = this.boxes[i], c = Math.cos(b.angle), s = Math.sin(b.angle), dx = x - b.x, dz = z - b.z;
+      if (y < b.y1 - 0.5 && y + 1.8 > b.y0 && Math.abs(dx * c - dz * s) < b.hx + 0.4 && Math.abs(dx * s + dz * c) < b.hz + 0.4) return true;
+    }
+    return false;
+  }
+
+  /** On his feet beside it, looking the way the camera looked. */
+  private stepOut() {
+    const c = this.car!, a = this.astro, at = this.fromCar(this.from.x, this.from.z), f = this.ahead(), { root } = this.suit;
+    at.setLength(this.groundRadius(at, 1.2));
+    root.removeFromParent();
+    this.frame.add(root);
+    a.place(at, f.setY(0).normalize().add(at));
+    a.firstPerson = c.view === "inside";
+    a.camPitch = a.firstPerson ? 0.05 : 0.2;
+    c.open(false);
+    this.person?.reset();
+    this.person?.setHeadVisible(true);
+    this.arms?.show(false);
+    this.plain(false);
+    this.state = "walking";
+    this.position.copy(a.position);
+    this.position.y -= R;
+  }
+
+  /** A person moves himself: tell him how the walker is moving. */
+  private dress(dt: number) {
+    const p = this.person, a = this.astro, b = this.body;
+    if (!p) return;
+    const v = Math.hypot(a.velocity.x, a.velocity.z), h = Math.atan2(-a.facing.x, -a.facing.z), look = Math.atan2(-a.camHeading.x, -a.camHeading.z) - h;
+    b.mode = !a.onGround ? "air" : v < 0.12 ? "idle" : v > 2.3 ? "run" : "walk";
+    b.speed = v;
+    b.phase = NaN;
+    const turn = Math.atan2(Math.sin(h - this.heading), Math.cos(h - this.heading)) / dt;
+    b.turn += (Math.max(-4, Math.min(4, turn)) - b.turn) * (1 - Math.exp(-10 * dt));
+    this.heading = h;
+    b.steer = 0;
+    b.look.yaw = Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(look), Math.cos(look))));
+    b.look.pitch = a.firstPerson ? -a.camPitch : 0;
+    p.pose(b, dt);
+    p.setHeadVisible(!a.firstPerson);
+  }
+
   /** Walls stop you, and so does deep water. */
   private blockers() {
-    const a = this.astro;
+    const a = this.astro, car = this.car;
+    if (car?.ready && this.state !== "toCar") {
+      // The car, wherever it was left: a box that leans with the road.
+      const p = this.inCar(this.tmp2.copy(a.position).setY(a.position.y - R)), px = SPEC.width / 2 + 0.36 - Math.abs(p.x), pz = SPEC.length / 2 + 0.36 - Math.abs(p.z);
+      if (px > 0 && pz > 0 && Math.abs(p.y) < 1.1) {
+        if (px < pz) p.x += Math.sign(p.x || 1) * px;
+        else p.z += Math.sign(p.z || 1) * pz;
+        const w = car.toWorld(p);
+        (a.position.x = w.x), (a.position.z = w.z);
+      }
+    }
     const n = this.solids.query(a.position.x, a.position.z, 1, this.boxes);
     const y = a.position.y - R;
     for (let i = 0; i < n; i++) {
@@ -143,9 +390,9 @@ export class EarthWalk {
       a.scripted = false;
       if (this.state === "descending") {
         this.state = "walking";
-        this.hooks.toast("Home", "WASD walk · Shift run · Space jump · 9.81 m/s²");
-      } else {
-        this.hooks.seat();
+        this.hooks.toast("Home", this.car?.ready ? "Your car is in the hangar · Shift runs" : "WASD walk · Shift run · Space jump · 9.81 m/s²");
+      } else if (this.state === "boarding") {
+        this.stow();
         this.belly.rampTarget = 0;
         this.hooks.sound.rampMotor(2.5);
         this.state = "aboard";
@@ -154,8 +401,10 @@ export class EarthWalk {
       return;
     }
     const to = this.tmp.subVectors(target, a.position).setY(0), d = to.length();
-    if (d < 0.35) return void this.waypoints.shift();
-    const v = Math.min(1.5, d * 3) / d, vy = a.velocity.y;
+    // Something in the way (a wall, a parked van): after four seconds he is simply there.
+    if (this.state === "toCar" && this.t > 4) return void (this.waypoints.length = 0);
+    if (d < (this.state === "toCar" ? 0.18 : 0.35)) return void this.waypoints.shift();
+    const v = Math.min(this.state === "toCar" ? 2.4 : 1.5, d * 4) / d, vy = a.velocity.y;
     a.velocity.set(to.x * v, vy, to.z * v);
   }
 
@@ -186,7 +435,7 @@ export class EarthWalk {
 
   cameraPose(cam: PerspectiveCamera) {
     const a = this.astro;
-    if (!a.firstPerson && this.state !== "walking") {
+    if (!a.firstPerson && (this.state === "descending" || this.state === "boarding")) {
       this.ship.localToWorld(cam.position.copy(RAMP_SHOT));
       cam.position.y = Math.max(cam.position.y, this.ground.footing(cam.position.x, cam.position.z, cam.position.y, this.hit) + 1.5);
       cam.up.set(0, 1, 0);

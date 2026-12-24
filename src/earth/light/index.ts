@@ -4,8 +4,11 @@ import { EARTH } from "../layout";
 import type { EarthCtx, EarthFrame, EarthModule } from "../types";
 import { Atmosphere, horizonY, skySlice, sunlightAt } from "./atmosphere";
 import { Dome, ENV_GLSL, SkyReflections } from "./dome";
-import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms } from "./glsl";
+import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms, fillAt } from "./glsl";
 import { ShipShadow, StaticShadows } from "./shadows";
+
+/** Stands in the shader once sky light and reflections have the open air's values: patches that change them indoors go here. */
+export const INDIRECT_DONE = "/* earth: indirect light done */";
 
 /**
  * Light for the whole Earth. Every material goes through `withEarthLight`
@@ -66,7 +69,8 @@ export function withEarthLight<T extends Material>(mat: T, opts: EarthLightOptio
            radiance *= mix(0.55, 1.0, eLit);
          #endif
          #if defined( RE_IndirectDiffuse )
-           iblIrradiance *= mix(0.85, 1.0, eLit);
+           iblIrradiance *= mix(0.85, 1.0, eLit) * eFill;
+           ${INDIRECT_DONE}
          #endif`,
       );
   };
@@ -124,13 +128,14 @@ export function createLight(): EarthLight {
       ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06), dome.group);
     },
     async bakeShadows(ctx, casters) {
-      shadows ??= new StaticShadows(ctx.renderer, ctx.quality === "low" ? 1280 : 2560);
-      await shadows.bake(ctx, casters, u.eShadowRect.value as Vector4[]);
+      shadows ??= new StaticShadows(ctx.renderer, ctx.quality === "low" ? [896, 1120] : [1792, 2240]);
+      await shadows.bake(ctx, casters, u.eShadowRect.value as Vector4[], u.eShadowTexel.value as Vector4[]);
       u.eShadowTex.value = shadows.texture;
     },
     update(f: EarthFrame) {
       const y = f.camera.position.y;
       u.eTime.value = f.time;
+      fillAt(f.agl, u.eFill.value as Vector3);
       (u.eAirAt.value as Vector4).set(horizonY(y), skySlice(y), 0, 0);
       air?.setHeight(y);
       // The lamp only lights what isn't patched (the ship): the sun as it is up there.

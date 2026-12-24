@@ -1,7 +1,7 @@
 // Scripted Chrome for tests: always muted, one at a time (a lock: two at once would share the GPU and spoil
 // both the pictures and the timings), errors collected, screenshots checked for black frames.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -9,12 +9,35 @@ import { inflateSync } from "node:zlib";
 const LOCK = join(tmpdir(), "lazarus-chrome.lock");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** First come, first served: a ticket each, "<time>-<pid>"; those of dead processes are thrown away. */
+const QUEUE = join(tmpdir(), "lazarus-chrome.queue");
+function myTurn(ticket) {
+  for (const t of readdirSync(QUEUE).sort()) {
+    if (t === ticket) return true;
+    try {
+      process.kill(Number(t.split("-")[1]), 0);
+      return false;
+    } catch (e) {
+      if (e.code !== "ESRCH") return false;
+      rmSync(join(QUEUE, t), { force: true });
+    }
+  }
+  return true;
+}
+
 async function lock() {
-  const t0 = Date.now();
+  const t0 = Date.now(), ticket = `${t0}-${process.pid}`;
+  mkdirSync(QUEUE, { recursive: true });
+  writeFileSync(join(QUEUE, ticket), "");
   for (;;) {
+    if (!myTurn(ticket)) {
+      await sleep(400);
+      continue;
+    }
     try {
       mkdirSync(LOCK);
       writeFileSync(join(LOCK, "pid"), String(process.pid));
+      rmSync(join(QUEUE, ticket), { force: true });
       return Date.now() - t0;
     } catch {
       let pid = 0;

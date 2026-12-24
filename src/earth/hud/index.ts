@@ -2,6 +2,7 @@ import type { PerspectiveCamera, Vector3 } from "three";
 import type { AirTelemetry } from "../flight/types";
 import { FIELD } from "../layout";
 import { drawAreaMap, type AreaMap } from "./areaMap";
+import { createHints } from "./hints";
 import "./airHud.css";
 
 /**
@@ -15,8 +16,9 @@ import "./airHud.css";
  *    can't be read anyway.
  *
  * Give it the camera and the ladder, nose and velocity marks are conformal:
- * the horizon line lies on the real horizon, and the ship goes where the round
- * mark sits. Without it they are drawn about the middle of the screen from the
+ * the horizon line lies on the real horizon, the wide ring is where the pilot
+ * points, the ship goes where the small round mark sits, and when that is
+ * inside the ring she is flying there: the ring draws in to say so. Without it they are drawn about the middle of the screen from the
  * telemetry's own angles.
  */
 export interface AirHudExtra {
@@ -25,7 +27,7 @@ export interface AirHudExtra {
   z: number;
   /** Degrees, clockwise from north (−z). */
   heading: number;
-  /** Distance to Halden Field (m). */
+  /** Distance to Idlewild Field (m). */
   toField: number;
   /** 0..100. */
   hull: number;
@@ -63,7 +65,7 @@ const group = (v: number) => {
 const signed = (v: number, d = 1) => `${v < 0 && +v.toFixed(d) !== 0 ? "\u2212" : ""}${Math.abs(v).toFixed(d)}`;
 
 export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
-  const place = opts.place ?? "Port Halden", local = opts.local ?? "14:20 local", wind = opts.wind ?? "wind 240 at 6";
+  const place = opts.place ?? "New York", local = opts.local ?? "17:15 local", wind = opts.wind ?? "wind 240 at 6";
   const arriveBelow = opts.arriveBelow ?? 1450;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -81,7 +83,10 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
   hud.innerHTML = `
     <div class="air-bankbox air-group"><svg viewBox="-250 -250 500 500">${bankScale()}</svg><div class="air-bank" data-k="bank"><svg viewBox="-250 -250 500 500"><path d="M0-203 5-194H-5Z" fill="#a9d8ff"/></svg></div></div>
     <div class="air-attitude air-group"><div class="air-ladder" data-k="ladder"></div></div>
+    <svg class="air-ground air-group" data-k="ground" fill="none"><path class="air-halo" data-k="padHalo"/><path data-k="pad"/></svg>
+    <div class="air-mark air-group" data-k="padText"><span class="air-num" data-k="padNum"></span></div>
     <div class="air-mark air-group" data-k="nose"></div>
+    <div class="air-mark air-group" data-k="ring"><div data-k="ringIn"></div></div>
     <div class="air-mark air-group" data-k="fpm"></div>
     <div class="air-heading air-group"><div class="air-glitch air-g2" style="position:absolute;inset:0">
       <div class="air-hclip"><div class="air-hstrip" data-k="hstrip"></div></div>
@@ -90,7 +95,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       <div class="air-field" data-k="field"><i></i><span class="air-label" data-k="fieldText"></span></div></div>
     </div>
     <div class="air-side air-speed air-group"><div class="air-glitch" style="position:absolute;inset:0">
-      <div class="air-tape"><div class="air-strip" data-k="spdStrip">${slots}</div></div><div class="air-tick"></div>
+      <div class="air-tape"><div class="air-strip" data-k="spdStrip">${slots}</div><div class="air-set" data-k="set"></div></div><div class="air-tick"></div>
       <div class="air-read"><span class="air-label">Airspeed&ensp;m/s</span><span class="air-big air-num" data-k="spd"></span>
       <div class="air-rows">${row("mach", "Mach")}${row("g", "Load&ensp;g")}${row("aoa", "Alpha")}</div></div></div>
     </div>
@@ -104,7 +109,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       <div class="air-glitch air-g2" style="display:grid;gap:calc(var(--u) * 13)">${gauge("thr", "Thrust")}${gauge("hull", "Hull")}
       <div class="air-states">${state("gear", "Gear")}${state("brake", "Brake")}${state("hover", "Hover")}${state("auto", "Auto")}</div></div>
     </div>
-    <div class="air-map air-group"><span class="air-label">Halden Field</span><span class="air-num" data-k="toField"></span><div class="air-you" data-k="you"></div></div>
+    <div class="air-map air-group"><span class="air-label">Idlewild Field</span><span class="air-num" data-k="toField"></span><div class="air-you" data-k="you"></div></div>
     <div class="air-land" data-k="land">
       <div class="air-cue air-l" data-k="cueSink"><div class="air-label">Descent</div><div class="air-num"><span data-k="sink"></span><small>m/s</small></div></div>
       <svg viewBox="-58 -58 116 116" fill="none" stroke="#f3f7f9"><circle r="50" stroke-opacity=".55"/><circle r="17" stroke-opacity=".5" stroke-dasharray="2 4"/><path d="M0-57V-44M0 57V44M-57 0H-44M57 0H44" stroke-opacity=".9"/><path d="M-4 0H4M0-4V4" stroke-opacity=".7"/></svg>
@@ -114,6 +119,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     <div class="air-alarm" data-k="alarm"><b data-k="alarmText"></b></div>
     <div class="air-loss"><div class="air-sub">Blackout</div><div class="air-num" data-k="loss"></div></div>`;
   root.appendChild(hud);
+  const hints = createHints(hud);
 
   const el = new Map<string, HTMLElement>();
   hud.querySelectorAll<HTMLElement>("[data-k]").forEach((e) => el.set(e.dataset.k!, e));
@@ -182,7 +188,8 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     }
     $("hstrip").innerHTML = `<svg width="1" height="${30 * u}">${s}</svg>`;
     const k = (n: number) => (n * u).toFixed(1);
-    $("nose").innerHTML = lineSvg(60 * u, `<path stroke="#f3f7f9" d="M${k(-24)} 0H${k(-9)}L0 ${k(7)}L${k(9)} 0H${k(24)}"/>`);
+    $("ringIn").innerHTML = lineSvg(80 * u, [0, 90, 180, 270].map((a) => `<path transform="rotate(${a})" stroke="#a9d8ff" stroke-width="1.5" d="M${k(5.5)} ${k(-25.4)}A${k(26)} ${k(26)} 0 0 1 ${k(25.4)} ${k(-5.5)}"/>`).join("") + `<circle r="1.4" fill="#a9d8ff"/>`);
+    $("nose").innerHTML = lineSvg(60 * u, `<path stroke="#f3f7f9" stroke-opacity=".6" d="M${k(-24)} 0H${k(-9)}L0 ${k(7)}L${k(9)} 0H${k(24)}"/>`);
     $("fpm").innerHTML = lineSvg(60 * u, `<g stroke="#a9d8ff" stroke-width="1.6"><circle r="${k(7)}"/><path d="M${k(-21)} 0H${k(-7)}M${k(7)} 0H${k(21)}M0 ${k(-7)}V${k(-14)}"/></g>`);
     $("you").innerHTML = `<svg width="${k(16)}" height="${k(16)}" viewBox="-8 -8 16 16" style="left:${k(-8)}px;top:${k(-8)}px"><path d="M0-7 5 6 0 3-5 6Z" fill="#fff"/></svg>`;
     last.clear();
@@ -212,7 +219,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
   // --- Maps (drawn when the font is in): the country, then the area once you're over it
   let maps: { near: AreaMap; far: AreaMap } | null = null;
   void document.fonts.load('400 25px "PP Frama Text"').catch(() => {}).then(() => {
-    maps = { far: drawAreaMap(0, 14000, 190000, false), near: drawAreaMap(-1000, -900, 21000, true) };
+    maps = { far: drawAreaMap(0, 14000, 190000, false), near: drawAreaMap(1500, 1200, 19000, true) };
     const box = hud.querySelector(".air-map")!;
     box.prepend(maps.far.canvas, maps.near.canvas);
     last.delete("map");
@@ -293,8 +300,9 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
   const judge = (t: AirTelemetry, x: AirHudExtra): string => {
     if (t.landed || t.afloat) return x.warning ?? "";
     const sink = -t.vs, hovering = t.hover > 0.5;
-    // Seconds to the ground at this rate: 5 is about what it takes to roll level and pull.
-    if (sink > 14 && t.agl / sink < 5 && t.agl < 1500) return "Pull up";
+    // Seconds to the ground at this rate: 5 is about what it takes to roll level and pull. Pointing and flying,
+    // the computer does that by itself: only say so when it is cutting it finer than it ever would.
+    if (sink > 14 && t.agl / sink < (t.set < 0 ? 5 : 1.6) && t.agl < 1500) return "Pull up";
     if (t.stall > 0.55 && !hovering) return "Stall";
     if (t.agl < 90 && t.gear > 0.5 && sink > (hovering ? 2.5 : 4) + t.agl * 0.08) return "Sink rate";
     if (t.skin > 1900) return "Overheat";
@@ -303,7 +311,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
 
   const symbols = (t: AirTelemetry, x: AirHudExtra) => {
     let roll = -t.bank, elevation = t.pitch, scale = 1;
-    let nx = W / 2, ny = H / 2, fx = 0, fy = 0, seen = true;
+    let nx = W / 2, ny = H / 2, ax = 0, ay = 0, aimed = false, fx = 0, fy = 0, seen = true;
     const cam = x.camera, v = x.velocity;
     const focal = cam ? (cam.projectionMatrix.elements[5] * H) / 2 : pxDeg / RAD;
     if (cam) {
@@ -322,6 +330,12 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       put(Math.sin(h) * c, Math.sin(p), -Math.cos(h) * c);
       flag($("nose"), "air-off", !seen);
       (nx = fx), (ny = fy);
+      if (t.aim) {
+        const k = Math.cos(t.aim.pitch);
+        put(Math.sin(t.aim.yaw) * k, Math.sin(t.aim.pitch), -Math.cos(t.aim.yaw) * k);
+        (aimed = seen), (ax = clamp(fx, 40, W - 40)), (ay = clamp(fy, 40, H - 40));
+      }
+      touchdown(t, cam, focal);
       if (v) put(v.x, v.y, v.z);
     }
     if (!cam || !v) {
@@ -333,11 +347,50 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     }
     // Straight-line degrees, not tangents: 1 px out when the horizon is 10° off centre, and right at every angle.
     move("ladder", `rotate(${roll.toFixed(2)}deg) translate3d(0,${(elevation * RAD * focal).toFixed(1)}px,0) scale(${scale.toFixed(3)})`);
-    move("bank", `rotate(${roll.toFixed(1)}deg)`);
+    // The camera keeps the horizon level, so the ship's own bank is what the pointer has to show.
+    move("bank", `rotate(${(-t.bank).toFixed(1)}deg)`);
     move("nose", `translate3d(${nx.toFixed(1)}px,${ny.toFixed(1)}px,0)`);
     // Below walking pace the velocity mark means nothing and jitters: park it off screen.
     const slow = v ? v.lengthSq() < 9 : t.airspeed < 3;
+    const on = aimed && !t.landed;
+    move("ring", on ? `translate3d(${ax.toFixed(1)}px,${ay.toFixed(1)}px,0)` : "translate(-200px,-200px)");
+    // Drawn in when the path is on it. In the hover, when the nose is.
+    const gone = Math.hypot((slow ? nx : fx) - ax, slow ? 0 : fy - ay) / u;
+    if (on) move("ringIn", `scale(${(0.62 + 0.38 * clamp((gone - 8) / 60, 0, 1)).toFixed(2)})`);
     move("fpm", seen && !slow ? `translate3d(${clamp(fx, 40, W - 40).toFixed(1)}px,${clamp(fy, 40, H - 40).toFixed(1)}px,0)` : "translate(-200px,-200px)");
+  };
+
+  /** Low and slow: a ring on the ground (or the roof, or the water) where she would come down, with the height over it. Amber: not there. */
+  const touchdown = (t: AirTelemetry, cam: PerspectiveCamera, focal: number) => {
+    const g = t.landed || t.afloat ? null : t.touch, e = cam.matrixWorld.elements;
+    let d = "", hidden = !g, x = 0, y = 0, right = -1e9;
+    const spot = (px: number, py: number, pz: number) => {
+      px -= e[12]; py -= e[13]; pz -= e[14];
+      const far = -(px * e[8] + py * e[9] + pz * e[10]);
+      if (far < 4) hidden = true;
+      x = W / 2 + ((px * e[0] + py * e[1] + pz * e[2]) / far) * focal;
+      y = H / 2 - ((px * e[4] + py * e[5] + pz * e[6]) / far) * focal;
+      return `${x.toFixed(1)} ${y.toFixed(1)}`;
+    };
+    if (g) {
+      const h = t.heading * RAD;
+      for (let i = 0; i < 36 && !hidden; i++) {
+        const a = (i / 36) * Math.PI * 2;
+        d += `${i ? "L" : "M"}${spot(g.x + Math.sin(a) * 24, g.y + 0.4, g.z - Math.cos(a) * 24)}`;
+        if (x > right) right = x;
+      }
+      // Its middle, and which way she faces.
+      if (!hidden) d += `ZM${spot(g.x + Math.sin(h) * 24, g.y + 0.4, g.z - Math.cos(h) * 24)}L${spot(g.x + Math.sin(h) * 33, g.y + 0.4, g.z - Math.cos(h) * 33)}M${spot(g.x - 3, g.y + 0.4, g.z)}L${spot(g.x + 3, g.y + 0.4, g.z)}M${spot(g.x, g.y + 0.4, g.z - 3)}L${spot(g.x, g.y + 0.4, g.z + 3)}`;
+    }
+    const shown = !!g && !hidden;
+    flag($("ground"), "air-on", shown);
+    if (!shown) return move("padText", "translate(-300px,-300px)");
+    flag($("ground"), "air-bad", !g!.ok);
+    flag($("padText"), "air-caution", !g!.ok);
+    $("pad").setAttribute("d", d);
+    $("padHalo").setAttribute("d", d);
+    move("padText", `translate3d(${(right + 10 * u).toFixed(1)}px,${y.toFixed(1)}px,0)`);
+    if (sinceText === 0) text("padNum", `${Math.max(0, t.agl).toFixed(t.agl < 20 ? 1 : 0)} m`);
   };
 
   const heading = (x: AirHudExtra) => {
@@ -406,7 +459,8 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     text("spd", t.airspeed < 20 ? t.airspeed.toFixed(1) : group(t.airspeed));
     text("mach", t.mach.toFixed(2));
     text("g", signed(t.g));
-    text("aoa", `${signed(t.aoa)}\u00b0`);
+    // Hanging on the jets there is no angle to the air worth reading.
+    text("aoa", t.airspeed < 25 ? "\u2014" : `${signed(t.aoa)}\u00b0`);
     text("alt", group(Math.max(0, t.asl)));
     text("vs", signed(t.vs, Math.abs(t.vs) < 100 ? 1 : 0));
     text("agl", t.agl > 2500 ? "\u2014" : t.agl < 100 ? Math.max(0, t.agl).toFixed(1) : group(t.agl));
@@ -418,6 +472,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     text("toField", far);
     text("thr", `${Math.round(t.throttle * 100)}`);
     text("hull", `${Math.max(0, Math.round(x.hull))}`);
+    flag($("mode"), "air-caution", t.dodge !== 0 || t.assist === "Avoiding");
     flag($("aoa"), "air-caution", t.stall > 0.3);
     flag($("g"), "air-caution", t.g > 6 || t.g < -2);
     flag($("vs"), "air-caution", alarm === "Sink rate" || alarm === "Pull up");
@@ -473,6 +528,10 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       heading(x);
       mapMarker(x);
       speedTape(Math.max(0, t.airspeed), t.airspeed > 700 ? 100 : t.airspeed > 90 ? 20 : 10);
+      // The speed she is holding, on the tape; at its end when that's further off.
+      const step = t.airspeed > 700 ? 100 : t.airspeed > 90 ? 20 : 10, off = clamp((t.airspeed - t.set) / step, -3, 3);
+      flag($("set"), "air-on", t.set >= 0 && !t.landed && !t.afloat);
+      move("set", `translate3d(0,${(off * TAPE_GAP * u).toFixed(1)}px,0)`);
       altTape(Math.max(0, t.asl), t.asl > 9000 ? 1000 : t.asl > 1500 ? 200 : 50);
       // Vertical speed: square-root scale, 100 m/s = the full 100 units.
       move("vsBar", `scaleY(${(-Math.sign(t.vs) * Math.min(1, Math.sqrt(Math.abs(t.vs) / 100))).toFixed(3)})`);
@@ -500,7 +559,10 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
         flag($("alarm"), "air-on", !!now);
         flag($("alarm"), "air-red", now === "Pull up" || now === "Stall");
       }
-      if (sinceText === 0) words(t, x);
+      if (sinceText === 0) {
+        words(t, x);
+        hints.update(t, !titled && !black && !alarm, TEXT_EVERY);
+      }
     },
     /** Play a title by hand (they normally play themselves). */
     title(which: "entry" | "arrival", t?: AirTelemetry) {
@@ -509,6 +571,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     },
     dispose() {
       removeEventListener("resize", layout);
+      hints.dispose();
       stopTitles();
       hud.remove();
     },

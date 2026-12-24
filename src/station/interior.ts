@@ -1,7 +1,12 @@
-import { Color, DoubleSide, Group, Mesh, MeshBasicMaterial, Vector3 } from "three";
+import { Box3, BufferAttribute, BufferGeometry, type Camera, Color, DoubleSide, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3, type WebGLRenderer } from "three";
 import { interiorKit, tileUV } from "./atlas";
 import { type BuiltCell, type Interactable, buildCell } from "./build";
-import { type AirBox, type CellId, type HatchDef, CELLS, HATCHES, airBoxes } from "./layout";
+import type { Interactions } from "./interact";
+import type { Asset } from "./kit/asset";
+import { stationUniforms } from "./kit/light";
+import { type Hooks, hatchPose, stationFrame, StationModule } from "./kit/module";
+import { type AirBox, type CellId, type HatchDef, CELLS, HATCHES, airBoxes, hatchById } from "./layout";
+import { ALL, inSight, inView, type Sight } from "./kit/sight";
 import { MeshBuilder } from "./mesh";
 
 /**
@@ -16,7 +21,14 @@ import { MeshBuilder } from "./mesh";
  *    colour on its materials, driven by the power system (a tripped breaker
  *    darkens exactly the module it feeds);
  *  - free space is a list of boxes, so collision is a handful of comparisons.
+ *
+ * Modules named in BUILT come from scripts/station/ instead (docs/station/kit.md): their files are fetched when the hatch
+ * procedure starts, their hatches and items replace the drawn ones, and if a file will not load the old module stands in.
  */
+/** Modules with windows to space (the other glass is inside: cabinets, gloveboxes). */
+const WINDOWS = new Set<CellId>(["cup", "jpm", "sm"]);
+const FRUSTUM = new Frustum(), TO_CLIP = new Matrix4();
+const BUILT = new Set<CellId>(["pma2", "nod2", "col", "jpm", "lab", "nod1", "nod3", "cup", "airlk", "pma1", "fgb", "sm"]);
 
 interface CellRuntime {
   id: CellId;
@@ -32,51 +44,89 @@ interface CellRuntime {
   near: CellId[];
 }
 
+/** What of a door moves: the old ones turn on a hinge, the new ones run up under the overhead. */
+type Pose = (t: number) => void;
+
 interface Door {
   def: HatchDef;
-  pivot: Group;
+  pose: Pose;
+  seconds: number;
   /** 0 closed … 1 open; the target follows `open`. */
   t: number;
   open: boolean;
+  /** It has a window: what is behind it can be seen when it is shut. */
+  glazed?: boolean;
 }
 
-const BUDGET_MS = 4;
+/** A shut door keeps you this far from its middle plane (m). */
+const DOOR = 0.06;
+/** Build time a frame (ms): polite while he flies, more once the hatch is opening and there is nothing to steer. */
+export const BUDGET = { flying: 3, waiting: 14 };
+/** "frame": nothing more until the next one. */
+type Step = void | "frame";
 
 export class Interior {
   readonly root = new Group();
   readonly labels = interiorKit().labels;
   readonly atlas = interiorKit().atlas;
-  readonly air: AirBox[] = airBoxes();
+  private readonly boxes = airBoxes();
+  /** The free air as the hatches stand: a shut one parts its passage in two, up to the door from each side. */
+  air: readonly AirBox[] = this.boxes;
   readonly items: Interactable[] = [];
   readonly doors = new Map<string, Door>();
   readonly cells = new Map<CellId, CellRuntime>();
   /** 0..1 build progress (geometry, then the atlas). */
   progress = 0;
   ready = false;
-  private job: Generator<void> | null = null;
+  private job: Generator<Step> | null = null;
   private baseMat: MeshBasicMaterial;
   private doorMat: MeshBasicMaterial;
   private tmp = new Vector3();
+  /** The modules made by scripts/station/, by cell. */
+  readonly modules = new Map<CellId, StationModule>();
+  /** What stands out from the modules' walls, and the box round all of it. */
+  private solids: { box: Box3; list: number[][] }[] = [];
+  /** The windows to space, and the modules that can be seen now (null: all may be). */
+  private panes: { cell: CellId; box: Box3 }[] = [];
+  private seen: Map<CellId, Sight> | null = null;
+  private assets = new Map<CellId, Asset | null>();
+  private renderer: WebGLRenderer | null = null;
+  private hook = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
 
   constructor() {
     this.root.visible = false;
     this.root.name = "harbor-interior";
     this.baseMat = new MeshBasicMaterial({ map: this.atlas.texture, vertexColors: true, side: DoubleSide });
     this.doorMat = this.baseMat.clone();
+    // Draws nothing; it is first in line each frame, and so hands us the renderer and where the camera ended up.
+    this.hook.geometry.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+    this.hook.geometry.setDrawRange(0, 0);
+    this.hook.frustumCulled = false;
+    this.hook.renderOrder = -1e9;
+    this.hook.onBeforeRender = (renderer: WebGLRenderer, _scene: unknown, camera: Camera) => {
+      this.renderer = renderer;
+      if (this.root.visible && this.modules.size && !this.taking) stationFrame(this.root, camera);
+    };
   }
+  private taking = false;
 
   /** Start building (idempotent). */
   prepare() {
     if (this.job || this.ready) return;
+    // Beside the root, not in it: the root is hidden until you are aboard, and modules need the renderer before that.
+    (this.root.parent ?? this.root).add(this.hook);
+    for (const id of BUILT) StationModule.load(id).then((a) => this.assets.set(id, a), (e) => (console.warn(e), this.assets.set(id, null)));
     this.job = this.build();
   }
 
-  /** Run the build for up to a few milliseconds. Call once a frame. */
-  pump() {
+  /** Run the build for up to `budget` milliseconds. Call once a frame. */
+  pump(budget: number) {
     if (!this.job) return;
     const t0 = performance.now();
-    while (performance.now() - t0 < BUDGET_MS) {
-      if (this.job.next().done) {
+    while (performance.now() - t0 < budget) {
+      const r = this.job.next();
+      if (r.value === "frame") return;
+      if (r.done) {
         this.job = null;
         this.ready = true;
         this.progress = 1;
@@ -85,11 +135,24 @@ export class Interior {
     }
   }
 
-  private *build(): Generator<void> {
+  private *build(): Generator<Step> {
     const total = CELLS.length + 1;
     let n = 0;
     // Geometry first: it allocates the location labels the atlas then draws.
     for (const def of CELLS) {
+      if (BUILT.has(def.id)) {
+        while (!this.assets.has(def.id) || !this.renderer) yield "frame";
+        const asset = this.assets.get(def.id);
+        if (asset) {
+          const m = yield* StationModule.build(asset, this.renderer);
+          this.addModule(def.id, m);
+          // Its mirrors: a face a frame, before anyone sees them.
+          this.root.updateWorldMatrix(true, true);
+          while (this.reflect(m)) yield "frame";
+          this.progress = (++n / total) * 0.6;
+          continue;
+        }
+      }
       const gen = buildCell(def, this.labels);
       let r = gen.next();
       while (!r.done) {
@@ -106,6 +169,37 @@ export class Interior {
     for (const _ of this.atlas.steps()) {
       this.progress = 0.6 + Math.min(0.39, (k++ / 60) * 0.39);
       yield;
+    }
+  }
+
+  private addModule(id: CellId, m: StationModule) {
+    this.modules.set(id, m);
+    const list = m.asset.head.solids, box = new Box3();
+    for (const [x0, y0, z0, x1, y1, z1] of list) box.expandByPoint(this.tmp.set(x0, y0, z0)).expandByPoint(this.tmp.set(x1, y1, z1));
+    this.solids.push({ box, list });
+    if (WINDOWS.has(id)) for (const g of m.asset.head.glass ?? []) this.panes.push({ cell: id, box: new Box3().setFromCenterAndSize(new Vector3(g.at[0], g.at[1], g.at[2]), new Vector3(1.1, 1.1, 1.1)) });
+    this.root.add(m.root);
+    for (const p of m.asset.head.points) this.items.push({ id: p.id, kind: p.kind, cell: id, label: p.label, at: new Vector3(...p.at) });
+  }
+
+  /** One step of a module's mirrors. False: none to take. */
+  private reflect(m: StationModule) {
+    if (!this.renderer) return false;
+    this.taking = true;
+    const shown = this.root.visible;
+    this.root.visible = true;
+    const more = m.mirror(this.renderer);
+    this.root.visible = shown;
+    this.taking = false;
+    return more;
+  }
+
+  /** Gives the hands what the built modules have to hold and work (instead of the old rails there). */
+  furnish(things: Interactions, hooks?: Hooks) {
+    for (const [id, m] of this.modules) {
+      things.remove(`old:${id}:rail`);
+      things.remove(`${id}:`);
+      m.register(things, hooks);
     }
   }
 
@@ -137,6 +231,15 @@ export class Interior {
 
   /** A hinged hatch door (one mesh on a pivot at its hinge edge). */
   private addDoor(h: HatchDef) {
+    const at = new Vector3(...h.at), item: Interactable = { id: `hatch:${h.id}`, kind: "hatch", cell: h.a, label: h.label, at };
+    for (const m of this.modules.values()) {
+      const o = m.node(`hatch:${h.id}`), meta = m.asset.head.nodes.find((n) => n.id === `hatch:${h.id}`);
+      if (!o || !meta) continue;
+      const door: Door = { def: h, pose: (t) => hatchPose(o, meta, t), seconds: 2.4, t: 1, open: true, glazed: m.asset.head.glass?.some((g) => m.asset.head.nodes[g.in - 1] === meta) };
+      door.pose(1);
+      this.doors.set(h.id, door);
+      return void this.items.push(item);
+    }
     const e = h.half;
     const mb = new MeshBuilder();
     const th = 0.035;
@@ -158,17 +261,11 @@ export class Interior {
     }
     pivot.add(mesh);
     this.root.add(pivot);
-    const door: Door = { def: h, pivot, t: 1, open: true };
-    this.doors.set(h.id, door);
-    this.items.push({ id: `hatch:${h.id}`, kind: "hatch", cell: h.a, label: h.label, at: new Vector3(x, y, z) });
-    this.poseDoor(door);
-  }
-
-  private poseDoor(d: Door) {
     // Open: swung ~100° about the hinge, flat against the bulkhead on the swing side.
-    const mesh = d.pivot.children[0];
-    const ease = d.t * d.t * (3 - 2 * d.t);
-    mesh.rotation.y = -d.def.swing * ease * 1.75;
+    const door: Door = { def: h, pose: (t) => (mesh.rotation.y = -h.swing * t * t * (3 - 2 * t) * 1.75), seconds: 1.4, t: 1, open: true };
+    this.doors.set(h.id, door);
+    this.items.push(item);
+    door.pose(1);
   }
 
   isOpen(id: string) {
@@ -177,28 +274,51 @@ export class Interior {
 
   setHatch(id: string, open: boolean) {
     const d = this.doors.get(id);
-    if (d) d.open = open;
+    if (!d || d.open === open) return;
+    d.open = open;
+    this.air = this.boxes.flatMap((b) => (!b.hatch || this.isOpen(b.hatch) ? [b] : this.parted(b)));
+  }
+
+  /** A passage with its door shut: what is left on each side of it, as part of the module on that side. */
+  private parted(b: AirBox): AirBox[] {
+    const h = hatchById(b.hatch!), ax = h.axis, at = h.at[ax === "x" ? 0 : ax === "y" ? 1 : 2];
+    let far = 0; // how far module `a` lies along the axis: which side is its
+    for (const c of this.boxes) if (c.cell === h.a && !c.hatch) far += c.min[ax] + c.max[ax] - 2 * at;
+    const [below, above] = far < 0 ? [h.a, h.b as CellId] : [h.b as CellId, h.a];
+    const lo: AirBox = { ...b, max: b.max.clone(), cell: below }, hi: AirBox = { ...b, min: b.min.clone(), cell: above };
+    lo.max[ax] = at - DOOR;
+    hi.min[ax] = at + DOOR;
+    return [lo, hi];
   }
 
   // ------------------------------------------------------------------ runtime
 
-  /** Which cell holds station-local point p (null: in a passage or outside). */
+  /** Which cell holds station-local point p (null: outside). */
   cellAt(p: Vector3): CellId | null {
     for (const b of this.air) if (!b.hatch && inside(p, b, 0)) return b.cell;
     for (const b of this.air) if (b.hatch && inside(p, b, 0)) return b.cell;
     return null;
   }
 
-  /**
-   * Is a sphere of radius r at p in free air? Passages count only while their
-   * hatch is open (and only across their long axis do they shrink).
-   */
+  /** Is a sphere of radius r at p in free air? */
   free(p: Vector3, r: number) {
-    for (const b of this.air) {
-      if (b.hatch && !this.isOpen(b.hatch)) continue;
-      if (inside(p, b, r)) return true;
-    }
+    for (const b of this.air) if (inside(p, b, r)) return true;
     return false;
+  }
+
+  /** How deep a sphere of radius r at p sits in the built modules' solid things: racks that stand out, bags, open doors (0: clear). */
+  depth(p: Vector3, r: number) {
+    let most = 0;
+    for (const { box, list } of this.solids) {
+      if (box.distanceToPoint(p) > r) continue;
+      for (const [x0, y0, z0, x1, y1, z1] of list) {
+        const d = Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(y0 - p.y, 0, p.y - y1), Math.max(z0 - p.z, 0, p.z - z1));
+        // Inside it: by the way out, so that any move towards the outside counts as less deep.
+        const k = d > 0 ? r - d : r + Math.min(p.x - x0, x1 - p.x, p.y - y0, y1 - p.y, p.z - z0, z1 - p.z);
+        if (k > most) most = k;
+      }
+    }
+    return most;
   }
 
   /** Per frame while inside: door animation, light levels, cell LOD around the viewer's cell. */
@@ -206,10 +326,18 @@ export class Interior {
     for (const d of this.doors.values()) {
       const target = d.open ? 1 : 0;
       if (d.t !== target) {
-        d.t += Math.sign(target - d.t) * Math.min(Math.abs(target - d.t), dt / 1.4);
-        this.poseDoor(d);
+        d.t += Math.sign(target - d.t) * Math.min(Math.abs(target - d.t), dt / d.seconds);
+        d.pose(d.t);
       }
     }
+    // Built modules: where you were a frame ago is near enough to choose what is worth drawing.
+    const eye = stationUniforms.sEye.value;
+    const seen = this.seen = viewerCell && inSight(eye, viewerCell, (id) => ((d) => !d || d.t > 0 || !!d.glazed)(this.doors.get(id)));
+    for (const [id, m] of this.modules) {
+      m.update(eye, seen ? seen.get(id) ?? null : ALL);
+      if (id === viewerCell || !stationUniforms.sMirrorGain.value) m.reflectIn(eye);
+    }
+    for (const m of this.modules.values()) if (this.reflect(m)) break; // after the lights changed: a face a frame
     const near = viewerCell ? this.cells.get(viewerCell)?.near ?? [] : [];
     for (const c of this.cells.values()) {
       c.detail.visible = !viewerCell || c.id === viewerCell || near.includes(c.id);
@@ -223,7 +351,20 @@ export class Interior {
     }
   }
 
+  /** Can space be seen from here: is a window in the picture, with nothing but open hatches between? */
+  seesOut(camera: Camera) {
+    camera.updateMatrixWorld();
+    // Everything here is chosen by where the eye is: set it now, not by the hook, which hangs outside and may be hidden.
+    if (this.root.visible && this.modules.size) stationFrame(this.root, camera);
+    if (!this.seen) return true;
+    const eye = stationUniforms.sEye.value;
+    FRUSTUM.setFromProjectionMatrix(TO_CLIP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.root.matrixWorld));
+    return this.panes.some(({ cell, box }) => { const s = this.seen!.get(cell); return !!s && FRUSTUM.intersectsBox(box) && inView(s, box, eye); });
+  }
+
   setLight(cell: CellId, level: number, emergency = 0) {
+    // Its lamps are really off then: what is left comes in through the hatchways.
+    this.modules.get(cell)?.setLight(level * (1 - emergency * 0.8), emergency);
     const c = this.cells.get(cell);
     if (!c) return;
     c.light = level;
@@ -236,7 +377,7 @@ export class Interior {
     out.copy(from);
     for (let i = 1; i <= steps; i++) {
       this.tmp.lerpVectors(from, to, i / steps);
-      if (!this.free(this.tmp, 0.12)) break;
+      if (!this.free(this.tmp, 0.12) || this.depth(this.tmp, 0.12) > 0) break;
       out.copy(this.tmp);
     }
     return out;

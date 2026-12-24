@@ -34,7 +34,7 @@ The globe (`world/earth.ts`, `world/earthBake.ts`)
   Rain shadow: each point looks four steps upwind for a range.
 - Air: 5 samples over ground, 10 at the rim. Light to each sample is closed form (a Chapman-style fit), which also gives the red terminator.
 - Clouds are in the ground's shader at their own height (parallax, shadows, self-shade): two spheres 60 m apart would fight for depth at 100 km.
-- `earth.landing`: world direction of Port Halden's bay. The globe starts turned so it faces the Moon with the sun 25° up; one turn takes 6 h.
+- `earth.landing`: world direction of New York's harbour. The globe starts turned so it faces the Moon with the sun 25° up; one turn takes 6 h.
 
 Tried and dropped: thresholding bloom inside its first downsample (−1 ms, but one-pixel stars lose their halo); invalidating MSAA depth by hand
 (no gain); R11G11B10 buffers (banding, no alpha).
@@ -43,9 +43,38 @@ Left: the ship is ~300 draw calls (merge by material in `shipModel.ts`), the ref
 
 # The Earth at full resolution
 
-Same pixel budget as space (3024×1890 on a MacBook), and `adaptive.ts` is not fed there, so dropped frames never soften it.
-At 1.6× lit windows blur into the facade; at 2× they are separate lights. It costs about 40 % more frame time than 1.6×
-(coast 27 ms against 20, city 31 to 35 against 22, on a Mac that was running slow: compare the two, not with other days).
+Same pixel budget as space (3024×1890 on a MacBook) and `adaptive.ts` is not fed there, so dropped frames never soften it.
+Checked in the live loop: 20 s over the city with 98 % of frames late, still 3024×1890. At 1.6× lit windows blur into the
+facade; at 2× they are separate lights (`scripts/earth-ab.mjs`).
+
+**New York, final (2026-12-24, quiet Mac, M4, 3024×1890, the live loop):** 53.6–55.8 fps in all six scenes, at most 0.7 % of frames
+late, 20.5–22.7 ms for a frame that waits for the GPU. `node scripts/bench-earth.mjs`.
+
+**Loading New York: 12.1 s** from page load to flying (was 55–59 s), because the terrain solve and the car's mesh are read from
+`public/earth/{land,car}.bin` (1.0 s and 0.12 s) instead of computed. Largest parts left: terrain 4.5 s, street 1.1, nature 1.1,
+city 1.0. With Blender running it took 23 s: time it only on a quiet Mac. The files match the calculation to 0.008 m in height.
+After changing `layout.ts`, `terrain/` or `car/`, run `node scripts/build-earth.mjs`.
+
+**The station:** 13.9–15.4 ms a frame at the same resolution, of which the rooms are 4–8 ms. `node scripts/bench-station.mjs`.
+
+## The old city, before New York
+
+`node scripts/bench-earth.mjs --ratio 2,1.6`, the real game, 2026-12-23. **The Mac was running slow that day** (cause not
+found; a plain CPU loop was slow too): the control, space spawn at 1440p, took 23.8–27.7 ms against 13.1 in the table above.
+Compare the columns with each other, not with other days. Earlier the same day, at normal speed, 2× took 15.7–19.6 ms.
+
+| scene | 2×, run 1 (med / p95) | 2×, run 2 | 1.6× |
+|---|---|---|---|
+| coast | 27.4 / 29.6 | 27.6 / 28.9 | 20.2 / 20.8 |
+| city | 31.1 / 32.0 | 35.1 / 37.0 | 22.5 / 25.2 |
+| field | 26.7 / 29.3 | 30.1 / 32.9 | 19.0 / 20.9 |
+| forest | 22.7 / 25.5 | 22.2 / 23.7 | 18.6 / 20.8 |
+| mountains | 17.9 / 24.2 | 26.3 / 30.0 | 14.8 / 19.1 |
+| high | 24.8 / 27.3 | 30.0 / 32.4 | 19.0 / 20.8 |
+
+Tried for the 2–3 ms back, nothing beyond the noise: discarding the multisampled buffers after the resolve (depth: 0,
+colour and depth: slower), a canvas without depth, a canvas without alpha. About 40 % of a frame is fixed cost per pixel
+(clearing, resolve, bloom, tone mapping): it's there with nothing in view and the clouds off.
 
 References
 - [Phacelle noise](https://blog.runevision.com/2026/01/) and [the erosion filter](https://blog.runevision.com/2026/03/), Rune Skovbo Johansen, after Clay John's 2018 Shadertoy "Eroded Terrain Noise".

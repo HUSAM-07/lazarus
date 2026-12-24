@@ -1,5 +1,7 @@
-import { buildable } from "../city/streets";
-import { CITY, EARTH, graded, gradedHeight, inland, mountain, riverDistance } from "../layout";
+import { EARTH, gradedHeight, inland, mountain, RIVER, riverDistance } from "../layout";
+import { type Numbers, pack, type Shape, type unpack } from "../pack";
+import { bakePark, PARK_W, type ParkBake } from "./park";
+import { beach, levelled, marsh, NARROWS_LANDING, quay, suburb, town } from "./place";
 import { riverLevel } from "./river";
 
 /**
@@ -45,37 +47,28 @@ function fbm(x: number, y: number, octaves: number) {
   return sum;
 }
 
-/**
- * The shoreline out to 131 km. Inside the detailed square it is exactly `inland`; beyond, the coast breaks up
- * into fjords and capes and turns north, so there is open sea to the west as well as the south.
- */
-export function inlandWide(x: number, z: number): number {
-  const d = inland(x, z), r = Math.max(Math.abs(x), Math.abs(z)) - EARTH.innerSize / 2;
-  if (r <= 0) return d;
-  const far = smooth(0, 14000, r);
-  const cut = d + far * ((9000 + 9000 * smooth(8000, 60000, r)) * fbm(x / 21000 + 3.1, z / 21000 - 1.7, 5) - 1200);
-  const west = x + 41000 - 0.42 * z + 9000 * fbm(z / 17000 + 5.2, x / 23000, 3);
-  const h = Math.max(0, Math.min(1, 0.5 + (0.5 * (west - cut)) / 4000));
-  const both = west + (cut - west) * h - 4000 * h * (1 - h);
-  return d + (both - d) * far;
-}
-
 /** How fast the ground rises (m per time unit, 1 = the heart of the range). */
-function uplift(x: number, z: number): number {
-  const d = inlandWide(x, z), m = mountain(x, z);
-  // Lowland: the plain by the river barely rises; hills away from it, on the headland and the islands.
-  const plain = 0.012 + 0.03 * smooth(-0.25, 0.4, fbm(x / 5200 + 9.3, z / 5200 + 2.2, 3));
-  const head = smooth(2100, 1300, Math.hypot((x + 5600) / 1, (z - 2300) / 1.7)) * 0.2;
-  const isle = z > 3800 ? 0.26 : 0;
-  // The range: massifs about 9 km apart with lower ground between, higher towards its axis.
+function uplift(x: number, z: number, d: number): number {
+  const m = mountain(x, z);
+  // Lowland: Long Island hardly rises, New Jersey rolls, Staten Island stands up as one long hill.
+  const long = smooth(-2000, 4000, x - 0.4 * z) * (1 - smooth(-4000, -9000, z));
+  const plain = (0.012 + 0.05 * smooth(-0.25, 0.4, fbm(x / 5200 + 9.3, z / 5200 + 2.2, 3))) * (1 - 0.6 * long);
+  const staten = 0.2 * smooth(1.1, 0.4, Math.hypot((x + 5600) / 2300, (z - 8300) / 3000));
+  // It keeps back from the bridge, whose road comes down at its foot (it stood 80 m over the deck).
+  const under = staten > 0 ? smooth(150, 1500, Math.min(...NARROWS_LANDING.map((p) => Math.hypot(x - p.x, z - p.z)))) : 0;
+  // The Watchungs: two long even ridges across the plain, 13 and 17 km west of the harbour.
+  const w = x + 0.42 * z + 900 * fbm(z / 9000 + 1.3, x / 14000, 2), ridge2 = Math.max(smooth(700, 0, Math.abs(w + 13500)), smooth(800, 0, Math.abs(w + 16800))) * 0.22 * smooth(-0.5, 0.1, fbm(z / 4200 + 8.1, 3.3, 2));
+  // The Highlands: massifs about 9 km apart with lower ground between, higher towards the axis.
   const ridge = 1 - Math.abs(fbm(x / 10500 - 4.4, z / 8200 + 6.6, 3)) * 2.1;
   const massif = 0.3 + 0.95 * smooth(-0.1, 1, ridge);
   const wide = 0.4 + 0.5 * smooth(-0.35, 0.35, fbm(x / 41000 + 1.2, z / 41000 + 8.8, 2));
   const r = Math.max(Math.abs(x), Math.abs(z)) / 16384;
-  const u = Math.max(plain, head, isle) * (1 - m) + Math.pow(m, 1.35) * massif * (r > 1 ? 1 + (wide - 1) * smooth(1, 2.2, r) : 1);
-  // Beaches where the land comes down slowly, sea cliffs where hills stand right behind the shore.
-  return u * smooth(0, z > 1500 ? 180 : 250 + 700 * smooth(-0.2, 0.2, fbm(x / 3100 + 7.7, z / 3100, 2)), d);
+  const u = Math.max(plain, staten * under, ridge2) * (1 - m) + PEAK * Math.pow(m, 1.35) * massif * (r > 1 ? 1 + (wide - 1) * smooth(1, 2.2, r) : 1);
+  // Beaches where the land comes down slowly; the Highlands stand straight up out of the Hudson.
+  return u * smooth(0, 250 + 500 * smooth(-0.2, 0.2, fbm(x / 3100 + 7.7, z / 3100, 2)) * (1 - m), d);
 }
+/** Rise of the Highlands against the first world's 2,600 m range. */
+const PEAK = 0.6;
 
 interface Grid {
   n: number;
@@ -94,8 +87,8 @@ function solve(prev: Grid | null, n: number, span: number, steps: number, dt: nu
   const every = n >= 512 ? 4 : 1, m = n / every + 3, traits = new Float32Array(m * m * 4);
   for (let j = 0, p = 0; j < m; j++)
     for (let i = 0; i < m; i++, p += 4) {
-      const x = at((i - 1) * every, n, dx), z = at((j - 1) * every, n, dx), rock = fbm(x / 2600 + z / 7000, z / 2600, 3), u = uplift(x, z);
-      traits[p] = inlandWide(x, z);
+      const x = at((i - 1) * every, n, dx), z = at((j - 1) * every, n, dx), rock = fbm(x / 2600 + z / 7000, z / 2600, 3), d = inland(x, z), u = uplift(x, z, d);
+      traits[p] = d;
       traits[p + 1] = u;
       // Harder and softer rock, in bands: ridges that jut and passes that sag.
       traits[p + 2] = rock;
@@ -111,7 +104,7 @@ function solve(prev: Grid | null, n: number, span: number, steps: number, dt: nu
       up[c] = trait[1];
       k[c] = 1 + 0.75 * trait[2];
       talus[c] = trait[3];
-      const near = Math.abs(x - 3500) < 4000 && z > -17000 && z < 2000, g = Math.abs(x) < 8000 && Math.abs(z) < 5000 ? graded(x, z) : 0;
+      const near = x > BEND.x0 && x < BEND.x1 && z > BEND.z0 && z < BEND.z1, g = Math.abs(x) < 13000 && Math.abs(z) < 11000 ? levelled(x, z) : 0;
       if (d <= 0) (base[c] = 1), (h[c] = 0);
       else if (near && riverDistance(x, z) < dx * 0.5) (base[c] = 1), (h[c] = riverLevel(x, z) + 1);
       else if (g > 0.98) (base[c] = 1), (h[c] = gradedHeight(x, z));
@@ -164,6 +157,8 @@ function solve(prev: Grid | null, n: number, span: number, steps: number, dt: nu
   }
   return { n, dx, h, area };
 }
+/** The mountain river's surroundings: only there is it looked for. */
+const BEND = { x0: Math.min(...RIVER.map((p) => p.x)) - 300, x1: Math.max(...RIVER.map((p) => p.x)) + 300, z0: Math.min(...RIVER.map((p) => p.z)) - 300, z1: Math.max(...RIVER.map((p) => p.z)) + 300 };
 /** Erosion against uplift: K·A^M·slope; RISE scales uplift to metres. Tuned for peaks of ~2,600 m. */
 const M = 0.33, K = 4.3, RISE = 150;
 
@@ -221,37 +216,52 @@ function sample(g: Grid, x: number, z: number) {
   return (h[c] * (1 - a) + h[c + 1] * a) * (1 - b) + (h[c + g.n] * (1 - a) + h[c + g.n + 1] * a) * b;
 }
 
-/** 0–1: ground the town covers, from the street plan itself, so fields can run up to the last back garden. */
-function town(x: number, z: number) {
-  const away = Math.hypot(x - CITY.x, (z - CITY.z) * 1.1);
-  if (away > CITY.radius * 1.4) return 0;
-  // Streets keep back from the water; what lies between is quay and promenade all the same.
-  const quay = away < CITY.radius * 0.95 && (inland(x, z) < 130 || riverDistance(x, z) < 110);
-  return quay ? 1 : smooth(70, 130, buildable(x, z));
-}
-
-/**
- * What the shaders need to know about the plan of the place: (inland, graded, gradedHeight, mountain) on cell centres.
- * No mountain stands in town, so there the last one holds −town instead.
- */
+/** What the shaders need to know about the plan of the place, on cell centres: (inland, levelled, its height, mountain). */
 export const PLAN_INNER_N = 1024;
 export const PLAN_OUTER_N = 512;
 function plan(n: number, span: number) {
-  const out = new Float32Array(n * n * 4), dx = span / n;
+  const out = new Float32Array(n * n * 4), kind = new Uint8Array(n * n * 4), dx = span / n;
   for (let j = 0, p = 0; j < n; j++)
     for (let i = 0; i < n; i++, p += 4) {
-      const x = at(i, n, dx), z = at(j, n, dx);
-      out[p] = inlandWide(x, z);
-      out[p + 1] = graded(x, z);
+      const x = at(i, n, dx), z = at(j, n, dx), m = mountain(x, z);
+      out[p] = inland(x, z);
+      out[p + 1] = levelled(x, z);
       out[p + 2] = gradedHeight(x, z);
-      out[p + 3] = -town(x, z) || mountain(x, z);
+      out[p + 3] = m;
+      // Town and suburb share a byte: 0–0.5 how suburban, 0.5–1 how built up.
+      const t = town(x, z);
+      kind[p] = 255 * (t > 0 ? Math.max(0.5 + 0.5 * t, 0) : 0.5 * suburb(x, z, m));
+      kind[p + 1] = 255 * quay(x, z);
+      kind[p + 2] = 255 * marsh(x, z);
+      kind[p + 3] = 255 * beach(x, z);
     }
+  return { out, kind };
+}
+
+/** Distance to the shore again at 16 m, exact near the water (quays have corners), filled in from the plan elsewhere. */
+export const SHORE_N = 2048;
+function shoreline(plan: Float32Array, exact: (d: number, c: number, i: number, j: number) => number) {
+  const n = SHORE_N, m = PLAN_INNER_N, out = new Float32Array(n * n);
+  for (let j = 0, c = 0; j < n; j++) {
+    const v = Math.max(0, Math.min(m - 1.001, (j + 0.5) / 2 - 0.5)), b = v | 0, fv = v - b;
+    for (let i = 0; i < n; i++, c++) {
+      const u = Math.max(0, Math.min(m - 1.001, (i + 0.5) / 2 - 0.5)), a = u | 0, fu = u - a, o = (b * m + a) * 4;
+      const d = (plan[o] * (1 - fu) + plan[o + 4] * fu) * (1 - fv) + (plan[o + m * 4] * (1 - fu) + plan[o + m * 4 + 4] * fu) * fv;
+      out[c] = Math.abs(d) < 60 ? exact(d, c, i, j) : d;
+    }
+  }
   return out;
 }
+const SHORE_DX = EARTH.innerSize / SHORE_N, exactly = (_: number, __: number, i: number, j: number) => inland(at(i, SHORE_N, SHORE_DX), at(j, SHORE_N, SHORE_DX));
 
 export interface Landscape {
   planOuter: Float32Array;
   planInner: Float32Array;
+  /** (town over suburb, quay, marsh, beach) on the same cells. */
+  kindOuter: Uint8Array;
+  kindInner: Uint8Array;
+  shore: Float32Array;
+  park: ParkBake;
   /** Heights (m) on cell centres; sea = 0. */
   outer: Float32Array;
   inner: Float32Array;
@@ -260,7 +270,7 @@ export interface Landscape {
   innerFlow: Float32Array;
 }
 
-export function solveLandscape(quick = false, log?: (s: string) => void): Landscape {
+export function solveLandscape(quick = false, innerN = 4096, log?: (s: string) => void): Landscape {
   let t = performance.now();
   const lap = (s: string) => {
     log?.(`${s} ${Math.round(performance.now() - t)} ms`);
@@ -282,6 +292,31 @@ export function solveLandscape(quick = false, log?: (s: string) => void): Landsc
   inner = solve(inner, INNER_N, INNER_SPAN, quick ? 3 : 6, 0.1);
   lap("in 1280");
   const flow = (g: Grid) => g.area.map((a) => Math.log2(a));
-  return { planOuter: plan(PLAN_OUTER_N, EARTH.outerSize), planInner: plan(PLAN_INNER_N, EARTH.innerSize), outer: outer.h, inner: inner.h, outerFlow: flow(outer), innerFlow: flow(inner) };
+  const far = plan(PLAN_OUTER_N, EARTH.outerSize), near = plan(PLAN_INNER_N, EARTH.innerSize);
+  const edge = shoreline(near.out, exactly), park = bakePark(EARTH.innerSize / innerN, innerN);
+  lap("plan");
+  return { park, shore: edge, planOuter: far.out, planInner: near.out, kindOuter: far.kind, kindInner: near.kind, outer: outer.h, inner: inner.h, outerFlow: flow(outer), innerFlow: flow(inner) };
 }
 
+/**
+ * The land as a file (public/earth/land.bin, by scripts/build-earth.mjs): 17 s of arithmetic that comes out the same every time.
+ * Heights to 8 mm, distances to 2 cm. Of the shore only what the plan doesn't tell is kept.
+ */
+export function packLand(l: Landscape, made: string) {
+  const grid = (a: Numbers, stride: number, row: number, step: number | number[]): [Numbers, Shape] => [a, { stride, row, step }], PLAN = [1 / 32, 1 / 4096, 1 / 256, 1 / 4096];
+  const rounded = l.planInner.map((v, i) => Math.round(v / PLAN[i % 4]) * PLAN[i % 4]), off = new Float32Array(SHORE_N ** 2);
+  shoreline(rounded, (d, c) => (off[c] = l.shore[c] - d));
+  const { ground, map, ...park } = l.park;
+  return pack({ made, park }, {
+    outer: grid(l.outer, 1, OUTER_N, 1 / 64), inner: grid(l.inner, 1, INNER_N, 1 / 64), outerFlow: grid(l.outerFlow, 1, OUTER_N, 1 / 32), innerFlow: grid(l.innerFlow, 1, INNER_N, 1 / 32),
+    planOuter: grid(l.planOuter, 4, PLAN_OUTER_N, PLAN), planInner: grid(l.planInner, 4, PLAN_INNER_N, PLAN), kindOuter: grid(l.kindOuter, 4, PLAN_OUTER_N, 0), kindInner: grid(l.kindInner, 4, PLAN_INNER_N, 0),
+    shoreOff: grid(off, 1, SHORE_N, 1 / 32), ground: grid(ground, 2, l.park.w, 1 / 256), map: grid(map, 4, PARK_W, 0),
+  });
+}
+export function unpackLand({ meta, arrays }: ReturnType<typeof unpack>, innerN: number): Landscape {
+  const { shoreOff, ground, map, ...rest } = arrays as Record<string, Float32Array> & { map: Uint8Array }, land = rest as unknown as Landscape;
+  land.shore = shoreline(land.planInner, (d, c) => d + shoreOff[c]);
+  // The park's ground is on the finest grid's own cells: that of another size is worked out here.
+  land.park = innerN === 4096 ? { ...(meta as { park: Omit<ParkBake, "ground" | "map"> }).park, ground, map } : bakePark(EARTH.innerSize / innerN, innerN);
+  return land;
+}

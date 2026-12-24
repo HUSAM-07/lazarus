@@ -108,7 +108,7 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
 export type Grade = "space" | "indoors" | "earth";
 const GRADES: Record<Grade, Record<"threshold" | "bloom" | "vignette" | "saturation" | "contrast" | "brightness", number>> = {
   space: { threshold: 0.75, bloom: 1.3, vignette: 0.62, saturation: 0, contrast: 0, brightness: 0 },
-  indoors: { threshold: 1.05, bloom: 0.7, vignette: 0.62, saturation: 0, contrast: 0, brightness: 0 },
+  indoors: { threshold: 1.6, bloom: 0.5, vignette: 0.3, saturation: 0.15, contrast: 0.12, brightness: 0.02 },
   earth: { threshold: 1.6, bloom: 0.7, vignette: 0.42, saturation: 0.2, contrast: 0.12, brightness: 0.02 },
 };
 

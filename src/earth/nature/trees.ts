@@ -49,9 +49,22 @@ class Grower {
       this.vert(a.clone().addScaledVector(n, ra), n, i / sides, 0, ao0, 0, 0, 0.5);
       this.vert(b.clone().addScaledVector(n, rb), n, i / sides, len / 3, ao1, sway, 0, 0.5);
     }
-    for (let i = 0; i < sides; i++) this.quad(base + i * 2, base + i * 2 + 1, base + i * 2 + 2, base + i * 2 + 3);
+    for (let i = 0; i < sides; i++) this.quad(base + i * 2, base + i * 2 + 2, base + i * 2 + 1, base + i * 2 + 3);
   }
-  build() {
+  /**
+   * The outermost leaves first (`out`: how far out a point is), bark last: whatever side you look from, the near shell is drawn before
+   * what it hides, which then needn't be shaded. A quarter off the cost of trees in a wood.
+   * `keep`: the share of leaves drawn; the innermost go first.
+   */
+  build(keep: number, out: (x: number, y: number, z: number) => number) {
+    const quads: [number, number[]][] = [];
+    for (let o = 0; o < this.idx.length; o += 6) {
+      const q = this.idx.slice(o, o + 6), mid = [0, 1, 2].map((k) => (this.p[q[0] * 3 + k] + this.p[q[4] * 3 + k]) / 2);
+      quads.push([this.aux[q[0] * 4 + 2] > 0.5 ? out(mid[0], mid[1], mid[2]) : -1, q]);
+    }
+    quads.sort((a, b) => b[0] - a[0]);
+    const leaves = quads.filter(([d]) => d >= 0).length;
+    this.idx = quads.filter((_, i) => i < leaves * keep || i >= leaves).flatMap(([, q]) => q);
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(this.p), 3));
     g.setAttribute("normal", new BufferAttribute(new Float32Array(this.n), 3));
@@ -76,7 +89,7 @@ interface ConiferShape {
   taper: number;
 }
 
-function conifer(seed: number, s: ConiferShape, light: boolean) {
+function conifer(seed: number, s: ConiferShape, light: boolean, keep: number) {
   const rand = mulberry32(seed), t = new Grower();
   t.limb(new Vector3(0, -0.8, 0), new Vector3(0, s.height * 0.98, 0), s.height * 0.012, 0.02, light ? 4 : 7, 0.35, 0.9, 0.6);
   const step = light ? 1.7 : 1, whorls = Math.round(s.whorls / step);
@@ -110,7 +123,7 @@ function conifer(seed: number, s: ConiferShape, light: boolean) {
       for (let k = 0; k < parts; k++) for (let e = 0; e < 2; e++) t.quad(rows[k][e], rows[k + 1][e], rows[k][e + 1], rows[k + 1][e + 1]);
     }
   }
-  return t.build();
+  return t.build(keep, (x, y, z) => Math.hypot(x, z) / Math.max(0.5, s.height - y));
 }
 
 interface BroadleafShape {
@@ -126,7 +139,7 @@ interface BroadleafShape {
   picture: readonly [number, number];
 }
 
-function broadleaf(seed: number, s: BroadleafShape, light: boolean) {
+function broadleaf(seed: number, s: BroadleafShape, light: boolean, keep: number) {
   const rand = mulberry32(seed), t = new Grower();
   const fork = new Vector3((rand() - 0.5) * 0.6, s.cy - s.ry * 0.75, (rand() - 0.5) * 0.6);
   t.limb(new Vector3(0, -0.8, 0), fork, s.height * 0.018, s.height * 0.012, light ? 4 : 8, 0.4, 0.35, 0.05);
@@ -162,17 +175,17 @@ function broadleaf(seed: number, s: BroadleafShape, light: boolean) {
       t.quad(ids[0], ids[2], ids[1], ids[3]);
     }
   }
-  return t.build();
+  return t.build(keep, (x, y, z) => Math.hypot(x / s.rx, (y - s.cy) / s.ry, z / s.rx));
 }
 
 /** One model a slice: each takes a few ms. */
-export async function growTrees(breathe: () => Promise<void>): Promise<TreeModel[]> {
+export async function growTrees(breathe: () => Promise<void>, keep: number): Promise<TreeModel[]> {
   const spruce = { dark: [0.012, 0.026, 0.012], bright: [0.054, 0.086, 0.042], yellow: [0.09, 0.1, 0.042] } as Pick<TreeModel, "dark" | "bright" | "yellow">;
-  const con = (seed: number, s: ConiferShape, look = spruce) => (): TreeModel => ({ close: conifer(seed, s, false), light: conifer(seed, s, true), height: s.height, ...look });
+  const con = (seed: number, s: ConiferShape, look = spruce) => (): TreeModel => ({ close: conifer(seed, s, false, keep), light: conifer(seed, s, true, keep), height: s.height, ...look });
   // The evening sun is golden already: leaves have to be greener than they look, or whole woods turn mustard.
   const oak = { dark: [0.007, 0.02, 0.008], bright: [0.036, 0.075, 0.024], yellow: [0.058, 0.084, 0.024] } as typeof spruce;
   const birch = { dark: [0.012, 0.028, 0.01], bright: [0.047, 0.086, 0.03], yellow: [0.085, 0.098, 0.03] } as typeof spruce;
-  const broad = (seed: number, s: BroadleafShape, look = oak) => (): TreeModel => ({ close: broadleaf(seed, s, false), light: broadleaf(seed, s, true), height: s.height, ...look });
+  const broad = (seed: number, s: BroadleafShape, look = oak) => (): TreeModel => ({ close: broadleaf(seed, s, false, keep), light: broadleaf(seed, s, true, keep), height: s.height, ...look });
   const plans = [
     con(1, { height: 22, radius: 3.7, whorls: 38, boughs: 9, bare: 0.06, rise: 0.75, droop: 0.42, taper: 0.88 }),
     con(2, { height: 24, radius: 2.8, whorls: 42, boughs: 8, bare: 0.04, rise: 0.8, droop: 0.55, taper: 0.8 }),

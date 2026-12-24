@@ -1,5 +1,6 @@
 import { DataTexture, type Texture, type Vector3 } from "three";
-import { EARTH } from "../layout";
+import { EARTH, inland } from "../layout";
+import { APRON, quay, quayTop } from "./place";
 
 const imul = Math.imul;
 function hash(x: number, y: number) {
@@ -19,6 +20,9 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** Quay squares along a side: 32 m over the detailed square. */
+const QN = EARTH.innerSize / 32;
+
 /** Results of the last spline: slopes along x and z. Module scope so nothing is allocated. */
 let gx = 0, gz = 0;
 
@@ -32,6 +36,24 @@ export class Field {
   forestN = 1;
   /** Finest vertex spacing the mesh uses (m): crags are read on the mesh's own triangles. */
   step = 1;
+
+  /** 32 m squares a quay runs through: only there is the question asked. */
+  private quays = new Uint8Array(QN * QN);
+  markQuay(x: number, z: number) {
+    for (const [a, b] of [[-24, -24], [24, -24], [-24, 24], [24, 24]]) {
+      const i = Math.floor((x + a) / 32 + QN / 2), j = Math.floor((z + b) / 32 + QN / 2);
+      if (i >= 0 && j >= 0 && i < QN && j < QN) this.quays[j * QN + i] = 1;
+    }
+  }
+  /** Bow Bridge's deck (terrain/parkWorks.ts), or −1e9 off it. */
+  span: ((x: number, z: number) => number) | null = null;
+  /** The esplanade's paving at a point (terrain/quay.ts), or −1e9 where there is none. */
+  private paving(x: number, z: number) {
+    const i = Math.floor(x / 32 + QN / 2), j = Math.floor(z / 32 + QN / 2);
+    if (i < 0 || j < 0 || i >= QN || j >= QN || !this.quays[j * QN + i]) return -1e9;
+    const d = inland(x, z);
+    return d >= 0 && d < APRON - 1 && quay(x, z) > 0.5 ? quayTop(x, z) + (d < 0.75 ? 0.16 : 0.02) : -1e9;
+  }
 
   private spline(t: Float32Array, n: number, size: number, x: number, z: number) {
     const cell = size / n, qx = x / cell + n * 0.5 - 0.5, qz = z / cell + n * 0.5 - 0.5;
@@ -69,7 +91,12 @@ export class Field {
   }
 
   height(x: number, z: number): number {
-    const h = this.smooth(x, z);
+    const quay = this.paving(x, z), h = this.smooth(x, z);
+    if (quay > h) return quay;
+    if (this.span && x > 640 && x < 800 && z > -1260 && z < -1080) {
+      const deck = this.span(x, z);
+      if (deck > h) return deck;
+    }
     if (gx * gx + gz * gz < 0.13) return h;
     // Steep: crags bend within a metre, so read the triangle that's drawn, not the curve it approximates.
     const s = this.step, i = Math.floor(x / s), j = Math.floor(z / s), u = x / s - i, v = z / s - j;
@@ -83,7 +110,7 @@ export class Field {
   }
 
   normal(x: number, z: number, out: Vector3): Vector3 {
-    this.smooth(x, z);
+    if (this.paving(x, z) > this.smooth(x, z)) return out.set(0, 1, 0);
     return out.set(-gx, 1, -gz).normalize();
   }
 

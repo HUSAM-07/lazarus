@@ -1,30 +1,45 @@
-import { AIRFIELD, COMMON, PORT } from "./sites";
-import { FIELD } from "../layout";
+import { STOP_LINE, ZEBRA } from "../street/lanes";
 import { CITY_FRAGMENT, CITY_VERTEX } from "./glsl";
 
 /** What a piece of ground is. Constant over a triangle. */
 export const enum Ground {
   Road = 0,
   Pavement = 1,
+  /** Plazas and forecourts: big slabs. */
   Paving = 2,
+  /** Back gardens. */
   Garden = 3,
   Park = 4,
   Kerb = 5,
+  /** What is behind and between buildings: concrete, tar, light wells. */
   Yard = 6,
-  Runway = 7,
-  Taxiway = 8,
-  Apron = 9,
-  Pad = 10,
-  Junction = 11,
-  Promenade = 12,
+  /** Parking lots and depots. */
+  Lot = 7,
+  Junction = 8,
+  /** Park Avenue's flower beds. */
+  Bed = 9,
+}
+/** Which lines a street has (vKind.w; its fraction is the way the traffic runs). Offsets are those of street/lanes.ts. */
+export const enum Paint {
+  OneWay = 0,
+  Bus = 1,
+  Avenue = 2,
+  Median = 3,
+  Street = 4,
+  TwoWay = 5,
+  Lane = 6,
+  Plaza = 7,
+  Highway = 8,
+  /** A street where a bridge comes down in its side: nothing but the line along its parked cars. */
+  Open = 9,
 }
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
 export const GROUND_VERTEX = /* glsl */ `
 ${CITY_VERTEX}
-attribute vec4 aRoad; // roads: metres from the centre line, along, length, half-width
-attribute vec4 aKind; // kind, crossing set-backs at each end, class (+0.5: the traffic on this half runs towards the end)
+attribute vec4 aRoad; // roads: metres right of the centre line (going a to b), along, length, half-width. Pavements: from the kerb, along, width, seed
+attribute vec4 aKind; // kind, crossing set-backs at each end (negative: a yellow box in the junction; 0: no crossing there), paint
 attribute float aAo;
 varying vec3 vWp;
 varying vec4 vRoad;
@@ -39,234 +54,227 @@ void main() {
 }
 `;
 
-/** Digits as strokes in a 6 × 9 m box (x across, y up the runway), after ICAO's runway designators. */
-const DIGITS = /* glsl */ `
-float bar(vec2 p, vec2 c, vec2 h, vec2 w) { return line(p.x, c.x, h.x, w.x) * line(p.y, c.y, h.y, w.y); }
-float digit(vec2 p, int d, vec2 w) {
-  // p from the foot of the digit, centred; strokes 0.9 m wide, 3 m wide digits stretched to 4.4.
-  float t = 0.45, o = 0.0;
-  if (d == 0) o = bar(p, vec2(-1.75, 4.5), vec2(t, 4.5), w) + bar(p, vec2(1.75, 4.5), vec2(t, 4.5), w) + bar(p, vec2(0.0, 0.45), vec2(1.3, t), w) + bar(p, vec2(0.0, 8.55), vec2(1.3, t), w);
-  if (d == 9) o = bar(p, vec2(1.75, 4.5), vec2(t, 4.5), w) + bar(p, vec2(-1.75, 6.4), vec2(t, 2.6), w) + bar(p, vec2(0.0, 8.55), vec2(1.3, t), w) + bar(p, vec2(0.0, 4.25), vec2(1.3, t), w) + bar(p, vec2(-0.45, 0.45), vec2(1.75, t), w);
-  if (d == 2) o = bar(p, vec2(0.0, 8.55), vec2(2.2, t), w) + bar(p, vec2(1.75, 6.4), vec2(t, 1.7), w) + bar(p, vec2(0.0, 4.5), vec2(2.2, t), w) + bar(p, vec2(-1.75, 2.45), vec2(t, 1.6), w) + bar(p, vec2(0.0, 0.45), vec2(2.2, t), w);
-  if (d == 7) { o = bar(p, vec2(0.0, 8.55), vec2(2.2, t), w); vec2 q = vec2(p.x + (8.1 - p.y) * 0.36 - 1.7, p.y); o += bar(q, vec2(0.0, 4.05), vec2(0.5, 4.05), w); }
-  return clamp(o, 0.0, 1.0);
-}
-`;
-
+/**
+ * Metres to a pixel from which on nothing small lies on the road: covers, cracks, gum. AFAR is the program without them;
+ * nearer, ROADS draws the carriageways and FOOT everything else.
+ */
+export const FAR_ROAD = 0.25;
 export const GROUND_FRAGMENT = /* glsl */ `
 ${CITY_FRAGMENT}
 varying vec3 vWp;
 varying vec4 vRoad;
 varying float vAo;
 flat varying vec4 vKind;
-${DIGITS}
 
 vec3 asphalt(vec2 p, float px, float age) {
-  float big = fnoise(p * 0.05, px * 0.05) - 0.5, mid = fnoise(p * 0.6, px * 0.6) - 0.5, fine = fnoise(p * 14.0, px * 14.0) - 0.5;
-  return vec3(0.086, 0.084, 0.082) * age * (1.0 + 0.45 * big + 0.3 * mid + 0.55 * fine);
+  float big = fnoise(p * 0.05, px * 0.05) - 0.5, mid = fnoise(p * 0.6, px * 0.6) - 0.5;
+  // Aggregate: a speckle you only see at your feet.
+  float fine = px < 0.06 ? (0.35 * (fnoise(p * 14.0, px * 14.0) - 0.5) + 0.9 * (fnoise(p * 70.0, px * 70.0) - 0.5)) * (1.0 - smoothstep(0.02, 0.06, px)) : 0.0;
+  return vec3(0.142, 0.138, 0.134) * age * (1.0 + 0.4 * big + 0.28 * mid + 0.5 * fine);
 }
-// Cracks and tar seams, only when close.
+// Cracks wander; where they have been filled the tar is wider, black and smooth.
 float cracks(vec2 p, float px) {
-  float n = abs(vnoise(p * 0.45) - 0.5) + 0.35 * abs(vnoise(p * 1.9 + 9.0) - 0.5);
-  return smoothstep(0.022, 0.006, n) * (1.0 - smoothstep(0.02, 0.09, px)) * step(0.6, vnoise(p * 0.03));
+  if (px > 0.12) return 0.0;
+  float n = abs(vnoise(p * 0.45) - 0.5) + 0.35 * abs(vnoise(p * 1.9 + 9.0) - 0.5) + 0.1 * abs(vnoise(p * 7.0) - 0.5);
+  return smoothstep(0.03, 0.012, n) * (1.0 - smoothstep(0.03, 0.12, px)) * step(0.52, vnoise(p * 0.04));
 }
 vec3 grass(vec2 p, float px) {
   float a = fnoise(p * 0.035, px * 0.035), b = fnoise(p * 0.5, px * 0.5), c = fnoise(p * 9.0, px * 9.0);
-  vec3 g = mix(vec3(0.05, 0.088, 0.02), vec3(0.115, 0.125, 0.04), a);
-  return g * (0.62 + 0.45 * b + 0.32 * c);
+  return mix(vec3(0.045, 0.078, 0.02), vec3(0.1, 0.115, 0.038), a) * (0.62 + 0.45 * b + 0.32 * c);
 }
 // Paint: worn through in places, gone grey where tyres run.
 vec3 paint(vec3 under, vec2 p, float px, float k, vec3 colour) {
-  float wear = 1.0 - 0.45 * smoothstep(0.45, 0.85, fnoise(p * 2.3, px * 2.3)) - 0.18 * fnoise(p * 17.0, px * 17.0);
+  if (k <= 0.0) return under;
+  float wear = 1.0 - 0.5 * smoothstep(0.42, 0.85, fnoise(p * 2.3, px * 2.3)) - 0.2 * fnoise(p * 17.0, px * 17.0);
   return mix(under, colour, clamp(k, 0.0, 1.0) * wear);
+}
+vec3 slabs(vec2 p, vec2 px, vec2 size, vec3 a, float joint) {
+  vec2 q = p / size, w = px / size, id = floor(q);
+  float j = max(pulse(q.x, 0.0, joint / size.x, w.x), pulse(q.y, 0.0, joint / size.y, w.y)), k = smoothstep(0.3, 1.0, max(w.x, w.y)), m = max(px.x, px.y);
+  a *= mix(0.88 + 0.24 * h12(id), 1.0, k);
+  a *= 1.0 + 0.3 * (fnoise(p * 0.11, m * 0.11) - 0.5) + 0.25 * (fnoise(p * 2.7, m * 2.7) - 0.5);
+  return a * (1.0 - 0.45 * j);
+}
+// An iron cover, one per cell of the grid at most: ring, waffle, and the square of newer asphalt round it.
+void cover(inout vec3 col, vec2 q, vec2 cell, float px, float share, float r) {
+  if (px > 0.25) return;
+  vec2 id = floor(q / cell), at = (id + 0.3 + 0.4 * vec2(h12(id + 5.0), h12(id + 9.0))) * cell, d = q - at;
+  if (h12(id + 2.0) > share) return;
+  float l = length(d), near = 1.0 - smoothstep(0.08, 0.25, px);
+  col = mix(col, col * 0.72, near * line(max(abs(d.x), abs(d.y)), 0.0, r * 1.7, px));
+  float grid = pulse(d.x / 0.09, 0.0, 0.5, px / 0.09) * pulse(d.y / 0.09, 0.0, 0.5, px / 0.09);
+  vec3 iron = vec3(0.06, 0.055, 0.052) * (0.8 + 1.3 * grid) * (1.0 - 0.6 * line(l, r * 0.86, 0.012, px));
+  col = mix(col, iron, near * smoothstep(r + px, r - px, l));
 }
 
 vec3 road(vec2 p, vec2 pw, inout float rough) {
-  float c = vRoad.x, s = vRoad.y, L = vRoad.z, hw = vRoad.w;
-  float px = max(pw.x, pw.y), wc = fwidth(c), ws = length(vec2(dFdx(s), dFdy(s)));
-  float cls = floor(vKind.w), onward = step(0.25, vKind.w - cls);
-  float a = s - vKind.y, b = L - s - vKind.z; // metres past the crossing line at each end
-  float mid = smoothstep(0.0, 0.8, min(a, b));
-  vec3 col = asphalt(p, px, 0.85 + 0.35 * h11(L + 3.0));
-  // Wheel tracks polish, oil darkens the middle of each lane.
-  float lane = cls < 0.5 ? 3.6 : 3.3;
-  col *= 1.0 - 0.2 * (1.0 - smoothstep(0.2, 1.0, abs(mod(c, lane) - lane * 0.5))) * mid * (1.0 - smoothstep(0.5, 2.0, px));
-  col *= 1.0 - 0.6 * cracks(p, px);
-  // Utility patches.
-  vec2 cell = floor(vec2(s / 17.0, c / 3.4));
-  if (h12(cell + L) > 0.86) col *= 0.72;
-  float w = 0.0;
-  if (cls < 0.5) {
-    w = line(c, 0.22, 0.07, wc) + line(c, 7.25, 0.06, wc) + line(c, 3.72, 0.06, wc) * pulse(s / 9.0, 0.1, 0.45, ws / 9.0);
-    // Turn-bay hatching at the far kerb lane is left to the parked cars.
-  } else if (cls < 1.5) w = line(c, 0.0, 0.07, wc) * pulse(s / 7.0, 0.1, 0.55, ws / 7.0) + line(c, 4.75, 0.05, wc) * pulse(s / 6.0, 0.0, 0.94, ws / 6.0) + line(c, 5.8, 1.1, wc) * line(mod(s, 6.0), 0.2, 0.05, ws) * 0.8;
-  w *= mid;
-  if (cls < 1.5 && L > vKind.y + vKind.z + 20.0) {
-    // Zebra crossings, and a stop line for the half that arrives there.
-    float zebra = pulse(c / 1.1, 0.0, 0.5, wc / 1.1) * (line(a, 2.2, 1.6, ws) + line(b, 2.2, 1.6, ws)) * step(c, hw - 0.5);
-    float stop = line(mix(a, b, onward), 5.6, 0.2, ws) * step(c, cls < 0.5 ? 7.2 : 4.7);
-    w = max(w * smoothstep(4.0, 6.0, min(a, b)), zebra + stop);
+  float c = vRoad.x, s = vRoad.y, L = vRoad.z, hw = vRoad.w, ac = abs(c);
+  float wc = fwidth(c) + 1e-5, ws = length(vec2(dFdx(s), dFdy(s))) + 1e-5, px = max(wc, ws);
+  float cls = floor(vKind.w), way = floor((vKind.w - cls) * 4.0 + 0.5) - 1.0; // 1: a to b, -1: b to a, 0: both
+  float a = vKind.y == 0.0 ? 1e3 : s - abs(vKind.y), b = vKind.z == 0.0 ? 1e3 : L - s - abs(vKind.z); // metres past the crossing line at each end
+  float body = smoothstep(3.0, 5.4, min(a, b)), key = h11(L * 3.7 + hw);
+  vec3 white = vec3(0.5, 0.49, 0.46), yellow = vec3(0.52, 0.32, 0.05);
+  if (cls == 7.0) {
+    // Closed to cars: painted ground, chairs' scuffs, a border of planters' stains.
+    vec3 g = mix(vec3(0.2, 0.185, 0.165), vec3(0.23, 0.2, 0.17), step(0.5, h12(floor(p / 6.0))));
+    g = slabs(p, pw, vec2(1.2, 0.6), g, 0.012);
+    return mix(asphalt(p, px, 1.0), g, smoothstep(-1.5, -1.0, min(a, b)));
   }
-  col = paint(col, p, px, w, vec3(0.52, 0.51, 0.47));
-  // Gutter.
-  col *= 1.0 - 0.3 * smoothstep(0.55, 0.1, hw - c);
-  rough = 0.6;
+  bool high = cls == 8.0;
+  vec3 col = asphalt(p, px, high ? 1.25 : 0.85 + 0.35 * key);
+  #ifndef LOW
+  // Trenches cut for pipes and closed again: long strips, darker or paler, with a tarred edge.
+  if (!high) {
+    vec2 cell = vec2(23.0, hw * 0.5), q = vec2(s, c + hw) / cell, id = floor(q) + L, f = (fract(q) - 0.5) * cell;
+    vec3 r = h32(id);
+    vec2 half1 = vec2(2.0 + 8.0 * r.y, 0.5 + 1.1 * r.z);
+    float in1 = r.x > 0.3 ? 0.0 : line(f.x, 0.0, half1.x, ws) * line(f.y, 0.0, half1.y, wc);
+    if (in1 > 0.0) {
+      float core = line(f.x, 0.0, half1.x - 0.06, ws) * line(f.y, 0.0, half1.y - 0.06, wc);
+      col = mix(col, asphalt(p + 40.0, px, 0.62 + 0.75 * r.y), core) * (1.0 - 0.6 * (in1 - core));
+    }
+  }
+  // A paving seam down the lanes, straight and tarred.
+  col *= 1.0 - 0.45 * line(ac, high ? 3.65 : hw * 0.52, 0.03, wc);
+  #ifndef AFAR
+  col *= 1.0 - 0.65 * cracks(p, px);
+  #endif
+  // Wheel tracks polish, oil darkens the middle of each lane.
+  float lane = high ? 3.4 : cls < 4.0 ? 3.3 : 3.8, u = mod(c + (cls < 1.5 || cls == 4.0 ? 1.65 : 0.0), lane) - lane * 0.5;
+  float seen = 1.0 - smoothstep(0.4, 1.6, wc);
+  col *= 1.0 + seen * (0.1 * smoothstep(0.35, 0.0, abs(abs(u) - 0.8)) - 0.2 * smoothstep(0.5, 0.0, abs(u)) * fnoise(vec2(s * 0.08, floor(c / lane)), ws * 0.08));
+  #ifndef AFAR
+  if (!high) {
+    cover(col, vec2(s, c + 40.0), vec2(19.0, 5.5), px, 0.45, 0.34);
+    cover(col, vec2(s + 7.0, c + 40.0), vec2(31.0, 3.7), px, 0.3, 0.16);
+  }
+  #endif
+  #endif
+  if (cls < 0.5 || cls == 1.0) {
+    // Bicycle lane by the parked cars on the left of travel, in worn green; the bus lane opposite in red.
+    float t = c * way;
+    col = paint(col, p, px, line(t, -6.9, 1.1, wc) * body * 0.62, vec3(0.075, 0.17, 0.1));
+    if (cls == 1.0) col = paint(col, p, px, line(t, 6.65, 1.55, wc) * body * 0.8, vec3(0.3, 0.1, 0.07));
+  }
+  float w = 0.0, y = 0.0;
+  if (cls < 1.5) w = (line(ac, 1.65, 0.06, wc) + line(ac, 4.95, 0.06, wc)) * pulse(s / 9.1, 0.0, 0.33, ws / 9.1) + line(ac, 8.4, 0.06, wc);
+  else if (cls < 3.5) {
+    w = line(ac, 3.9, 0.06, wc) * pulse(s / 9.1, 0.0, 0.33, ws / 9.1) + line(ac, 8.4, 0.06, wc);
+    y = line(ac, cls < 2.5 ? 0.16 : 1.35, 0.055, wc);
+  } else if (cls < 4.5) w = line(c, 0.0, 0.055, wc) * pulse(s / 9.1, 0.0, 0.33, ws / 9.1) + line(ac, 4.7, 0.05, wc) * 0.6;
+  else if (cls < 5.5) y = line(ac, 0.16, 0.055, wc), w = line(ac, 4.7, 0.05, wc) * 0.6;
+  else if (high) {
+    w = (line(ac, 3.65, 0.07, wc) + line(ac, 7.05, 0.07, wc)) * pulse(s / 12.2, 0.0, 0.25, ws / 12.2) + line(ac, hw - 0.62, 0.07, wc);
+    y = line(ac, 0.42, 0.07, wc);
+  } else if (cls > 8.5 && hw > 5.0) w = line(ac, hw > 9.0 ? 8.4 : 4.7, 0.06, wc);
+  w *= body; y *= body;
+  {
+    if (L > abs(vKind.y) + abs(vKind.z) + 16.0 && (cls < 6.5 || high)) {
+      // Crossings: broad bars between two lines, and a stop line for whoever arrives there.
+      float on = line(a, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws) + line(b, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws);
+      w = max(w, on * pulse((c + 40.0) / 1.22, 0.0, 0.5, wc / 1.22) * step(ac, hw - 0.5));
+      // Traffic runs on the right: that half arrives at b, the other at a.
+      float atB = way > 0.5 || (way > -0.5 && c > 0.0) ? 1.0 : 0.0, inner = cls == 3.0 ? 1.4 : high ? 0.7 : 0.2;
+      w += (atB > 0.5 ? line(b, ${f(STOP_LINE)}, 0.2, ws) : line(a, ${f(STOP_LINE)}, 0.2, ws)) * step(ac, cls < 3.5 ? 8.3 : cls < 5.5 ? 4.6 : hw - 0.9) * (way == 0.0 ? step(inner, ac) : 1.0);
+    }
+    // The box you may not stop in.
+    float in0 = min(vKind.y < 0.0 ? a : 1.0, vKind.z < 0.0 ? b : 1.0);
+    if (in0 < -1.6 && cls < 5.5 && px < 0.8) {
+      float d1 = (p.x * 0.4848 + p.y * 0.8746 + (p.x * 0.8746 - p.y * 0.4848)) * 0.7071, d2 = (p.x * 0.4848 + p.y * 0.8746 - (p.x * 0.8746 - p.y * 0.4848)) * 0.7071;
+      w = max(w, max(pulse(d1 / 2.2, 0.0, 0.055, px / 2.2), pulse(d2 / 2.2, 0.0, 0.055, px / 2.2)) * 0.85);
+    }
+  }
+  col = paint(col, p, px, w, white);
+  col = paint(col, p, px, y, yellow);
+  // Gutter: grit, and water that has stood there.
+  col *= 1.0 - (high ? 0.15 : 0.35) * smoothstep(0.7, 0.05, hw - ac);
+  rough = 0.62;
   return col;
 }
 
-vec3 runway(vec2 p, vec2 pw, inout float rough) {
-  vec2 q = vec2(p.x - ${f(FIELD.runway.x0)}, p.y - ${f(FIELD.runway.z)});
-  float px = max(pw.x, pw.y), len = ${f(FIELD.runway.x1 - FIELD.runway.x0)};
-  bool east = q.x > len * 0.5;
-  // Everything is the same from both ends: u from the nearer threshold, v to the right of someone landing over it.
-  float u = east ? len - q.x : q.x, v = east ? -q.y : q.y, av = abs(v);
-  // Sun-bleached, with darker shoulders: fresh asphalt is exactly as bright as the turf and vanished from the air.
-  vec3 base = asphalt(p, px, 2.3) * mix(1.0, 0.7, step(30.0, av));
-  // Laid in 7.5 m strips and grooved across.
-  base *= 1.0 - 0.14 * pulse(v / 7.5 + 0.5, 0.0, 0.012, pw.y / 7.5);
-  base *= 1.0 - 0.12 * (1.0 - smoothstep(0.02, 0.06, px)) * pulse(q.x / 0.12, 0.0, 0.3, pw.x / 0.12);
-  base *= 1.0 - 0.6 * cracks(p, px);
-  float w = 0.0;
-  if (u > 0.0 && av < 30.0) {
-    // Threshold: 16 bars, 30 m long, 1.8 m wide, doubled gap in the middle.
-    w += line(u, 21.0, 15.0, pw.x) * pulse((av - 1.8) / 3.45, 0.0, 0.522, pw.y / 3.45) * step(1.8, av) * step(av, 29.2);
-    // Designator: 09 landing eastwards, 27 westwards.
-    vec2 d = vec2(v, u - 48.0) , dw = vec2(pw.y, pw.x);
-    d *= 0.5; dw *= 0.5; // 18 m digits
-    w += east ? digit(d - vec2(-3.4, 0.0), 2, dw) + digit(d - vec2(3.4, 0.0), 7, dw) : digit(d - vec2(-3.4, 0.0), 0, dw) + digit(d - vec2(3.4, 0.0), 9, dw);
-    // Centre line: 30 m stripes, 20 m gaps, from 80 m in.
-    w += line(v, 0.0, 0.45, pw.y) * pulse((u - 80.0) / 50.0, 0.0, 0.6, pw.x / 50.0) * step(80.0, u);
-    // Aiming point at 400 m; touchdown zone pairs every 150 m: 3, 3, 2, 2, 1, 1 bars.
-    w += line(u, 430.0, 30.0, pw.x) * line(av, 14.0, 5.0, pw.y);
-    float zone = floor((u - 75.0) / 150.0 + 0.5), at = u - 150.0 * (zone + 1.0) + 75.0 - 75.0;
-    zone = floor(u / 150.0); at = u - 150.0 * zone;
-    if (zone > 0.5 && zone < 6.5 && abs(zone - 3.0) > 0.4) {
-      float n = zone < 2.5 ? 3.0 : zone < 4.5 ? 2.0 : 1.0;
-      w += line(at, 11.25, 11.25, pw.x) * pulse((av - 9.0) / 4.5, 0.0, 0.667, pw.y / 4.5) * step(9.0, av) * step(av, 9.0 + n * 4.5);
+vec3 pavement(vec2 p, vec2 pw) {
+  float d = vRoad.x, s = vRoad.y, W = vRoad.z, seed = vRoad.w, wd = fwidth(d) + 1e-5, ws = length(vec2(dFdx(s), dFdy(s))) + 1e-5, px = max(wd, ws);
+  // Poured in 5 ft flags, each a little its own grey; some blocks are bluestone or tinted.
+  vec3 tone = seed < 0.12 ? vec3(0.2, 0.215, 0.23) : seed < 0.2 ? vec3(0.3, 0.26, 0.235) : vec3(0.3, 0.29, 0.27);
+  vec3 col = slabs(vec2(s, d), vec2(ws, wd), vec2(1.52), tone, 0.018);
+  #if !defined(LOW) && !defined(AFAR)
+  if (px < 0.2) {
+    // Trodden gum, drips, and flags broken and poured again.
+    vec2 g = p * 3.3, id = floor(g);
+    vec3 r = h32(id);
+    col *= 1.0 - 0.5 * step(r.z, 0.3) * smoothstep(0.1, 0.05, length(fract(g) - 0.25 - 0.5 * r.xy)) * (1.0 - smoothstep(0.03, 0.1, px));
+    col *= mix(1.0, 1.22, step(0.93, h12(floor(vec2(s, d) / 1.52) + 31.0)));
+    // Steel cellar doors by the wall, gratings over the subway by the kerb.
+    float n = floor(s / 13.0), u = mod(s, 13.0) - 6.5, e = h11(n + seed * 61.0);
+    if (e < 0.4 && W > 3.0) {
+      float in1 = line(u, 0.0, 0.8, ws) * line(d, W - 0.95, 0.85, wd);
+      vec3 steel = vec3(0.13, 0.13, 0.135) * (0.8 + 0.4 * pulse((u + d) / 0.06, 0.0, 0.5, px / 0.06)) * (1.0 - 0.7 * line(u, 0.0, 0.012, ws));
+      col = mix(col, steel, in1);
+    } else if (e > 0.88 && W > 4.0) {
+      float in1 = line(u, 0.0, 3.0, ws) * line(d, 1.5, 0.7, wd);
+      col = mix(col, vec3(0.025) + vec3(0.12) * max(pulse(u / 0.04, 0.0, 0.3, ws / 0.04), pulse(d / 0.35, 0.0, 0.1, wd / 0.35)), in1);
     }
   }
-  w += line(av, 29.2, 0.45, pw.y) * step(-1.0, u);
-  vec3 yellow = vec3(0.6, 0.36, 0.05);
-  float chev = u < 0.0 ? pulse((-u + av) / 15.0, 0.0, 0.06, px / 15.0) * step(av, 30.0) : 0.0;
-  // Rubber: a century of arrivals in the touchdown zone.
-  float rub = exp(-pow((u - 480.0) / 260.0, 2.0)) * (exp(-pow((av - 5.5) / 3.2, 2.0)) + 0.35 * exp(-av * av / 90.0)) * (0.6 + 0.8 * fnoise(vec2(q.x * 0.012, v * 1.7), pw.y * 1.7));
-  base = paint(base, p, px, w, vec3(0.62, 0.61, 0.57));
-  base = paint(base, p, px, chev, yellow);
-  base *= 1.0 - 0.6 * clamp(rub, 0.0, 1.0);
-  rough = 0.5;
-  return base;
+  #endif
+  col *= 1.0 - 0.28 * smoothstep(0.55, 0.85, fnoise(vec2(s * 0.35, d * 0.9 + seed * 90.0), px * 0.9)) - 0.2 * smoothstep(0.5, 0.0, W - d);
+  // The kerb: granite with a steel face, joints every 2 m.
+  vec3 kerb = mix(vec3(0.1, 0.1, 0.105), vec3(0.34, 0.33, 0.315) * (1.0 - 0.5 * pulse(s / 2.0, 0.0, 0.012, ws / 2.0)), smoothstep(0.02, 0.05, d));
+  return mix(kerb, col, smoothstep(0.16 - wd, 0.16 + wd, d));
 }
-
-vec3 slabs(vec2 p, float px, float size, vec3 a, float joint) {
-  vec2 q = p / size, id = floor(q);
-  float j = max(pulse(q.x, 0.0, joint / size, px / size), pulse(q.y, 0.0, joint / size, px / size));
-  a *= mix(0.9 + 0.2 * h12(id), 1.0, smoothstep(0.3, 1.0, px / size));
-  a *= 1.0 + 0.3 * (fnoise(p * 0.11, px * 0.11) - 0.5) + 0.25 * (fnoise(p * 2.7, px * 2.7) - 0.5);
-  return a * (1.0 - 0.4 * j);
-}
-
-float seg(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
 
 void main() {
   vec2 p = vWp.xz, pw = max(vec2(length(vec2(dFdx(p.x), dFdy(p.x))), length(vec2(dFdx(p.y), dFdy(p.y)))), vec2(1e-5));
   float px = max(pw.x, pw.y), kind = vKind.x, rough = 0.8, ao = vAo;
   vec3 v = normalize(vWp - cameraPosition), n = vec3(0.0, 1.0, 0.0), col;
   float sun = eSun(vWp);
-  bool water = false;
+  // Lined up with Manhattan's grid.
+  vec2 q = vec2(p.x * 0.8746 + p.y * 0.4848, -p.x * 0.4848 + p.y * 0.8746);
+  #ifndef FOOT
   if (kind < 0.5) col = road(p, pw, rough);
-  else if (kind < 1.5) {
-    float d = vRoad.x; // metres in from the kerb
-    col = slabs(p, px, 0.9, vec3(0.27, 0.255, 0.23), 0.02);
-    col = mix(vec3(0.36, 0.35, 0.33), col, smoothstep(0.26, 0.32, d));
-  } else if (kind < 2.5) {
-    col = slabs(p, px, 1.5, mix(vec3(0.3, 0.27, 0.23), vec3(0.24, 0.235, 0.225), h11(vRoad.w * 91.0)), 0.025);
-    // Courtyards: planting beds among the paving.
-    float bed = smoothstep(0.56, 0.6, fnoise(p * 0.07 + vRoad.w * 70.0, px * 0.07));
-    col = mix(col, grass(p, px) * 0.9, bed * vRoad.z);
-    col = mix(col, asphalt(p, px, 1.1), (1.0 - bed) * vRoad.z * smoothstep(0.44, 0.4, fnoise(p * 0.05 + 40.0, px * 0.05)));
+  #endif
+  #ifndef ROADS
+  #ifndef FOOT
+  else
+  #endif
+  if (kind < 1.5) col = pavement(p, pw);
+  else if (kind < 2.5) {
+    float r = h11(vRoad.w * 91.0);
+    col = slabs(q, vec2(px), r < 0.5 ? vec2(1.5, 0.75) : vec2(1.2), mix(vec3(0.34, 0.31, 0.275), vec3(0.22, 0.215, 0.21), r), 0.014);
+    col = mix(col, col * vec3(0.8, 0.79, 0.78), pulse(q.x / 7.5, 0.0, 0.06, px / 7.5));
   } else if (kind < 3.5) {
-    // Back gardens: lawns, patios and beds in plots, hedges between.
-    vec2 id = floor(p / vec2(15.0, 15.0));
+    // Back gardens: lawns, patios and beds in plots 6 m wide, fences between.
+    vec2 id = floor(q / vec2(6.2, 14.0));
     col = grass(p, px) * (0.75 + 0.6 * h12(id));
-    float h = h12(id + 40.0);
-    col = mix(col, h > 0.5 ? vec3(0.17, 0.12, 0.08) : vec3(0.25, 0.235, 0.21), step(0.62, h12(floor(p / 5.0) + 3.0)) * 0.7 * (1.0 - smoothstep(3.0, 9.0, px)));
-    col = mix(col, vec3(0.035, 0.06, 0.018), max(pulse(p.x / 15.0, 0.0, 0.06, pw.x / 15.0), pulse(p.y / 15.0, 0.0, 0.06, pw.y / 15.0)) * 0.8);
+    col = mix(col, h12(id + 40.0) > 0.5 ? vec3(0.14, 0.1, 0.07) : vec3(0.23, 0.215, 0.195), step(0.5, h12(floor(q / vec2(6.2, 4.7)) + 3.0)) * 0.8 * (1.0 - smoothstep(3.0, 9.0, px)));
+    col = mix(col, vec3(0.06, 0.045, 0.03), max(pulse(q.x / 6.2, 0.0, 0.012, px / 6.2), pulse(q.y / 14.0, 0.0, 0.006, px / 14.0)));
   } else if (kind < 4.5) {
-    col = grass(p, px);
-    vec2 q = (p - vec2(${f(COMMON.x)}, ${f(COMMON.z)})) / vec2(${f(COMMON.rx)}, ${f(COMMON.rz)});
-    float r = length(q), path = 1e3;
-    if (r < 1.25) {
-      // Halden Common: a lake, a ring walk, and paths that wander to it.
-      vec2 m = p - vec2(${f(COMMON.x)}, ${f(COMMON.z)});
-      vec2 w = m + 14.0 * vec2(sin(m.y / 47.0), sin(m.x / 53.0));
-      path = min(abs(length(w / vec2(1.25, 1.0)) - 165.0), min(abs(w.x + w.y * 0.7) , abs(w.x * 0.6 - w.y + 30.0)));
-      float lake = length((w - vec2(-20.0, 26.0)) / vec2(1.75, 1.0)) - 52.0 + 9.0 * sin(w.x / 21.0);
-      path = max(path, 6.0 - lake);
-      col *= 0.92 + 0.16 * pulse((m.x + m.y) / 9.0, 0.0, 0.5, px * 1.4 / 9.0);
-      col = mix(col, vec3(0.3, 0.27, 0.22), smoothstep(4.0, 2.5, lake));
-      if (lake < 0.0) {
-        water = true;
-        vec3 wn = normalize(vec3((vnoise(p * 1.3 + eTime * 0.5) - 0.5) * 0.05, 1.0, (vnoise(p * 1.3 + 40.0 - eTime * 0.4) - 0.5) * 0.05));
-        float fr = 0.02 + 0.98 * pow(1.0 - max(-dot(v, wn), 0.0), 5.0);
-        col = vec3(0.012, 0.022, 0.018) + eSky(normalize(reflect(v, wn) * vec3(1, 1, 1) + vec3(0, 0.02, 0))) * fr + sunSpec(wn, v, 0.12, 0.02, sun);
-      }
-    } else {
-      vec2 w = p + 9.0 * vec2(sin(p.y / 31.0), sin(p.x / 37.0));
-      path = min(abs(mod(w.x + w.y, 74.0) - 37.0), abs(mod(w.x - w.y, 92.0) - 46.0)) * 0.7;
-    }
-    if (!water) col = mix(col, vec3(0.33, 0.28, 0.21) * (0.85 + 0.3 * fnoise(p * 1.4, px * 1.4)), line(path, 0.0, 1.7, max(px, 0.15)));
-  } else if (kind < 5.5) col = vec3(0.33, 0.32, 0.3);
+    vec2 w = p + 9.0 * vec2(sin(p.y / 31.0), sin(p.x / 37.0));
+    float path = min(abs(mod(w.x + w.y, 74.0) - 37.0), abs(mod(w.x - w.y, 92.0) - 46.0)) * 0.7;
+    col = mix(grass(p, px), vec3(0.25, 0.235, 0.21) * (0.85 + 0.3 * fnoise(p * 1.4, px * 1.4)), line(path, 0.0, 1.7, max(px, 0.15)));
+  } else if (kind < 5.5) col = mix(vec3(0.12, 0.12, 0.125), vec3(0.3, 0.29, 0.275), step(0.5, h12(floor(q / 30.0))));
   else if (kind < 6.5) {
-    // The port: heavy concrete, rust, lane paint, stains.
-    float c = ${f(Math.cos(PORT.angle))}, s = ${f(Math.sin(PORT.angle))};
-    vec2 m = p - vec2(${f(PORT.x)}, ${f(PORT.z)}), q = vec2(m.x * c - m.y * s, m.x * s + m.y * c);
-    col = slabs(q, px, 7.5, vec3(0.25, 0.235, 0.21), 0.06);
-    col *= 1.0 - 0.35 * smoothstep(0.55, 0.8, fnoise(q * vec2(0.02, 0.3), px * 0.3));
-    float w = line(mod(q.x + 215.0, 107.5), 53.75, 0.15, px) + line(q.y, 96.0, 0.12, px) + line(q.y, 78.0, 0.12, px);
-    col = paint(col, p, px, w, vec3(0.6, 0.45, 0.1));
-    col = mix(col, vec3(0.09, 0.075, 0.065), line(abs(q.y - 128.0), 15.0, 0.12, px) + line(abs(q.y - 128.0), 15.0, 0.6, px) * 0.3);
-  } else if (kind < 7.5) col = runway(p, pw, rough);
-  else if (kind < 8.5) {
-    // Taxiway: vRoad.x metres from its centre line.
-    col = asphalt(p, px, 2.1) * (1.0 - 0.5 * cracks(p, px));
-    float w = line(vRoad.x, 0.0, 0.13, px) + line(abs(vRoad.x), 11.6, 0.09, px) + line(abs(vRoad.x), 11.2, 0.09, px);
-    // Hold line before the runway.
-    if (vRoad.z > 0.5) w += (line(p.y, ${f(FIELD.runway.z + 92)}, 0.15, pw.y) + line(p.y, ${f(FIELD.runway.z + 92.7)}, 0.15, pw.y) + (line(p.y, ${f(FIELD.runway.z + 91.3)}, 0.15, pw.y) + line(p.y, ${f(FIELD.runway.z + 90.6)}, 0.15, pw.y)) * pulse(p.x / 1.8, 0.0, 0.5, pw.x / 1.8)) * step(abs(vRoad.x), 11.0);
-    col = paint(col, p, px, w, vec3(0.6, 0.37, 0.05));
-    rough = 0.55;
-  } else if (kind < 9.5) {
-    // Apron concrete with stands.
-    col = slabs(p, px, 6.0, vec3(0.3, 0.29, 0.265), 0.05);
-    float oil = smoothstep(0.62, 0.8, fnoise(p * 0.09, px * 0.09));
-    col *= 1.0 - 0.4 * oil;
-    if (p.x > ${f(AIRFIELD.apron.x0)} && p.x < ${f(AIRFIELD.apron.x1)}) {
-      float sx = mod(p.x - ${f(AIRFIELD.apron.x0)}, 98.0) - 49.0;
-      float w = line(sx, 0.0, 0.13, px) * step(-770.0, p.y) + line(p.y, -770.0, 0.13, pw.y);
-      col = paint(col, p, px, w, vec3(0.62, 0.38, 0.05));
-      col = paint(col, p, px, line(abs(sx), 47.0, 0.1, px) * step(-745.0, p.y) * pulse(p.y / 3.0, 0.0, 0.6, pw.y / 3.0), vec3(0.6, 0.12, 0.07));
-    }
-  } else if (kind < 10.5) {
-    // The Lazarus's pad: scorched concrete, a ring, an L in an arrowed circle.
-    vec2 q = p - vec2(${f(FIELD.pad.x)}, ${f(FIELD.pad.z)});
-    float r = length(q), R = ${f(FIELD.pad.radius)}, a = atan(q.y, q.x);
-    col = slabs(p, px, 6.0, vec3(0.31, 0.3, 0.275), 0.05);
-    if (r < R) {
-      col = slabs(q, px, 4.0, vec3(0.2, 0.195, 0.19), 0.05);
-      col *= mix(0.42 + 0.35 * fnoise(q * 0.12, px * 0.12), 1.0, smoothstep(4.0, 30.0, r + 7.0 * fnoise(vec2(a * 3.0, 2.0), 0.0)));
-      col = paint(col, p, px, line(r, R - 1.6, 0.7, px) + line(r, 27.0, 0.35, px) * pulse(a * 5.7296, 0.0, 0.7, px / 27.0 * 5.7296), vec3(0.62, 0.61, 0.57));
-      col = paint(col, p, px, line(r, R - 4.2, 0.45, px) * pulse(a * 7.6394, 0.0, 0.5, px / 40.0 * 7.6394), vec3(0.75, 0.33, 0.04));
-      float L = bar(q, vec2(-5.0, 0.0), vec2(1.5, 11.0), pw) + bar(q, vec2(1.5, 9.5), vec2(5.0, 1.5), pw);
-      col = paint(col, p, px, L, vec3(0.62, 0.61, 0.57));
-    }
-  } else if (kind < 11.5) { col = asphalt(p, px, 0.95); rough = 0.6; }
+    vec2 id = floor(q / vec2(7.6, 11.0));
+    float r = h12(id);
+    col = r < 0.45 ? slabs(q, vec2(px), vec2(1.9), vec3(0.2, 0.19, 0.175), 0.02) : r < 0.75 ? asphalt(p, px, 0.9) : grass(p, px) * 0.8;
+    col = mix(col, vec3(0.16, 0.155, 0.13), smoothstep(1.0, 4.0, px));
+  } else if (kind < 7.5) {
+    // Bays either side of an aisle.
+    col = asphalt(p, px, 1.15) * (1.0 - 0.5 * cracks(p, px));
+    float aisle = mod(q.y, 17.0) - 8.5;
+    col = paint(col, p, px, pulse(q.x / 2.7, 0.0, 0.04, px / 2.7) * line(abs(aisle), 6.0, 2.4, px), vec3(0.5, 0.49, 0.45));
+  } else if (kind < 8.5) { col = asphalt(p, px, 0.95); rough = 0.62; }
   else {
-    // Waterfront promenade: long timber-and-stone bands along the water, vRoad.x across.
-    col = slabs(vec2(vRoad.y, vRoad.x), px, 1.2, vec3(0.36, 0.31, 0.25), 0.02);
-    col = mix(col, vec3(0.23, 0.15, 0.095) * (0.8 + 0.4 * h11(floor(vRoad.x / 0.18))), line(vRoad.x, vRoad.w * 0.62, vRoad.w * 0.2, px));
+    // Tulips in spring, begonias in summer, whatever the block paid for.
+    float bed = fnoise(p * 1.7, px * 1.7), row = h12(floor(p * 5.0));
+    col = mix(vec3(0.035, 0.06, 0.02), mix(vec3(0.42, 0.05, 0.06), vec3(0.5, 0.33, 0.06), step(0.5, h11(floor(vRoad.y / 17.0)))), step(0.55, bed) * mix(0.35, step(0.5, row), 1.0 - smoothstep(0.1, 0.3, px)));
+    col = mix(vec3(0.33, 0.32, 0.3), col, step(abs(vRoad.x), 0.94));
   }
-  if (!water) col = col * lit(n, vWp, ao, sun) + sunSpec(n, v, rough, 0.035, sun) * 0.7;
+  #endif
+  col = col * lit(n, vWp, ao, sun) + sunSpec(n, v, rough, 0.035, sun) * 0.7;
+  #ifndef ROADS
   // Shop windows spill onto the pavement in the shade of the streets.
-  if (kind > 0.5 && kind < 1.5) col += vec3(0.05, 0.031, 0.015) * (1.0 - ao) * smoothstep(0.5, 3.5, vRoad.x) * (1.0 - 0.8 * sun) * (0.4 + 1.2 * fnoise(p * 0.12, px * 0.12));
+  if (kind > 0.5 && kind < 1.5) col += vec3(0.05, 0.031, 0.015) * (1.0 - ao) * smoothstep(0.2, 1.0, vRoad.x / vRoad.z) * (1.0 - 0.8 * sun) * (0.4 + 1.2 * fnoise(p * 0.12, px * 0.12));
+  #endif
   gl_FragColor = vec4(eAerial(max(col, 0.0), vWp), 1.0);
 }
 `;

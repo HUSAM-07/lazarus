@@ -17,3 +17,21 @@
   5.6 km (it only checked "no crash"), and was reported as a landing. Assert touchdown, not the absence of failure.
 - Measure pacing by flying through several scenes in the real loop, not one view on a bench: adaptive resolution
   looked right over the coast, then dropped 16 % of frames over the city, under its 25 % alarm.
+
+- "Fixed" needs the whole claim checked: the expressway jam was called fixed when only its airport end was. Say what
+  was tested, where, and what was not.
+- Two modules that import each other break at load ("Cannot access 'X' before initialization") while tsc stays clean:
+  shared constants go in the leaf module. Load each new module on its own once.
+- Never patch a shader by matching a neighbour's exact GLSL line: export a marker comment and match that.
+- A scripted driver can cause the fault it reports: ours nudged a queue, every bumped car froze for seconds, and the
+  "traffic jam" never cleared. Before blaming the world, watch what the test does to it.
+
+## Hiding things to save time
+- **Before hiding a whole group, list what in it does work rather than being seen.** Hiding everything outside the station also hid the empty mesh whose `onBeforeRender` tells the station where the eye is: walls went black, screens and lettering vanished, and the frame times looked better than they were. A per-frame duty belongs in a function that is called, not on something that must be drawn.
+- **A speed-up isn't measured until its pictures match.** Look at before and after from the same places first, then quote the times.
+
+## Checking the live game
+- **Start missions with real clicks, at a laptop window size.** The test scripts called `launch()` or `?mission=` directly, so nobody
+  noticed that the mission list didn't scroll and M-10 couldn't be clicked. A test that skips the menu doesn't test the menu.
+- In a scripted Chrome, turn on focus emulation, or the mouse can't be captured and every mission pauses at once.
+- Don't quote a time before the run that measures it is over, and time only on a quiet Mac.

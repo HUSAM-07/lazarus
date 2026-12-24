@@ -1,49 +1,43 @@
-# Flight in air
+# Flying over New York
 
-`src/earth/flight/`: `airFlight.ts` (rigid body, fly-by-wire, damage), `air.ts` (atmosphere, coefficients, heating),
-`contacts.ts` (legs, hull, water, walls), `guidance.ts` (entry line, approach, hold). Test: `node scripts/flight-test.mjs [name] [--trace]` (~10 s).
+`src/earth/flight/` (README there says which file does what), `src/earth/hud/`, the Earth half of `src/ship/chaseCamera.ts`, the gamepad in
+`src/engine/input.ts`. Test: `node scripts/flight-test.mjs [part of a name] [--trace]` (~50 s, no browser).
+## What made it hard, and what replaced it
+Measured with the old laws: a full flick of the mouse at 60, 90 and 250 m/s turned her 6°, 6° and 4°, because the stick sprang back. A simple scripted
+corrector never settled on a 90° turn in 60 s. The mouse asked for rates, not places; the lever changed meaning at 30 %; only terrain was avoided; the
+camera rolled with the ship. Now **the mouse moves a ring on the sky and she flies there** (War Thunder's instructor, MouseFlight): true angles, no drift, no decay.
 
-## Controls (for the HUD's key hints)
-| Key | In flight (above ~90 m/s) | In the hover (below ~60 m/s; blended between) |
+| Key | At speed | Slow (blended between 18 and 40 m/s) |
 |---|---|---|
-| Mouse / arrows ↑↓ | Pull or push, −2..+6 g. Let go: holds the path | Climb or sink, up to 9 m/s |
-| Mouse / arrows ←→ | Bank, up to 69°, and the nose comes round. Let go: wings level | Turn on the spot, 20°/s |
-| Q / E | Roll | Lean |
-| A / D | Rudder (6° of slip) | Sidestep, 9 m/s |
-| W / S | Lever up / down. S also opens the airbrake | Forward / slow down. A tap of W is a nudge: she stops when you let go under 12 m/s |
-| Shift | Afterburner (runs the lever up too) | Same: straight off |
-| Space / C | Hover jets up / down | Climb 10 m/s / descend, slower near the ground (0.8 m/s at touchdown) |
-| B | Brake all the way to a hover (240 → 0 m/s in 29 s, 2.7 km) | Stop dead. On the ground: wheel brakes |
-| T | Flight assist off / on. Off: raw surfaces and jets, she can stall | |
-| L or G, P | Gear, approach autopilot (main's keys) | |
+| Mouse, arrows | Where to go | Which way to face |
+| W S | Faster, slower; let go to keep that speed | Forward, back |
+| A D | Turn | Slide sideways, 9 m/s |
+| Space C | Up, down | Up, down; C flares by itself to 0.8 m/s |
+| Shift · B · P | Afterburner · stop and hover · land for me | P: on the spot, if she hovers low over clear ground or a roof |
+| Q E · T · L · Alt | Roll · raw stick · gear (comes and goes by itself) · look around | |
 
-Lever (`tele.throttle`): 0–30 % is a **speed**, 0–90 m/s, 0 = stop; 30–100 % is **thrust**, and stays where it is left.
-Landed: hold Space 0.35 s to lift off; or W down the runway and pull at 80 m/s (run ~660 m). A/D or mouse steer on the ground.
-Hands off (stick within 15 % of centre): gear up she levels 80 m above the ground and climbs over hills ahead (terrain only, **not towers**);
-gear down she flares to about 2 m/s. Labels in `tele.assist`: Entry, Flight, Hover, Taxi, Landed, Afloat, Raw, Approach, Hold, Turning back.
-
+Gamepad: left stick aims, triggers are speed, right stick is A D and Space C; it stands in for the keys, and only here.
 ## Numbers
-- 120 t, 600 m², CLmax 1.2: stalls at 52 m/s. Best glide 10:1. Dry thrust 0.76 of her weight: Mach 0.86 low, 1.02 at 9 km. Afterburner 2.4: space in ~80 s. Hover jets 1.6, side jets 4 m/s².
-- Moments of inertia 1.5 / 2.9 / 1.5e7 kg·m² (pitch, yaw, roll). Surfaces grow with q; attitude jets 0.55 / 0.45 / 0.8 rad/s² always.
-- Entry, 30 km, 1,700 m/s, hands off: 3.3 g peak, skin 1,670 K, Mach 1 at 9.4 km and 14 km off the coast, level over the waterfront at ~2.5 km after 129 s. The final dive is 33° at 230 m/s.
-- Heating: Sutton–Graves with r = 0.06 m, emissivity 0.85. Damage above 1,900 K: push the nose down hard at the start and the airbrake closes. Pull up and she skips out to space in ~30 s.
-- Touchdown: free to 4.5 m/s, damage above, gear collapses at 7. Hull: crash at 9 m/s on ground, 11 on water (or over 150 m/s along it), 22 into a wall. Gear down on open ground above 35 m/s hurts.
-- Steps: the frame is cut into equal slices ≤ 1/120 s (no remainder, so no stutter against the camera). 20 and 144 fps end 2 m apart after a whole flight.
-- Edge: past 110 km she turns herself round (farthest 118 km at cruise). Autopilots ignore the edge; they head home anyway.
+- 90° and settled within 2°: 3.9 s hovering, 9 s at 30 to 160 m/s, 11.6 s at 250, 22 s at 600. Overshoot 0.2° at most; height within 7 m.
+- Gain 1.7 rad/s per rad, × 330/V above that speed, on the error left after what she will still turn while rolling level. 6 g, bank to 98° in a diving turn.
+- Guard: ten times a second it flies the next 6.5 s of the pilot's aim over a 72 × 72 grid of roofs, with her real roll rate, and takes the smallest detour. 30 m to a
+  wall (24 on a way already chosen), 23 over a roof. Shove the ring 30° back at the wall and it lets go for 4 s. 60 of 60 low flights over the test's Manhattan untouched.
+- Entry: subsonic aimed at 19 km before the Narrows. It was 15 km, right for Halden's shore but not for a line that ends on a bridge: Mach 1 came at 6.4 to 7.0 km.
+  The profile was wrong, not the test; now 8.0 to 8.6 km, 2.5 to 3.6 g, below 1 km after 128 to 143 s, for 1,500 to 1,900 m/s. Then the Narrows at 500 m, Liberty 1.1 km to the left, and right to Idlewild.
+- Camera: looks along the ring, horizon level, 8 % of her bank as tilt (0 with reduced motion), lens 58° slow, 66° at 260 m/s, 79° at Mach 4.
+  A wall behind her: it goes over the roof first, then closer, and it checks 0.45 s ahead. Hidden 2 frames in 44,000 (test `camera`). In space it is number for number the old one.
 
-## How the computer works
-Dynamic inversion: work out the angle of attack, thrust and jet force that would give the g, speed or climb asked for, then command those through
-lagged engines, jets and surfaces with limited authority. The air does the moving. Speed blends the laws, as in the F-35B's "Unified" law.
-
+- In the finished world: hands off from 30 km to the middle of the pad in 303 s, Narrows at 501 m, touching at 0.8 m/s. 57 of 57 low flights over the real Manhattan untouched
+  (3 more started inside a building), 0.13 ms a frame. HUD 0.04 ms.
+## Known limits
+- Flown blind (random swings of the aim, no eyes, arriving from outside at 45 to 220 m/s) 5 flights in 420 still clip a tower, nearly always a wingtip in a steep reversal. A dead end is only sure up to 60 m/s.
+- Bridges are avoided from `BRIDGES` in the layout, not from their drawn cables. Traffic, trees and jets on the field are not avoided.
+- Not tried with a real gamepad.
+## How main.ts and session.ts use it (all in place)
+`ENTRY` with its own heading, clockwise from north (towards `FIELD.pad` she would miss the Narrows). The `gear` event moves the legs. P calls `air.land()` and shows what it returns.
+Taking over: a flying key, or more than 0.05 rad of mouse. The page's key list hides while the air HUD is up (`hud/hints.ts` has its own, gone once a key has been used three times).
 ## Sources
-- Sutton & Graves, NASA TR R-376 (1971): https://ntrs.nasa.gov/citations/19720003329 ; constant 1.7415e-4 as in https://arxiv.org/pdf/2611.16291
-- HL-20 low-speed tests, trimmed L/D 3.6 (ours is higher: it has wings): https://ntrs.nasa.gov/citations/19940012811
-- STOVL blending, height-rate control in the hover: https://ntrs.nasa.gov/api/citations/19970041148/downloads/19970041148.pdf and https://www.pprune.org/8485792-post4453.html
-- Atmosphere: ISA / US Standard 1976. Coefficients by Mach number are plausible values set by hand, not data for a real vehicle.
-
-## Left
-- Drag and lift curves have no buffet or wing drop; `tele.stall` is there for shake and sound.
-- Wind and gusts: none. Towers are only avoided by the approach autopilot.
-- `air.time` should be set to `EarthFrame.time` before `update`, or she bobs on slightly different waves from the ones drawn.
-- `air.legReach[i]` (m) feeds `belly.reach(i, m)`, so the feet follow slopes.
-- Checked headless only, over an analytic version of the layout: not yet over the finished terrain and city, or by hand.
+- MouseFlight: https://github.com/brihernandez/MouseFlight · War Thunder's instructor: https://warthunder.com/en/news/4366-wiki-article-how-the-instructor-works-en
+- One law from hover to cruise (F-35B): https://ntrs.nasa.gov/api/citations/19970041148/downloads/19970041148.pdf and https://www.pprune.org/8485792-post4453.html
+- Act late, do no harm, let the pilot override: https://www.airandspaceforces.com/article/the-science-of-avoidance/ · heading capture: US patents 5023796, 4533999
+- Heating: Sutton and Graves, NASA TR R-376. Atmosphere: ISA. The coefficients are plausible values set by hand, not a real vehicle's.

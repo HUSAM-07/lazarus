@@ -5,6 +5,8 @@ import {
 import { earthUniforms } from "../light";
 import type { EarthFrame, EarthModule } from "../types";
 import { bakeNoise, createRipples, WIND } from "./ripples";
+import { parkTexture } from "../terrain/parkMap";
+import { lakeSheets } from "./lakes";
 import { riverRibbon } from "./river";
 import { WATER_FRAGMENT, WATER_VERTEX } from "./shader";
 import { bakeShelter, swellUniforms } from "./waves";
@@ -55,7 +57,7 @@ export function createWater(): EarthModule {
       const uniforms = {
         ...earthUniforms, ...swellUniforms,
         tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer },
-        uTime: time, uRing: ring, uNoise: { value: noise.texture }, uWind: { value: new Vector2(WIND.x, WIND.z) },
+        tPark: { value: parkTexture }, uTime: time, uRing: ring, uNoise: { value: noise.texture }, uWind: { value: new Vector2(WIND.x, WIND.z) },
         uTile0: { value: ripples.tiles[0].target.texture }, uTile1: { value: ripples.tiles[1].target.texture }, uTile2: { value: ripples.tiles[2].target.texture },
         uTurn: { value: ripples.tiles.map((t) => new Vector4(Math.cos(t.turn), Math.sin(t.turn), 1 / t.size, t.variance)) },
       };
@@ -68,16 +70,17 @@ export function createWater(): EarthModule {
       const grid = seaGrid(), deep = surface({ ...hills, DEEP: 1 });
       deep.transparent = false;
       deep.blending = NoBlending;
-      const sea = new Mesh(grid, deep), shallows = new Mesh(grid, surface(hills)), river = new Mesh(riverRibbon(), surface({ RIVER: 1 }));
+      const sea = new Mesh(grid, deep), shallows = new Mesh(grid, surface(hills)), river = new Mesh(riverRibbon(), surface({ RIVER: 1 })), lakes = new Mesh(lakeSheets(), surface({ LAKE: 1 }));
       sea.name = "sea";
       sea.frustumCulled = shallows.frustumCulled = false;
       sea.renderOrder = -10; // opaque, before the terrain: hides its bed
       shallows.name = "shallows";
       shallows.renderOrder = -10; // transparent, before smoke, spray, plasma
       river.name = "river";
-      river.renderOrder = -11;
-      object.add(sea, shallows, river);
-      trash.push(grid, deep, shallows.material, river.geometry, river.material);
+      river.renderOrder = lakes.renderOrder = -11;
+      lakes.name = "lakes";
+      object.add(sea, shallows, river, lakes);
+      trash.push(grid, deep, shallows.material, river.geometry, river.material, lakes.geometry, lakes.material);
       await ctx.breathe();
     },
     update(f: EarthFrame) {

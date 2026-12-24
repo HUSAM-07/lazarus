@@ -26,7 +26,7 @@ renderer.toneMapping = NoToneMapping;
 const camera = new PerspectiveCamera(62, innerWidth / innerHeight, 1, 400000);
 camera.layers.enable(FX_LAYER);
 const only = (q.get("only") ?? "light,terrain,water").split(",");
-const world = new EarthWorld(renderer, camera, "high", new Set(["light", "terrain", "city", "water", "nature", "clouds"].filter((n) => !only.includes(n))));
+const world = new EarthWorld(renderer, camera, "high", new Set(["light", "terrain", "city", "landmarks", "airport", "traffic", "water", "nature", "clouds"].filter((n) => !only.includes(n))));
 const composer = createPostFX(renderer, world.scene, camera, new Mesh(new SphereGeometry(1), new MeshBasicMaterial()));
 composer.setGrade("earth");
 const ship = createShipModel();
@@ -39,6 +39,7 @@ hud.show(q.get("hud") !== "0");
 const base: AirTelemetry = {
   airspeed: 180, mach: 0.53, asl: 900, agl: 880, vs: 0, aoa: 3.2, slip: 0, g: 1, q: 18000, density: 1.1, heat: 0, skin: 300, stall: 0, hover: 0,
   pitch: 3, bank: 0, heading: 10, flightPath: 0, throttle: 0.55, thrust: 0.4, airbrake: 0, gear: 0, landed: false, afloat: false, surface: "ground", assist: "Flight",
+  aim: { yaw: 0.17, pitch: 0 }, set: 180, dodge: 0, touch: null,
 };
 interface State {
   at: [number, number, number];
@@ -55,20 +56,20 @@ const STATES: Record<string, State> = {
   blackout: { at: [-7600, 27000, 62000], t: { airspeed: 1560, mach: 5.2, vs: -190, pitch: 9, aoa: 16, heading: 4, bank: -14, heat: 1, skin: 1560, throttle: 0, g: 1.4, q: 34000, assist: "Entry" } },
   plasma: { at: [-7600, 27000, 62000], t: { airspeed: 1560, mach: 5.2, vs: -190, pitch: 24, aoa: 32, heading: 4, heat: 1, skin: 1560, throttle: 0, g: 1.4, q: 34000, assist: "Entry" } },
   cooling: { at: [-7000, 17000, 40000], t: { airspeed: 760, mach: 2.5, vs: -160, pitch: -4, aoa: 8, heading: 4, heat: 0.12, skin: 1420, throttle: 0, g: 1.1, assist: "Flight" } },
-  arrival: { at: [-2500, 1200, 9500], t: { airspeed: 240, mach: 0.71, vs: -22, pitch: -2, aoa: 3, heading: 12, throttle: 0.35 } },
+  arrival: { at: [-3400, 1200, 9500], t: { airspeed: 240, mach: 0.71, vs: -22, pitch: -2, aoa: 3, heading: 8, throttle: 0.35 } },
   cruise: { at: [-3500, 1100, 5200], t: { heading: 28 } },
-  turn: { at: [-1200, 700, 3200], t: { bank: 58, g: 4.6, aoa: 10.5, pitch: 6, heading: 340, airspeed: 205, mach: 0.6, vs: 9, throttle: 0.9, thrust: 0.9 } },
+  turn: { at: [-2300, 700, 4600], t: { bank: 58, g: 4.6, aoa: 10.5, pitch: 6, heading: 340, airspeed: 205, mach: 0.6, vs: 9, throttle: 0.9, thrust: 0.9 } },
   mach1: { at: [-3000, 600, 7000], t: { airspeed: 335, mach: 0.985, pitch: 1.5, aoa: 1.5, heading: 15, throttle: 1, thrust: 1, q: 68000 } },
   contrail: { at: [-3000, 10500, 26000], t: { airspeed: 250, mach: 0.84, pitch: 3, heading: 8, throttle: 0.8 } },
-  stall: { at: [1500, 420, 3300], t: { airspeed: 51, mach: 0.15, pitch: 17, aoa: 21, vs: -11, stall: 0.8, heading: 350, throttle: 0.2, g: 0.8 } },
-  approach: { at: [-8400, 132, -1060], t: { airspeed: 74, mach: 0.22, pitch: 5, aoa: 7.5, vs: -3.6, heading: 90, gear: 1, airbrake: 0.4, throttle: 0.3, assist: "Approach" }, autopilot: "approach" },
+  stall: { at: [-2300, 420, 4300], t: { airspeed: 51, mach: 0.15, pitch: 17, aoa: 21, vs: -11, stall: 0.8, heading: 350, throttle: 0.2, g: 0.8 } },
+  approach: { at: [4700, 132, 2820], t: { airspeed: 74, mach: 0.22, pitch: 5, aoa: 7.5, vs: -3.6, heading: 90, gear: 1, airbrake: 0.4, throttle: 0.3, assist: "Approach" }, autopilot: "approach" },
   hover: { at: [FIELD.pad.x + 6, 14 + 31, FIELD.pad.z + 9], t: { airspeed: 2.4, mach: 0.01, pitch: 1, aoa: 0, vs: -1.4, slip: 0, hover: 1, thrust: 0.6, gear: 1, heading: 62, throttle: 0.6, assist: "Hover", surface: "paved" } },
-  field: { at: [-7600, 40, -2600], t: { airspeed: 3, mach: 0.01, pitch: 1, aoa: 0, vs: -1, hover: 1, thrust: 0.6, gear: 1, heading: 120, throttle: 0.6, assist: "Hover", surface: "ground" } },
+  field: { at: [6300, 40, 2720], t: { airspeed: 3, mach: 0.01, pitch: 1, aoa: 0, vs: -1, hover: 1, thrust: 0.6, gear: 1, heading: 120, throttle: 0.6, assist: "Hover", surface: "ground" } },
   white5: { at: [-7600, 27000, 62000], whiteout: 0.5, t: { airspeed: 1560, mach: 5.2, vs: -190, pitch: 9, aoa: 16, heading: 4, heat: 1, skin: 1560, throttle: 0, q: 34000, assist: "Entry" } },
   white10: { at: [-7600, 27000, 62000], whiteout: 1, t: { airspeed: 1560, mach: 5.2, vs: -190, pitch: 9, aoa: 16, heading: 4, heat: 1, skin: 1560, throttle: 0, q: 34000, assist: "Entry" } },
-  touch: { at: [-7600, 40, -2600], hit: () => fx.touchdown("paved", 2.5, vel), t: { airspeed: 62, mach: 0.18, vs: 0, pitch: 3, aoa: 4, heading: 90, gear: 1, landed: true, surface: "paved", throttle: 0 } },
-  splash: { at: [-1800, 6, 3300], hit: () => fx.splash(4, vel), t: { airspeed: 25, mach: 0.07, vs: 0, pitch: 3, heading: 20, afloat: true, surface: "water", throttle: 0 } },
-  sea: { at: [-1800, 26, 3300], t: { airspeed: 5, mach: 0.01, pitch: 1, aoa: 0, vs: -2.2, hover: 1, thrust: 0.6, gear: 1, heading: 20, throttle: 0.6, assist: "Hover", surface: "water" } },
+  touch: { at: [6300, 40, 2720], hit: () => fx.touchdown("paved", 2.5, vel), t: { airspeed: 62, mach: 0.18, vs: 0, pitch: 3, aoa: 4, heading: 90, gear: 1, landed: true, surface: "paved", throttle: 0 } },
+  splash: { at: [-2600, 6, 4700], hit: () => fx.splash(4, vel), t: { airspeed: 25, mach: 0.07, vs: 0, pitch: 3, heading: 20, afloat: true, surface: "water", throttle: 0 } },
+  sea: { at: [-2600, 26, 4700], t: { airspeed: 5, mach: 0.01, pitch: 1, aoa: 0, vs: -2.2, hover: 1, thrust: 0.6, gear: 1, heading: 20, throttle: 0.6, assist: "Hover", surface: "water" } },
 };
 
 const vel = new Vector3(), pos = new Vector3(), look = new Vector3(), up = new Vector3(), off = new Vector3(0, 24, 106), e = new Euler(0, 0, 0, "YXZ");

@@ -1,10 +1,14 @@
 import { Scene, type Object3D, type PerspectiveCamera, type WebGLRenderer } from "three";
 import type { Pass } from "postprocessing";
+import { createAirport } from "./airport";
 import { createCity } from "./city";
 import { createClouds } from "./clouds";
 import { Ground } from "./ground";
+import { createLandmarks } from "./landmarks";
 import { createLight } from "./light";
 import { createNature } from "./nature";
+import { SolidHub } from "./solids";
+import { createStreet } from "./street";
 import { createTerrain } from "./terrain";
 import type { EarthCtx, EarthFrame, EarthModule } from "./types";
 import { createWater } from "./water";
@@ -22,7 +26,12 @@ export class EarthWorld {
   readonly clouds = createClouds();
   readonly water = createWater();
   readonly nature = createNature();
-  readonly ground = new Ground(this.terrain, this.city);
+  readonly landmarks = createLandmarks();
+  readonly airport = createAirport();
+  readonly street = createStreet(this.city);
+  /** Everything you can hit or stand on. */
+  readonly solids = new SolidHub();
+  readonly ground = new Ground(this.terrain, this.solids);
   /** 0..1 while building; 1 = ready to enter. */
   progress = 0;
   ready = false;
@@ -30,7 +39,7 @@ export class EarthWorld {
   hurry = false;
   /** Build time per module (ms), and its longest unbroken slice: hitches show up here. */
   readonly timings: Record<string, { total: number; longest: number }> = {};
-  private modules: EarthModule[] = [this.light, this.terrain, this.city, this.water, this.nature, this.clouds];
+  private modules: EarthModule[] = [this.light, this.terrain, this.city, this.landmarks, this.airport, this.street, this.water, this.nature, this.clouds];
 
   constructor(
     private renderer: WebGLRenderer,
@@ -50,7 +59,7 @@ export class EarthWorld {
       camera: this.camera,
       quality: this.quality,
       height: this.terrain,
-      solids: this.city,
+      solids: this.solids,
       breathe: async () => {
         const t = performance.now() - sliceStart;
         longest = Math.max(longest, t);
@@ -73,6 +82,7 @@ export class EarthWorld {
     for (const m of parts) {
       await run(m.name, () => m.init(ctx));
       if (m.object) this.scene.add(m.object);
+      if (m.solids) this.solids.add(m.solids);
     }
     await run("shadows", () => this.light.bakeShadows(ctx, this.casters()));
     this.modules = parts;
@@ -81,7 +91,7 @@ export class EarthWorld {
   }
 
   private casters(): Object3D[] {
-    return this.skip.has("city") ? [] : this.city.shadowCasters();
+    return this.modules.filter((m) => !this.skip.has(m.name)).flatMap((m) => m.shadowCasters?.() ?? []);
   }
 
   get passes(): Pass[] {

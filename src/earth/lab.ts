@@ -18,7 +18,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = SRGBColorSpace;
 renderer.toneMapping = NoToneMapping;
 const camera = new PerspectiveCamera(Number(q.get("fov") ?? 62), innerWidth / innerHeight, 1, 400000);
-const all = ["light", "terrain", "city", "water", "nature", "clouds"];
+const all = ["light", "terrain", "city", "landmarks", "airport", "street", "water", "nature", "clouds"];
 const only = q.get("only")?.split(",");
 const skip = new Set(only ? all.filter((n) => !only.includes(n)) : (q.get("skip")?.split(",") ?? []));
 const world = new EarthWorld(renderer, camera, q.get("q") === "low" ? "low" : "high", skip);

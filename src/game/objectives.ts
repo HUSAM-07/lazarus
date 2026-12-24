@@ -47,6 +47,8 @@ export interface StageContext {
 
 export interface Stage {
   readonly objective: string;
+  /** Begin without the "New objective" banner. */
+  readonly quiet?: boolean;
   done: boolean;
   progress(): { value: number; total: number; text: string };
   /** Build markers (called when the stage becomes active). */

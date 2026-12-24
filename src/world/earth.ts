@@ -41,12 +41,12 @@ const R = WORLD.earthRadius;
 const AIR_TOP = 1.075;
 const AIR_H = 0.0145;
 /**
- * Where Port Halden is, in the planet's own axes: a sheltered bay on a wooded coast, a high range right behind it.
+ * Where New York is, in the planet's own axes: a sheltered bay on a wooded coast, high country right behind it.
  */
 const LANDING = new Vector3(0.9965, 0.0774, 0.0301).normalize();
 /** Turned so that coast faces a ship arriving from the Moon, with the sun 25° above it: near the light the surface world has. */
 const START = -0.7;
-/** One turn in ~6 hours: the coast under you creeps by at 2.7 m/s, and Port Halden's stays in daylight for a whole session. */
+/** One turn in ~6 hours: the coast under you creeps by at 2.7 m/s, and New York's stays in daylight for a whole session. */
 const SPIN = 0.0003;
 
 const AIR = /* glsl */ `
@@ -325,7 +325,7 @@ export function createEarth() {
     /** Used for collision so you can't fly through Earth. */
     center: WORLD.earthPosition as Vector3,
     radius: R,
-    /** Unit direction from the centre to Port Halden, in world space: turns with the planet. */
+    /** Unit direction from the centre to New York, in world space: turns with the planet. */
     landing,
   };
 }

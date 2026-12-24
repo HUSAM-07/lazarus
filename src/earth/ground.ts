@@ -1,13 +1,14 @@
 import { Vector3 } from "three";
 import type { GroundHit, HeightField, SolidBox, Solids } from "./types";
 import { FIELD, riverDistance } from "./layout";
+import { lakeLevel } from "./terrain/park";
 import { riverLevel } from "./terrain/river";
 
 /** What's under a point: terrain, water, a paved field, or a roof. One question for the gear, the hull, the camera and the radar altimeter. */
 export class Ground {
   private boxes: SolidBox[] = [];
   constructor(
-    private height: HeightField,
+    readonly height: HeightField,
     private solids: Solids,
   ) {}
 
@@ -23,6 +24,14 @@ export class Ground {
     } else {
       this.height.normalAt(x, z, out.normal);
       if (Math.abs(x - FIELD.center.x) < FIELD.half.x && Math.abs(z - FIELD.center.z) < FIELD.half.z) out.kind = "paved";
+    }
+    const deck = this.solids.deckAt?.(x, z, y + 2) ?? -Infinity;
+    if (deck > out.y - 0.05) {
+      // Its slope, from two more looks a stride away (level where the deck ends).
+      const ex = this.solids.deckAt!(x + 1, z, y + 2.5), ez = this.solids.deckAt!(x, z + 1, y + 2.5);
+      out.y = deck;
+      out.kind = "paved";
+      out.normal.set(Math.abs(ex - deck) < 0.5 ? deck - ex : 0, 1, Math.abs(ez - deck) < 0.5 ? deck - ez : 0).normalize();
     }
     const n = this.solids.query(x, z, 0.5, this.boxes);
     for (let i = 0; i < n; i++) {
@@ -43,9 +52,9 @@ export class Ground {
     return g.kind === "water" ? this.height.heightAt(x, z) : g.y;
   }
 
-  /** Height the water stands at here, whether or not the ground is above it: the sea, or the river's own level. */
+  /** Height the water stands at here, whether or not the ground is above it: the sea, the river's own level, or a lake in the park. */
   waterAt(x: number, z: number): number {
-    return riverDistance(x, z) < 0 ? Math.max(0, riverLevel(x, z)) : 0;
+    return Math.max(riverDistance(x, z) < 0 ? Math.max(0, riverLevel(x, z)) : 0, lakeLevel(x, z));
   }
 
   /** Water depth here (m); 0 on land. */

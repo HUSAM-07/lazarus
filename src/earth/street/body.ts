@@ -1,0 +1,311 @@
+import { ShaderMaterial } from "three";
+import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
+import { earthUniforms } from "../light";
+import { AIR_FRAGMENT, AIR_VERTEX, PAINT_GLSL, Shape, type V3 } from "./mesh";
+
+/** Which bones move a vertex, and which clothes can hide it. */
+const enum Bone {
+  Torso = 0,
+  LegL = 1,
+  LegR = 2,
+  ArmL = 3,
+  ArmR = 4,
+  Head = 5,
+  Hair = 6,
+  Skirt = 7,
+  Pack = 8,
+  Tote = 9,
+  Long = 10,
+  Hat = 11,
+}
+/** Whose colour it takes. */
+const enum Slot {
+  Top = 0,
+  Legs = 1,
+  Skin = 2,
+  Shoes = 3,
+  Hair = 4,
+  Bag = 5,
+  Hat = 6,
+}
+
+/** An oval slice of a limb: height, middle (x forwards, z right), radii. */
+type Slice = readonly [y: number, cx: number, cz: number, rx: number, rz: number];
+
+/** Chin, lips, nose, eyes, brow, forehead: rings of the head, and how far (m) the front of each comes out at the middle and 15°, 30°, 45°, 60° from it. */
+const HEAD: readonly Slice[] = [
+  [1.503, 0.036, 0, 0.03, 0.03], [1.515, 0.03, 0, 0.054, 0.044], [1.535, 0.022, 0, 0.073, 0.056], [1.552, 0.016, 0, 0.081, 0.062], [1.565, 0.013, 0, 0.085, 0.065], [1.585, 0.009, 0, 0.09, 0.069],
+  [1.608, 0.006, 0, 0.094, 0.073], [1.632, 0.003, 0, 0.095, 0.074], [1.652, 0.002, 0, 0.097, 0.075], [1.68, -0.002, 0, 0.097, 0.075], [1.71, -0.006, 0, 0.089, 0.069], [1.735, -0.01, 0, 0.066, 0.053],
+];
+const FACE: readonly (readonly number[])[] = [
+  [0, 0, 0, 0, 0], [0.005, 0.003, 0, 0, 0], [0.007, 0.004, -0.001, 0, 0], [-0.001, 0, 0, 0, 0], [0.006, 0.003, -0.001, 0, 0], [0.002, 0.001, 0, 0.001, 0.001],
+  [0.003, 0, 0.001, 0.004, 0.003], [0.002, -0.005, -0.008, -0.003, 0], [0.003, 0.004, 0.003, 0.002, 0], [0.001, 0.001, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0],
+];
+
+/** Faces +x, right is +z, feet at 0, 1.76 m tall. Colour slots travel as whole numbers. */
+export function body(level: 0 | 1 | 2): Shape {
+  const s = new Shape(), pick = (n: number) => (level === 0 ? n : level === 1 ? Math.max(4, Math.round(n * 0.5)) : 4);
+  // Shape stores √colour in 8 bits: this comes out as the slot itself.
+  const as = (b: Bone, c: Slot) => s.as(b, [(c / 255) ** 2, 0, 0]);
+  const thin = <T,>(l: readonly T[], keep: readonly number[]) => (level === 0 ? l : keep.map((i) => l[i]));
+  const loft = (slices: readonly Slice[], n: number, closeTop = false, closeFoot = false) => {
+    const rings = slices.map(([y, cx, cz, rx, rz]) => Array.from({ length: n }, (_, i): V3 => {
+      const a = (i / n) * Math.PI * 2;
+      return [cx + Math.cos(a) * rx, y, cz - Math.sin(a) * rz];
+    }));
+    s.skin(rings);
+    const cap = (r: V3[], up: number, y: number, cx: number, cz: number) => {
+      const o = s.v([cx, y, cz], [0, up, 0]);
+      for (const p of r) s.v(p, [0, up, 0]);
+      for (let i = 0; i < n; i++) {
+        if (up > 0) s.tri(o, o + 1 + i, o + 1 + ((i + 1) % n));
+        else s.tri(o, o + 1 + ((i + 1) % n), o + 1 + i);
+      }
+    };
+    const top = slices[slices.length - 1], foot = slices[0];
+    if (closeTop) cap(rings[rings.length - 1], 1, top[0] + 0.005, top[1], top[2]);
+    if (closeFoot) cap(rings[0], -1, foot[0], foot[1], foot[2]);
+  };
+  // Trunk: hips, waist, ribs, shoulders, the slope up to the neck.
+  as(Bone.Torso, Slot.Top);
+  loft(thin([[0.84, -0.005, 0, 0.1, 0.155], [0.93, -0.01, 0, 0.118, 0.172], [1.06, 0, 0, 0.105, 0.15], [1.2, 0.012, 0, 0.12, 0.168], [1.33, 0.008, 0, 0.118, 0.176], [1.4, -0.005, 0, 0.098, 0.166], [1.45, -0.015, 0, 0.075, 0.112], [1.48, -0.015, 0, 0.058, 0.066]], level === 1 ? [0, 2, 4, 6, 7] : [0, 4, 7]), pick(12), true);
+  // Skirts of a coat; long ones reach the knee.
+  as(Bone.Skirt, Slot.Top);
+  loft(thin([[0.5, 0, 0, 0.16, 0.2], [0.68, 0, 0, 0.145, 0.192], [0.96, -0.005, 0, 0.122, 0.174]], [0, 2]), pick(12));
+  for (const d of [-1, 1]) {
+    as(d < 0 ? Bone.LegL : Bone.LegR, Slot.Legs);
+    loft(thin([[0.07, -0.01, d * 0.092, 0.058, 0.052], [0.3, -0.018, d * 0.094, 0.066, 0.06], [0.48, 0.002, d * 0.095, 0.066, 0.062], [0.68, 0.004, d * 0.094, 0.082, 0.078], [0.9, 0, d * 0.085, 0.098, 0.088]], level === 1 ? [0, 2, 4] : [0, 4]), pick(8));
+    as(d < 0 ? Bone.LegL : Bone.LegR, Slot.Shoes);
+    if (level < 2) loft(thin([[0, 0.055, d * 0.097, 0.138, 0.043], [0.012, 0.055, d * 0.097, 0.147, 0.05], [0.026, 0.055, d * 0.097, 0.144, 0.049], [0.05, 0.046, d * 0.096, 0.128, 0.047], [0.072, 0.024, d * 0.094, 0.098, 0.045], [0.092, 0.002, d * 0.093, 0.07, 0.045], [0.13, -0.012, d * 0.092, 0.055, 0.046]], [0, 2, 4, 6]), pick(14), false, true);
+    else s.box(-0.08, 0, d * 0.095 - 0.05, 0.19, 0.09, d * 0.095 + 0.05, "");
+    if (level === 2) continue;
+    as(d < 0 ? Bone.ArmL : Bone.ArmR, Slot.Top);
+    loft(thin([[0.87, 0.012, d * 0.222, 0.038, 0.034], [1.0, 0.004, d * 0.219, 0.042, 0.038], [1.12, -0.006, d * 0.211, 0.043, 0.04], [1.28, -0.002, d * 0.196, 0.048, 0.042], [1.355, -0.002, d * 0.184, 0.05, 0.044], [1.4, -0.004, d * 0.167, 0.047, 0.043], [1.428, -0.008, d * 0.148, 0.036, 0.034], [1.443, -0.01, d * 0.13, 0.02, 0.018]], [0, 2, 4, 7]), pick(12), true);
+    as(d < 0 ? Bone.ArmL : Bone.ArmR, Slot.Skin);
+    loft(thin([[0.7, 0.03, d * 0.223, 0.022, 0.012], [0.745, 0.026, d * 0.223, 0.036, 0.017], [0.81, 0.016, d * 0.223, 0.038, 0.019], [0.88, 0.01, d * 0.222, 0.026, 0.023]], [0, 2, 3]), pick(6), false, true);
+  }
+  // Neck, jaw, cheeks, brow, crown.
+  as(Bone.Head, Slot.Skin);
+  if (level < 2) loft([[1.42, -0.015, 0, 0.052, 0.054], [1.52, -0.008, 0, 0.05, 0.05]], pick(8));
+  if (level > 0) loft(level === 1 ? [HEAD[0], HEAD[3], HEAD[7], HEAD[11]] : [HEAD[0], HEAD[5], HEAD[11]], pick(14), true, true);
+  else {
+    // The front of each ring is pushed in or out: sockets either side of the bridge, cheekbones, lips, chin.
+    const n = 24;
+    s.skin(HEAD.map(([y, cx, , rx, rz], j) => Array.from({ length: n }, (_, i): V3 => {
+      const a = (i / n) * Math.PI * 2, off = Math.min(i, n - i), out = off < 5 ? FACE[j][off] : 0;
+      return [cx + Math.cos(a) * rx + out, y, -Math.sin(a) * rz];
+    })));
+    loft([[1.735, -0.01, 0, 0.066, 0.053], [1.75, -0.01, 0, 0.04, 0.03]], n, true);
+
+    // Nose and ears.
+    const t = s.v([0.1, 1.646, 0], [0.95, 0.3, 0]), e = s.v([0.124, 1.6, 0], [1, 0, 0]), l = s.v([0.093, 1.594, -0.018], [0.45, -0.1, -0.88]), r = s.v([0.093, 1.594, 0.018], [0.45, -0.1, 0.88]), u = s.v([0.095, 1.589, 0], [0.4, -0.9, 0]);
+    s.idx.push(t, l, e, t, e, r, l, u, e, u, r, e);
+    for (const d of [-1, 1]) loft([[1.59, -0.005, d * 0.075, 0.012, 0.008], [1.62, -0.012, d * 0.081, 0.02, 0.009], [1.65, -0.012, d * 0.08, 0.016, 0.008]], 5, true, true);
+  }
+  as(Bone.Hair, Slot.Hair);
+  loft(thin([[1.545, -0.036, 0, 0.066, 0.066], [1.6, -0.03, 0, 0.081, 0.08], [1.65, -0.02, 0, 0.093, 0.086], [1.69, -0.006, 0, 0.108, 0.087], [1.72, -0.004, 0, 0.107, 0.083], [1.75, -0.008, 0, 0.088, 0.07], [1.772, -0.014, 0, 0.055, 0.045]], level === 1 ? [0, 2, 3, 6] : [0, 3, 6]), pick(16), true);
+  if (level < 2) {
+    as(Bone.Long, Slot.Hair);
+    loft(thin([[1.33, -0.1, 0, 0.022, 0.07], [1.4, -0.096, 0, 0.034, 0.09], [1.48, -0.076, 0, 0.048, 0.096], [1.56, -0.045, 0, 0.066, 0.093], [1.66, -0.022, 0, 0.09, 0.09]], [0, 2, 4]), pick(14));
+    as(Bone.Hat, Slot.Hat);
+    loft(thin([[1.655, 0, 0, 0.107, 0.088], [1.69, 0, 0, 0.11, 0.09], [1.74, -0.008, 0, 0.09, 0.075], [1.785, -0.014, 0, 0.045, 0.04]], [0, 1, 3]), pick(10), true);
+    as(Bone.Pack, Slot.Bag);
+    s.box(-0.27, 1.02, -0.14, -0.1, 1.42, 0.14, "X");
+    if (level === 0) for (const d of [-1, 1]) s.box(-0.1, 1.38, d * 0.1 - 0.02, 0.1, 1.455, d * 0.1 + 0.02, "xXy").box(0.09, 1.1, d * 0.1 - 0.02, 0.135, 1.42, d * 0.1 + 0.02, "x");
+    as(Bone.Tote, Slot.Bag);
+    s.box(-0.15, 0.68, 0.2, 0.15, 0.98, 0.29, "");
+    if (level === 0) s.box(-0.012, 0.98, 0.225, 0.012, 1.44, 0.24, "Y").box(-0.012, 1.4, 0.13, 0.012, 1.45, 0.235, "");
+  }
+  return s;
+}
+
+/** Per person: place and heading; stride phase, how much of a stride (0 stands), seed, what the hands do (0 swing, 1 telephone, 2 in pockets). */
+export const PERSON = { aPos: 4, aSet: 4 };
+/** Legs reach this far apart: metres walked per full cycle (two steps) at full stride, for somebody 1.76 m tall. */
+export const STRIDE = 1.42;
+
+export function peopleMaterial(low: boolean): ShaderMaterial {
+  return new ShaderMaterial({ uniforms: earthUniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: low ? { LOW: "" } : {} });
+}
+
+const VERTEX = /* glsl */ `
+${CITY_VERTEX}
+${AIR_VERTEX}
+${PAINT_GLSL}
+attribute vec4 aPos;
+attribute vec4 aSet;
+varying vec3 vWp;
+varying vec3 vN;
+varying vec3 vP;
+flat varying vec3 vCol;
+flat varying vec2 vHow; // slot, seed
+float hash(float s, float k) { return fract(sin(s * 127.1 + k * 311.7) * 43758.547); }
+// Turn (x, y) round a joint: a > 0 swings what hangs from it forwards.
+void turn(inout vec3 p, inout vec3 n, vec2 joint, float a) {
+  float c = cos(a), s = sin(a);
+  vec2 d = p.xy - joint;
+  p.xy = joint + vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+  n.xy = vec2(n.x * c - n.y * s, n.x * s + n.y * c);
+}
+vec3 cloth(float r, float j) {
+  // What New York wears in October: charcoal, navy, greys and denim, but camel, olive, rust, cream and bright shells too.
+  // Dark cloth still throws back 4 to 6 % of the light; anything less is a hole, not a coat.
+  vec3 c = r < 0.13 ? vec3(0.045, 0.045, 0.05) : r < 0.23 ? vec3(0.045, 0.062, 0.115) : r < 0.33 ? vec3(0.11, 0.115, 0.125) : r < 0.42 ? vec3(0.27, 0.27, 0.28) : r < 0.52 ? vec3(0.36, 0.235, 0.125) : r < 0.6 ? vec3(0.125, 0.135, 0.07)
+    : r < 0.67 ? vec3(0.2, 0.035, 0.045) : r < 0.75 ? vec3(0.1, 0.18, 0.31) : r < 0.84 ? vec3(0.58, 0.55, 0.48) : r < 0.89 ? vec3(0.42, 0.16, 0.05) : r < 0.92 ? vec3(0.55, 0.07, 0.04) : r < 0.95 ? vec3(0.05, 0.25, 0.22) : r < 0.975 ? vec3(0.6, 0.4, 0.07) : vec3(0.38, 0.26, 0.42);
+  return mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 0.85) * (0.8 + 0.45 * j);
+}
+void main() {
+  vec3 p = position, n = normal.xyz;
+  float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, hands = aSet.w;
+  float woman = step(0.5, hash(seed, 1.0)), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
+  float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
+  bool gone = bone == 8.0 && bag > 0.22 || bone == 9.0 && (bag < 0.22 || bag > 0.5) || bone == 10.0 && (woman < 0.5 || hash(seed, 6.0) > 0.62) || bone == 11.0 && hash(seed, 7.0) > 0.16 || bone == 7.0 && longCoat == 0.0;
+  // Build: shoulders, hips, belly.
+  float wide = 0.92 + 0.26 * stout * stout;
+  if (bone < 0.5 || bone == 7.0) {
+    p.z *= wide * mix(1.0, mix(1.06, 0.92, smoothstep(0.95, 1.35, p.y)), woman);
+    p.x *= mix(1.0, wide * 1.06, smoothstep(1.4, 1.1, p.y));
+  } else if (bone < 2.5) {
+    p.z *= mix(1.0, wide, 0.7);
+    // Some trousers are cut wide.
+    if (slot == 1.0) { float loose = 1.0 + 0.45 * step(0.6, hash(seed, 8.0)) * smoothstep(0.75, 0.2, p.y); p.x *= loose; p.z = sign(p.z) * (0.093 + (abs(p.z) - 0.093) * loose); }
+  }
+  else if (bone < 4.5) p.z += sign(p.z) * (wide * mix(1.0, 0.93, woman) - 1.0) * 0.18;
+  if (bone == 7.0) { p.y = 0.96 - (0.96 - p.y) * (longCoat < 0.9 ? 0.5 : 1.0); p.xz *= mix(vec2(1.0), vec2(1.17, 1.08), smoothstep(0.96, 0.75, position.y)); }
+  // Everybody's hair falls its own way.
+  if (bone == 6.0 && hash(seed, 7.0) <= 0.16) p = vec3((p.x + 0.01) * 0.9 - 0.01, min(p.y, 1.72), p.z * 0.9); // under a hat
+  else if (bone == 6.0) p.xyz += vec3(p.x + 0.01, max(p.y - 1.66, 0.0) * 1.6, p.z) * (hash(seed, 9.0) - 0.25) * 0.14;
+
+  float A = 0.43 * go, phL = ph, phR = ph + 3.14159;
+  float hipL = A * sin(phL) + 0.04 * go, hipR = A * sin(phR) + 0.04 * go;
+  float drop = 0.84 * (1.0 - cos(A * abs(sin(ph)) * 0.94));
+  if (bone == 1.0 || bone == 2.0) {
+    float q = bone < 1.5 ? phL : phR, hip = bone < 1.5 ? hipL : hipR;
+    // The knee folds as the leg swings through, and gives a little when it lands.
+    float knee = go * (0.1 + 1.0 * pow(max(cos(q + 0.45), 0.0), 2.0) + 0.16 * pow(max(sin(q - 0.5), 0.0), 3.0));
+    float foot = go * (0.35 * pow(max(-sin(q), 0.0), 2.0) - 0.22 * pow(max(sin(q), 0.0), 3.0));
+    turn(p, n, vec2(-0.01, 0.09), -foot * smoothstep(0.14, 0.07, position.y));
+    turn(p, n, vec2(0.0, 0.48), -knee * smoothstep(0.55, 0.41, position.y));
+    turn(p, n, vec2(0.0, 0.9), hip * smoothstep(1.0, 0.8, position.y));
+  } else if (bone == 7.0) {
+    // The coat rides on whichever leg pushes it.
+    float side = smoothstep(-0.1, 0.1, p.z), a = mix(hipL, hipR, side), front = sign(p.x) * a;
+    turn(p, n, vec2(0.0, 0.9), a * (front > 0.0 ? 0.8 : 0.25) * smoothstep(0.92, 0.6, p.y));
+  } else {
+    float lean = 0.05 * go, twist = 0.1 * go * sin(ph);
+    if (bone == 3.0 || bone == 4.0) {
+      float q = bone < 3.5 ? phR : phL, swing = go * (0.42 * sin(q) + 0.05), bend = 0.18 + go * (0.22 + 0.18 * sin(q));
+      float phone = hands > 0.5 && hands < 1.5 && bone > 3.5 ? 1.0 : 0.0, pocket = step(1.5, hands);
+      swing = mix(mix(swing, 0.35, phone), -0.12, pocket);
+      bend = mix(mix(bend, 1.75, phone), 0.55, pocket);
+      if (bone < 3.5 && bag >= 0.22 && bag < 0.3) bend = 1.3; // a cup of coffee
+      turn(p, n, vec2(0.0, 1.13), bend * smoothstep(1.2, 1.06, position.y));
+      if (phone > 0.5) p.z -= 0.13 * smoothstep(1.2, 0.8, position.y);
+      turn(p, n, vec2(0.0, 1.4), swing * smoothstep(1.45, 1.33, position.y));
+    }
+    if (bone >= 5.0 && bone != 8.0 && bone != 9.0) {
+      // Looking about; down at the telephone.
+      float a = 0.35 * sin(eTime * 0.37 + seed * 50.0) * sin(eTime * 0.23 + seed * 90.0) - twist, c = cos(a), s = sin(a);
+      p.xz = vec2(p.x * c - p.z * s, p.x * s + p.z * c);
+      n.xz = vec2(n.x * c - n.z * s, n.x * s + n.z * c);
+      if (hands > 0.5 && hands < 1.5) turn(p, n, vec2(-0.02, 1.5), -0.38);
+    }
+    if (bone == 9.0) turn(p, n, vec2(0.0, 1.4), 0.1 * go * sin(phL));
+    if (p.y > 0.95) {
+      float a = twist * smoothstep(0.95, 1.35, p.y);
+      p.xz += vec2(-p.z, p.x) * a;
+    }
+    turn(p, n, vec2(0.0, 0.92), -lean * smoothstep(0.9, 1.2, p.y));
+  }
+  p.y -= drop;
+  if (go < 0.05) p.x += 0.006 * sin(eTime * 1.7 + seed * 30.0) * p.y;
+  p *= tall;
+  if (gone) p = vec3(0.0, 1.0, 0.0);
+
+  float c = cos(aPos.w), s = sin(aPos.w);
+  vWp = aPos.xyz + vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
+  vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
+  vP = position;
+  float r1 = hash(seed, 11.0), r2 = hash(seed, 12.0), tone = hash(seed, 13.0), hair = hash(seed, 14.0);
+  vec3 skin = tone < 0.4 ? mix(vec3(0.56, 0.33, 0.23), vec3(0.44, 0.25, 0.16), tone * 2.5) : tone < 0.72 ? mix(vec3(0.38, 0.2, 0.115), vec3(0.24, 0.12, 0.066), (tone - 0.4) * 3.1) : mix(vec3(0.15, 0.072, 0.042), vec3(0.075, 0.037, 0.023), (tone - 0.72) * 3.5);
+  vCol = slot < 0.5 ? cloth(r1, r2)
+    : slot < 1.5 ? (r2 < 0.4 ? vec3(0.07, 0.105, 0.19) * (0.7 + 0.8 * r1) : r2 < 0.6 ? vec3(0.045, 0.045, 0.05) : r2 < 0.75 ? vec3(0.13, 0.13, 0.14) : r2 < 0.9 ? vec3(0.32, 0.245, 0.15) : vec3(0.5, 0.48, 0.42))
+    : slot < 2.5 ? skin
+    : slot < 3.5 ? (r1 > 0.7 ? vec3(0.55) : r1 > 0.55 ? vec3(0.16, 0.08, 0.035) : vec3(0.04))
+    : slot < 4.5 ? (hair < 0.4 || tone > 0.6 ? vec3(0.026, 0.021, 0.019) : hair < 0.72 ? vec3(0.075, 0.042, 0.024) : hair < 0.86 ? vec3(0.27, 0.17, 0.075) : hair < 0.94 ? vec3(0.32, 0.31, 0.3) : vec3(0.16, 0.045, 0.015))
+    : slot < 5.5 ? cloth(hash(seed, 15.0), 0.5) : cloth(hash(seed, 16.0), 0.8);
+  vHow = vec2(slot, seed);
+  air(vWp);
+  gl_Position = cityClip(vWp);
+}
+`;
+
+const FRAGMENT = /* glsl */ `
+${CITY_FRAGMENT}
+${AIR_FRAGMENT}
+varying vec3 vWp;
+varying vec3 vN;
+varying vec3 vP;
+flat varying vec3 vCol;
+flat varying vec2 vHow;
+void main() {
+  vec3 n = normalize(vN), v = normalize(vWp - cameraPosition), a = vCol, p = vP;
+  if (dot(n, v) > 0.0) n = -n;
+  vec3 smoothN = n;
+  float slot = vHow.x, seed = vHow.y, w = length(fwidth(p)), near = 1.0 - smoothstep(0.004, 0.012, w), sheen = 0.0;
+  if (slot < 0.5) {
+    // Folds, a front edge, a shirt or scarf at the neck.
+    if (near > 0.0) {
+      float fold = vnoise(vec2(p.y * 9.0 + p.z * 5.0, atan(p.z, p.x) * 2.2 + seed * 70.0)) - 0.5;
+      a *= 1.0 + near * 0.5 * fold;
+      n = normalize(n + near * fold * 0.35 * vec3(0.3, 1.0, 0.3));
+    }
+    if (p.x > 0.0 && abs(p.z) < 0.17) {
+      float open = fract(seed * 7.13) < 0.55 ? smoothstep(1.12, 1.47, p.y) * 0.055 : 0.0;
+      if (abs(p.z) < open) a = fract(seed * 3.7) < 0.5 ? vec3(0.5, 0.5, 0.48) : vec3(0.1, 0.03, 0.03) + 0.2 * h32(vec2(seed * 90.0));
+      a *= 1.0 - 0.6 * near * line(p.z, open, 0.004, w);
+    }
+    sheen = 0.06;
+  } else if (slot < 1.5) a *= 1.0 + near * 0.5 * (vnoise(vec2(p.y * 16.0, atan(p.z, p.x) * 2.0 + seed * 40.0)) - 0.5);
+  else if (slot < 2.5 && p.y > 1.45) {
+    // A face, painted: sockets, eyes, brows, lips; blood nearer the surface at nose and cheeks.
+    if (p.x > 0.03) {
+      vec2 e = vec2(abs(p.z) - 0.031, p.y - 1.634);
+      a *= 1.0 - 0.3 * smoothstep(0.022, 0.0, length(e * vec2(0.8, 1.3)));
+      if (near > 0.0) {
+        float white = smoothstep(0.0115, 0.0095, length(e * vec2(1.0, 2.0))), iris = smoothstep(0.0052, 0.004, length(e));
+        a = mix(a, vec3(0.45), white * near);
+        a = mix(a, vec3(0.02, 0.014, 0.01), iris * near);
+        a = mix(a, a * 0.25, near * smoothstep(0.0045, 0.002, abs(p.y - 1.657 + 0.1 * e.x + 5.0 * e.x * e.x)) * step(abs(e.x), 0.02) * 0.8);
+        a = mix(a, a * vec3(0.75, 0.42, 0.4), near * smoothstep(0.0075, 0.004, abs(p.y - 1.562)) * smoothstep(0.024, 0.016, abs(p.z)));
+      }
+      a *= mix(vec3(1.0), vec3(1.1, 0.88, 0.84), smoothstep(0.035, 0.0, length(vec2(abs(p.z) - 0.04, p.y - 1.59))));
+    }
+    // Under the lip, the chin and the jaw it is darker: that is what makes it a head.
+    a *= 1.0 - 0.35 * smoothstep(1.53, 1.5, p.y) - 0.16 * smoothstep(0.012, 0.0, abs(p.y - 1.551)) * step(abs(p.z), 0.03) * step(0.03, p.x);
+    // Some have a beard.
+    if (fract(seed * 5.31) > 0.8) a = mix(a, a * 0.3, smoothstep(1.585, 1.56, p.y) * step(1.5, p.y));
+    sheen = 0.12;
+  } else if (slot > 3.5 && slot < 4.5) {
+    // Strands: they part at the crown and end unevenly.
+    float t = atan(p.z, p.x), strand = vnoise(vec2(t * 26.0 + seed * 50.0, p.y * 6.0)) + 0.5 * vnoise(vec2(t * 60.0, p.y * 9.0));
+    // Bobs end at the jaw, short cuts at the ear and the nape; fringes are swept to one side.
+    bool bob = fract(sin(seed * 127.1 + 311.7) * 43758.547) >= 0.5;
+    if (p.y < 1.64 && p.y > 1.5 && p.y < (bob ? 1.54 : 1.578) + 0.03 * strand * near) discard;
+    if (p.x > 0.055 && p.y < 1.692 + 0.012 * strand + (fract(seed * 17.0) - 0.5) * 0.5 * p.z) discard;
+    a *= 1.0 + near * (0.9 * strand - 0.6);
+    n = normalize(n + near * (strand - 0.75) * 0.5 * vec3(-sin(t), 0.3, cos(t)));
+    sheen = 0.45;
+  }
+  if (slot > 2.5 && slot < 3.5 && p.y < 0.026) a = mix(a, fract(seed * 9.7) < 0.5 ? vec3(0.5) : vec3(0.03), 0.8 * near); // soles
+  // Less sky low down between bodies, cars and walls; none under the arms.
+  float ao = mix(0.62, 1.0, smoothstep(0.0, 1.2, p.y)) * (slot < 1.5 ? 1.0 - 0.25 * smoothstep(0.13, 0.19, abs(p.z)) * step(0.9, p.y) * smoothstep(1.36, 1.1, p.y) : 1.0);
+  float sun = sunAt(vWp), nl = dot(n, eSunDir);
+  // The bright pavement and shop windows fill a street's shade from all sides.
+  vec3 col = a * (lit(n, vWp, ao, sun) + eAmbient(vec3(0.0, 1.0, 0.0)) * 0.085 * ao * (0.75 + 0.25 * dot(smoothN, -v)));
+  // Light goes a little way into skin.
+  if (slot > 1.5 && slot < 2.5) col += a * vec3(1.0, 0.35, 0.2) * eSunAt(vWp.y) * sun * 0.06 * smoothstep(-0.35, 0.1, nl) * smoothstep(0.5, 0.0, nl);
+  if (sheen > 0.0) col += (pow(1.0 - max(-dot(n, v), 0.0), 4.0) * eAmbient(n) * 0.2 + sunSpec(n, v, 0.5, 0.04, sun)) * sheen;
+  gl_FragColor = vec4(hazed(max(col, 0.0), vWp), 1.0);
+}
+`;
