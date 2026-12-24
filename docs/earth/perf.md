@@ -41,6 +41,12 @@ Tried and dropped: thresholding bloom inside its first downsample (−1 ms, but 
 
 Left: the ship is ~300 draw calls (merge by material in `shipModel.ts`), the reflection probe is 1.2–2.7 ms.
 
+# The Earth at full resolution
+
+Same pixel budget as space (3024×1890 on a MacBook), and `adaptive.ts` is not fed there, so dropped frames never soften it.
+At 1.6× lit windows blur into the facade; at 2× they are separate lights. It costs about 40 % more frame time than 1.6×
+(coast 27 ms against 20, city 31 to 35 against 22, on a Mac that was running slow: compare the two, not with other days).
+
 References
 - [Phacelle noise](https://blog.runevision.com/2026/01/) and [the erosion filter](https://blog.runevision.com/2026/03/), Rune Skovbo Johansen, after Clay John's 2018 Shadertoy "Eroded Terrain Noise".
 - [Schüler, An Approximation to the Chapman Grazing-Incidence Function](https://www.gameenginegems.com/gemsdb/article.php?id=1133), GPU Pro 3 (abstract only; the fit here is our own).

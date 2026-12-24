@@ -73,7 +73,7 @@ The total game is **~176 KB gzipped, with zero asset files.** The moon, Earth, s
 | `src/ship/flight.ts` | Arcade-Newtonian flight model, **quaternions** (no gimbal lock), frame-rate-independent smoothing; collisions push the ship out, take energy-based damage and spin it from off-centre hits |
 | `src/render/raytrace.ts` | **Analytic ray-traced soft shadows**: one ray per pixel toward the sun vs sphere proxies, patched into three's light loop |
 | `src/render/reflections.ts` | Live cube-map reflections: one face per frame, and the PMREM pre-filter spread one mip level per frame |
-| `src/render/adaptive.ts` | Adaptive resolution with hysteresis: lowers the pixel ratio only when frames are really being dropped |
+| `src/render/adaptive.ts` | Adaptive resolution with hysteresis: lowers the pixel ratio only when frames are really being dropped, and never on the Earth |
 | `src/ship/exhaust.ts` | **Ray-marched volumetric exhaust** with shock diamonds |
 | `src/ship/hullMaterial.ts` | Weathered paint: canvas textures + procedural grime in object space |
 | `src/game/*` | Missions as data: stages (gates, cores, marked rocks, core scan), runner state machine, saves |

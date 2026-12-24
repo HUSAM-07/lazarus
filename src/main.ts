@@ -205,7 +205,7 @@ function boot() {
   });
   sky.bake(renderer);
   const composer = createPostFX(renderer, scene, camera, sky.sun);
-  /** Space and the Earth cost different amounts per pixel (see resolution.ts). */
+  /** Same resolution in both, but only space lowers it when frames drop: the Earth stays sharp. */
   let place: Place = "space";
   /** Render at this pixel ratio, with post-processing to suit it. */
   const setRatio = (ratio: number) => {
@@ -214,7 +214,7 @@ function boot() {
     composer.setQuality(postQualityFor(innerWidth, innerHeight, ratio, place));
   };
   const ratioCeiling = () => maxPixelRatio(innerWidth, innerHeight, devicePixelRatio, quality);
-  const fitRatio = () => adaptive.setMax(ratioCeiling(), maxPixelRatio(innerWidth, innerHeight, devicePixelRatio, quality, place));
+  const fitRatio = () => adaptive.setMax(ratioCeiling());
   const adaptive = new AdaptiveResolution(setRatio, ratioCeiling());
   setRatio(adaptive.ratio);
   // Dev measurements need a fixed resolution.
@@ -1078,7 +1078,7 @@ function boot() {
   if (import.meta.env.DEV) Object.assign(window, { __hitches: hitches });
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
-    if (adaptiveOn && warming === 0 && warp === 1) adaptive.sample(now - last);
+    if (adaptiveOn && place === "space" && warming === 0 && warp === 1) adaptive.sample(now - last);
     last = now;
     if (warming > 0) return void requestAnimationFrame(frame);
     const t0 = import.meta.env.DEV ? performance.now() : 0;
