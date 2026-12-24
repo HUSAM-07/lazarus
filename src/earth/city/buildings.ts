@@ -353,7 +353,8 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
         const w = unit * 0.46, y0 = shop ? fh + 1.1 : fh;
         kit(Kit.Escape, body, u, body.hz, y0 + 0.35, w, fh * (floors - 1), 1.15, pick([[0.03, 0.028, 0.026], [0.09, 0.05, 0.03], [0.05, 0.06, 0.055]] as RGB[]), floors - 1);
       }
-      if (shop && chance(0.42)) kit(Kit.Awning, body, u, body.hz, 2.75, unit * between(0.55, 0.9), 0.85, 1.25, vary(pick([[0.05, 0.13, 0.08], [0.3, 0.04, 0.035], [0.04, 0.06, 0.16], [0.35, 0.28, 0.16], [0.03, 0.03, 0.03]] as RGB[])));
+      // Up to the board with the shop's name (glsl.ts: 0.74 of the front), not over it.
+      if (shop && chance(0.42)) kit(Kit.Awning, body, u, body.hz, 2.4, unit * between(0.55, 0.9), 0.73 * (fh + 1.1) - 2.4, 1.25, vary(pick([[0.05, 0.13, 0.08], [0.3, 0.04, 0.035], [0.04, 0.06, 0.16], [0.35, 0.28, 0.16], [0.03, 0.03, 0.03]] as RGB[])));
       if (chance(0.8)) parts.push(part(boxAt(body, u + between(-1, 1), between(-0.7, 0.4) * body.hz, 1.2, 1.9), h, h + 2.5, Skin.Plain, vary(tint, 0.2), { detail: true, roof: Roof.Tar }));
       // Chimney stacks on the party walls.
       if (i && chance(0.7)) parts.push(part(boxAt(body, u - unit / 2, between(-0.6, 0.6) * body.hz, 0.35, 0.8), h, h + between(1.2, 2), Skin.Plain, [0.22, 0.12, 0.09], { detail: true, solid: false }));

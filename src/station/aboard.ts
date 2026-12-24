@@ -4,7 +4,7 @@ import { WORLD } from "../config";
 import type { Harbor } from "../world/harbor";
 import type { Interactable } from "./build";
 import { Crew } from "./crew";
-import { OldItems, oldHolds, oldRoom } from "./hands/legacy";
+import { oldHolds, oldItems, oldRoom } from "./hands/legacy";
 import { Interactions, type Prop } from "./interact";
 import { BUDGET, Interior } from "./interior";
 import { air, bodyLight } from "./kit/light";
@@ -59,7 +59,7 @@ export class Aboard {
   /** Everything a hand can hold, work or pick up aboard. Modules add theirs as they are built (see interact.ts). */
   readonly things: Interactions;
   private t = 0;
-  private old: OldItems | null = null;
+  private furnished = false;
   /** Which side of each hatch you are on, or came from while you are halfway through it. */
   private sides = new Map<string, 1 | -1>();
   private shutting: { id: string; t: number } | null = null;
@@ -113,7 +113,8 @@ export class Aboard {
     this.systems.reset();
     // Everything back where it was, hands empty.
     this.crew?.hands.reset();
-    this.old = this.camera = null; // laid out afresh on boarding
+    this.furnished = false; // laid out afresh on boarding
+    this.camera = null;
     this.shutting = null;
     for (const h of HATCHES) if (h.closable) this.interior.setHatch(h.id, true);
     this.show(false);
@@ -135,7 +136,7 @@ export class Aboard {
   private enter() {
     this.state = "in";
     this.show(true);
-    if (!this.old) this.furnish();
+    if (!this.furnished) this.furnish();
     // Just inside the hatch at the top of PMA-2, facing down the stack toward Harmony.
     this.crew!.place(this.tmp.set(0, 0, 21.6), new Vector3(0, -0.05, -1));
     this.ev.sound("latch");
@@ -145,13 +146,14 @@ export class Aboard {
 
   /** What the hands find aboard: rails, panels and hatches, the modules' own controls. (The crew's loose things: `board`.) */
   private furnish() {
+    this.furnished = true;
     const t = this.things;
     t.remove("old:");
     oldHolds(t);
     const windows = new Set(["cupola", "window", "worf"]);
     // With the camera about, a window is photographed with it; without (lost down the station), as before.
     const byCamera = (it: Interactable) => windows.has(it.kind) && !!this.camera && (this.camera.state === "held" || this.camera.position.distanceTo(it.at) < 9);
-    this.old = new OldItems(t, this.interior, (it) => this.use(it), byCamera, (it) => this.label(it));
+    oldItems(t, this.interior, (it) => this.use(it), byCamera, (it) => this.label(it));
     this.interior.furnish(t, { use: (what, _value, detent) => this.worked(what, detent) });
   }
 
@@ -217,7 +219,7 @@ export class Aboard {
         }
       }
     }
-    this.old?.face(crew.eye(this.tmp));
+    crew.eye(this.tmp);
     for (const h of HATCHES) {
       const past = this.tmp[h.axis] - this.tmp2.fromArray(h.at)[h.axis];
       if (Math.abs(past) > 0.45) this.sides.set(h.id, past < 0 ? -1 : 1);
@@ -313,6 +315,8 @@ export class Aboard {
     const v = crew.velocity;
     // Straight out, by its middle: what stands beside the hatchway must not hold you in it.
     const to = this.tmp.fromArray(h.at).sub(crew.position).multiplyScalar(1.5);
+    // (His eyes just under the frame, where his hand is: hands/legacy.ts.)
+    if (h.axis !== "y") to.y += (h.half - 0.5) * 1.5;
     to[h.axis] = (this.sides.get(h.id) ?? 1) * 0.7;
     v.addScaledVector(to.sub(v), Math.min(1, dt * 4));
   }

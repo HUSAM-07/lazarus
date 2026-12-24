@@ -9,7 +9,7 @@ import type { CellId } from "../layout";
 import { air, HOPS } from "./air";
 import { propFiles, type PropFiles } from "./asset";
 import { extent, type Home, homePose, homes, PROPS, wallQuat } from "./defs";
-import { propMaterial } from "./material";
+import { propMaterial, type PropUniforms } from "./material";
 import { Notes } from "./notes";
 
 /**
@@ -182,7 +182,7 @@ function tick(dt: number, t: number, items: Item[], interior: Interior, walls: W
     if (it.home !== home) (it.home += Math.sign(home - it.home) * Math.min(Math.abs(home - it.home), dt * 9)), (walls.moved = true);
     if (!m || !node.visible) continue;
     const own = m.material.own;
-    if (it.end) swing(it, own.pSwing.value, dt, t);
+    if (it.end) swing(it, own, dt, t);
     if (it.name === "bubble") {
       // It rings like a slow bell when it is knocked, and never quite stops.
       const k = Math.min(p.spin.length() * 0.03 + p.velocity.length() * 0.15 + 0.022, 0.09), a = Math.sin(t * 7.1) * k, b = Math.sin(t * 5.3 + 1) * k;
@@ -212,20 +212,29 @@ function show(items: Item[], notes: Notes, interior: Interior, here: CellId | nu
   if (notes.mesh) notes.mesh.visible = seen(homes.pad.cell);
 }
 
-/** A strap's end is a small weight on a soft spring: it lags when the thing is moved, swings past, and settles. */
-function swing(it: Item, out: Vector3, dt: number, t: number) {
-  const p = it.prop, still = p.state === "stowed";
+/** How a loose end hangs on: its spring and the air's drag (1/s², 1/s), how far it goes (m), and how much it stirs by itself. */
+const STRAP = { pull: 46, drag: 3.2, far: 0.05, stir: 0.004 }, CLOTH = { pull: 7, drag: 2.2, far: 0.24, stir: 0.022 };
+
+/** A strap's end is a small weight on a soft spring: it lags when the thing is moved, swings past, and settles. Cloth trails. */
+function swing(it: Item, own: PropUniforms, dt: number, t: number) {
+  const p = it.prop, still = p.state === "stowed", cloth = it.name === "towel", { pull, drag, far, stir } = cloth ? CLOTH : STRAP, out = own.pSwing.value;
   if (still && it.settled) return;
-  const rest = P.copy(it.end!).applyQuaternion(p.quaternion).add(p.position);
-  if (it.at.distanceToSquared(rest) > 0.09) it.at.copy(rest), it.v.set(0, 0, 0);
+  const rest = P.copy(it.end!).applyQuaternion(p.quaternion).add(p.position), lost = far + 0.25;
+  if (it.at.distanceToSquared(rest) > lost * lost) it.at.copy(rest), it.v.set(0, 0, 0);
   // Weightless, nothing pulls it straight: the spring is the webbing's own.
-  for (let i = 0, s = dt / 2; i < 2; i++) it.v.addScaledVector(D.subVectors(rest, it.at), 46 * s).multiplyScalar(Math.exp(-3.2 * s)), it.at.addScaledVector(it.v, s);
+  for (let i = 0, s = dt / 2; i < 2; i++) it.v.addScaledVector(D.subVectors(rest, it.at), pull * s).multiplyScalar(Math.exp(-drag * s)), it.at.addScaledVector(it.v, s);
   D.subVectors(it.at, rest);
-  if (!still) D.add(S.set(Math.sin(t * 0.7 + it.phase), Math.sin(t * 0.53 + it.phase * 2), Math.sin(t * 0.61 + it.phase * 3)).multiplyScalar(0.004));
+  if (!still) D.add(S.set(Math.sin(t * 0.7 + it.phase), Math.sin(t * 0.53 + it.phase * 2), Math.sin(t * 0.61 + it.phase * 3)).multiplyScalar(stir));
   const l = D.length();
-  if (l > 0.05) D.multiplyScalar(0.05 / l), it.at.copy(rest).add(D);
+  if (l > far) D.multiplyScalar(far / l), it.at.copy(rest).add(D);
   it.settled = still && l < 0.0005 && it.v.lengthSq() < 1e-6;
   out.copy(D).applyQuaternion(Q.copy(p.quaternion).invert());
+  if (!cloth) return;
+  // It does not stretch: its hem goes round the hand that holds it. The middle comes after the hem's own movement: an S.
+  const tail = S.copy(it.end!).sub(D.fromArray(p.def.grips[0].at)), long = tail.length();
+  out.add(tail).setLength(long).sub(tail);
+  own.pTail.value.copy(tail).divideScalar(long * long);
+  own.pBend.value.lerp(D.copy(it.v).applyQuaternion(Q).multiplyScalar(-0.09).clampLength(0, 0.05), Math.min(1, dt * 5));
 }
 
 /** What holds things to the walls, and the soft shade under them: one instanced mesh a kind. */

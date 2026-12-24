@@ -4,6 +4,7 @@ import { effort, REACH } from "./arm";
 import type { Body } from "./body";
 import { type Anchor, aimThumb, close, type Field, FLOATING, mixPose, pad, PALM, type Pose, PRESS, pose, shapeFor, wristFor } from "./model";
 import { Loose, type Pusher, type Room } from "./physics";
+import { sheetOfWriting } from "./script";
 
 /**
  * What the two hands do, a frame at a time.
@@ -116,6 +117,8 @@ const wander = (t: number, k: number) => Math.sin(t * 0.61 + k) * 0.5 + Math.sin
 const NEAR = REACH - 0.035;
 /** Where a carried camera's grip is, from the eye (right hand; m). */
 const CARRY_LOW = new Vector3(0.2, -0.3, -0.36);
+/** How far his shoulders are under a hatch's frame when a hand goes up to it (m): his eyes are then just below it. */
+const UNDER = 0.25;
 /** Ways a hand may come at a grip, round its axis (rad). */
 const LEANS: Record<HandShape, number[]> = { wrap: [0, 0.7, -0.7, 1.35, -1.35], clamp: [0, 0.45, -0.45, 0.9, -0.9], pinch: [0, 0.5, -0.5, 1, -1], pen: [0, 0.5, -0.5, 1, -1], turn: [0, 0.35, -0.35], press: [0, 0.4, -0.4, 0.8, -0.8], flat: [0, 0.4, -0.4] };
 const EXTRA: Record<HandShape, number> = { wrap: 0, flat: 0.02, clamp: 0.05, turn: 0.08, pinch: 0.1, pen: 0.1, press: 0.11 };
@@ -128,6 +131,10 @@ export class Hands {
   readonly R = new Hand("R");
   readonly loose: Loose | null;
   focus: Focus = null;
+  /** Doors on their way without a hand. */
+  private adrift: Script[] = [];
+  /** Which pad he wrote on last, how far he got, and when. */
+  private wrote = { on: "", n: 0, at: -99 };
   /** Drift this way to get within reach of what F was pressed on (m/s, station frame), or null. crew.ts adds it while the keys are idle. */
   approach: Vector3 | null = null;
   /** A reason the last F did nothing, for the prompt. */
@@ -197,6 +204,7 @@ export class Hands {
       }
     }
     for (const h of [this.R, this.L]) this.move(h, dt);
+    if (this.adrift.length) this.adrift = this.adrift.filter((s) => !s.next(dt).done);
     body.finish();
     this.shade();
     // Loose things: the body and both hands shove them aside.
@@ -392,10 +400,17 @@ export class Hands {
     return { grasp: { shape, radius, open: sh.open, shut: sh.shut, active: sh.active, anchor: a, turn, lean }, cost: best };
   }
   /** Close this hand's fingers (from where its wrist is asked to be) on whatever `dist` describes (station frame). */
-  private closeOn(h: Hand, g: Grasp, dist: (p: Vector3) => number, loose = 0) {
+  private closeOn(h: Hand, g: Grasp, dist: (p: Vector3) => number, loose = 0, thumb?: { at: Vector3; facing: Vector3 }) {
     const m = h.s, pos = h.pos, quat = h.quat, w = new Vector3();
     const field: Field = (p) => dist(w.set(p.x * m, p.y, p.z).applyQuaternion(quat).add(pos));
-    if (g.shape === "clamp" || g.shape === "pinch" || g.shape === "pen") {
+    if (thumb) {
+      // It has a place of its own: laid there, not closed.
+      const back = Q1.copy(quat).invert();
+      V1.copy(thumb.at).sub(pos).applyQuaternion(back), (V1.x *= m);
+      V2.copy(thumb.facing).applyQuaternion(back), (V2.x *= m);
+      aimThumb(V1, V2, g.shut, g.shut, field);
+      g.active &= 30;
+    } else if (g.shape === "clamp" || g.shape === "pinch" || g.shape === "pen") {
       // Fingers first; the thumb is then sent to meet them through the thing, and stops on it.
       close(g.open, g.shut, field, TMP, PRESS, g.active & 30);
       const n = g.shape === "clamp" ? 2 : 1;
@@ -406,6 +421,13 @@ export class Hands {
     close(g.open, g.shut, field, TMP, PRESS, g.active);
     for (let i = 0; i < 25; i++) h.want[i] = g.active & (1 << Math.floor(i / 5)) ? TMP[i] + (g.open[i] - TMP[i]) * loose : g.shut[i];
     h.rate = 30;
+  }
+  /** A palm on a flat place: its fingers lie on it, not a little in it, and the thumb beside them. */
+  private flatten(g: Grasp) {
+    const a = g.anchor, on: Field = (p) => V5.subVectors(p, a.at).dot(a.out);
+    aimThumb(V1.set(a.at.x, -0.09, -0.075), V2.copy(a.out).negate(), g.open, g.open, on);
+    close(g.open, g.shut, on, TMP, PRESS, g.active);
+    g.open.set(TMP);
   }
   private railField(hold: Handhold) {
     const a = new Vector3().fromArray(hold.a), b = new Vector3().fromArray(hold.b), ab = new Vector3().subVectors(b, a), l2 = ab.lengthSq(), out = new Vector3().fromArray(hold.out), d = new Vector3();
@@ -497,9 +519,11 @@ export class Hands {
     this.still = speed < 0.06 && !st.moving ? this.still + dt : 0;
     if ((this.think -= dt) > 0) return;
     this.think = 0.05;
-    const L = this.L, R = this.R;
+    const L = this.L, R = this.R, p = this.pending;
+    // On the way to something, the hand that will take it goes on no other errand.
+    const kept = p && this.handFor(p.control ? p.control.carry(V4.fromArray(p.control.def.grip.at)) : p.prop!.position);
     for (const h of [R, L]) {
-      if (h.busy || h.prop || h.rail || h.idle < 0.22) continue;
+      if (h.busy || h.prop || h.rail || h === kept || h.idle < 0.22) continue;
       const o = this.other(h);
       // One hand travels at a time; and the next hold is taken as the last one comes abreast.
       if (o.busy && !o.prop) continue;
@@ -684,6 +708,7 @@ export class Hands {
     const d = c.def, grip = d.grip, shape = grip.shape, radius = grip.radius ?? 0.017, things = this.things, root = things.root;
     const at = c.carry(new Vector3().fromArray(grip.at)), out = c.turn(new Vector3().fromArray(grip.out)), axis = grip.axis ? c.turn(new Vector3().fromArray(grip.axis)) : null;
     const { grasp: g } = this.resolve(h, shape, radius, at, out, axis, grip.flip);
+    if (shape === "flat") this.flatten(g);
     let heldAt = c.value;
     const goal = (p: Vector3, q: Quaternion) => this.controlPose(h, c, g, p, q, heldAt);
     c.held = h.side;
@@ -700,18 +725,23 @@ export class Hands {
       this.closeOn(h, g, this.controlField(c, shape, radius));
       yield* this.stay(h, goal, 0.13);
     }
-    const drive = function* (this: Hands, to: number, time: number, tell: boolean): Script {
+    const told = (to: number) => (d.onChange?.(to, c), things.emit({ type: "control", control: c, value: to }));
+    const drive = function* (this: Hands, to: number, time: number, tell: boolean): Generator<void, boolean, number> {
       const from = c.value;
       for (let t = 0; t < time; ) {
         t += yield;
         c.set(from + (to - from) * smooth(t / time), root, false);
         goal(h.pos, h.quat);
+        if (this.body.shoulder(h.side, V5).distanceTo(h.pos) <= REACH + 0.02) continue;
+        if (d.kind !== "door" && d.kind !== "drawer") break;
         // A door swung out of reach is let go; it goes on by itself.
-        if (this.body.shoulder(h.side, V5).distanceTo(h.pos) > REACH + 0.02) break;
+        this.adrift.push((function* (): Script { while (t < time) (t += yield), c.set(from + (to - from) * smooth(t / time), root, false); (c.held = null), told(to); })());
+        return false;
       }
       const moved = c.value !== from;
       c.set(to, root, false);
-      if (tell && moved) d.onChange?.(to, c), things.emit({ type: "control", control: c, value: to });
+      if (tell && moved) told(to);
+      return true;
     }.bind(this);
     const time = TRAVEL[d.kind] ?? 0.3;
     if (d.spring !== undefined) {
@@ -723,7 +753,7 @@ export class Hands {
       yield* this.stay(h, goal, 0.06);
       yield* drive(d.spring, time * 1.2, false);
     } else if (d.detents) {
-      yield* drive(c.nextDetent(), time, true);
+      if (!(yield* drive(c.nextDetent(), time, true))) return mixPose(h.want, g.open, 0.7, h.want), (h.rate = 20), this.free(h, c.turn(out.fromArray(grip.out)));
       yield* this.stay(h, goal, 0.08);
     } else {
       // The hand stays while F is held; Q and E move it. A knob is turned a wrist's worth at a time.
@@ -763,7 +793,7 @@ export class Hands {
   // ------------------------------------------------------------------ props
 
   private *take(h: Hand, p: Prop): Script {
-    const d = p.grip(), radius = d.radius ?? 0.017;
+    const d = p.grip(h.side), radius = d.radius ?? 0.017;
     if (d.hand && d.hand !== h.side && !this.other(h).prop && !this.other(h).busy) return void (this.other(h).script = this.take(this.other(h), p));
     const at = new Vector3().fromArray(d.at).applyQuaternion(p.quaternion).add(p.position), out = new Vector3().fromArray(d.out).applyQuaternion(p.quaternion), axis = d.axis ? new Vector3().fromArray(d.axis).applyQuaternion(p.quaternion) : null;
     const { grasp: g } = this.resolve(h, d.shape, radius, at, out, axis, d.flip, undefined, !!d.exact);
@@ -784,7 +814,7 @@ export class Hands {
     QI.copy(p.quaternion).invert();
     h.relQuat.copy(QI).multiply(h.quat);
     h.relPos.copy(h.pos).sub(p.position).applyQuaternion(QI);
-    this.closeOn(h, g, this.propField(p));
+    this.closeOn(h, g, this.propField(p), 0, d.thumb && { at: new Vector3().fromArray(d.thumb).applyQuaternion(p.quaternion).add(p.position), facing: axis!.clone().negate() });
     this.attitudes(h);
     yield* this.stay(h, null, 0.14);
     this.things.emit({ type: was === "stowed" ? "take" : "pass", prop: p });
@@ -855,7 +885,7 @@ export class Hands {
     this.things.emit({ type: "stow", prop: p });
     mixPose(h.want, g.open, 0.8, h.want);
     yield* this.stay(h, goal, 0.12);
-    this.free(h, V1.fromArray(p.grip().out).applyQuaternion(q));
+    this.free(h, V1.fromArray(p.grip(h.side).out).applyQuaternion(q));
   }
   /** Open the hand: the thing stays where it is, with the hand's own motion. */
   drop(h: Hand, extra?: Vector3) {
@@ -1019,13 +1049,17 @@ export class Hands {
       }
     const rp0 = h.relPos.clone(), rq0 = h.relQuat.clone();
     let shift = to.g ? 0 : 1;
-    let x = 0.08 * w, line = 0, tau = 0, down = false;
+    // He goes on where he left off, for as long as that sheet is up (props/notes.ts, TORN).
+    const way = sheetOfWriting(w, hgt), start = this.t - this.wrote.at < 20 && this.wrote.on === d.id ? this.wrote.n : 0;
+    let n = start, gone = 0, left = 0;
     const goal = (pos: Vector3, quat: Quaternion) => {
-      // Joined-up loops along a line, a gap between words, then the next line.
-      const word = Math.sin(tau * 1.9) > -0.82, y = (line + 0.5) * 0.016 - hgt * 0.4 + (word ? 0.0032 * Math.sin(tau * 19) : 0), xx = x + (word ? 0.0024 * Math.cos(tau * 19) : 0);
-      down = word;
-      pt.copy(mid).addScaledVector(ax, xx - w / 2).addScaledVector(dn, y).addScaledVector(out, word ? 0.0005 : 0.004);
-      d.onStroke?.(xx / w, 0.5 + y / hgt, word, c);
+      // (Each step of it is told, not only where a frame happens to catch the pen: letters are small.)
+      for (; gone > 0; gone--) {
+        const s = way[(n = (n + 1) % way.length)];
+        d.onStroke?.(s.x / w, s.y / hgt, s.down, c);
+      }
+      const { x, y, down } = way[n];
+      pt.copy(mid).addScaledVector(ax, x - w / 2).addScaledVector(dn, y - hgt / 2).addScaledVector(out, down ? 0.0005 : 0.002);
       if (shift < 1) {
         // Fingers walk along the shaft: the pen slides into the new hold over a third of a second.
         shift = Math.min(1, shift + 1 / 40);
@@ -1049,14 +1083,14 @@ export class Hands {
     for (let t = 0; this.triggerHeld || t < 0.4; ) {
       const dt: number = yield;
       t += dt;
-      tau += dt;
-      x += dt * 0.021;
-      if (x > 0.92 * w) (x = 0.08 * w), (line = (line + 1) % Math.max(1, Math.floor((hgt * 0.8) / 0.016)));
+      // A steady pace, unhurried: 4 cm of line a second.
+      gone = Math.min(120, Math.round((left += dt * 330)));
+      left -= gone;
       goal(h.pos, h.quat);
       if (this.body.shoulder(h.side, V5).distanceTo(h.pos) > REACH) break;
     }
-    void down;
-    d.onStroke?.(x / w, 0.5, false, c);
+    this.wrote = { on: d.id, n, at: this.t };
+    d.onStroke?.(way[n].x / w, way[n].y / hgt, false, c);
     p.on = false;
     p.def.onUse?.(false, p);
     this.things.emit({ type: "use", prop: p, on: false, control: c });
@@ -1133,6 +1167,12 @@ export class Hands {
     }
   }
 
+  /** For crew.ts: the door, drawer or switch he is on his way to or has a hand on; null: none. Hatches have a way of their own. */
+  reaching(out: Vector3): Vector3 | null {
+    const c = this.pending ? this.pending.control : this.things.controls.find((o) => o.held);
+    return c && c.def.kind !== "latch" ? c.carry(out.fromArray(c.def.grip.at)) : null;
+  }
+
   /** Per frame, for crew.ts: where to drift for an F that was out of reach. Starts the action on arrival. */
   pull(out: Vector3): boolean {
     const p = this.pending;
@@ -1141,14 +1181,19 @@ export class Hands {
     const at = p.control ? p.control.carry(V4.fromArray(p.control.def.grip.at)) : p.prop!.position, from = this.body.shoulder("R", V5).add(this.body.shoulder("L", V3)).multiplyScalar(0.5), d = from.distanceTo(at);
     // As near as it gets (a shut door holds you off its own frame), but within a straight arm for one hand: that will do.
     // A hatch must always open again: one in the floor is further down than an upright body can reach, so the hand goes as far as it can.
-    const arm = p.t > 0.3 ? REACH + (p.control?.def.kind === "latch" && p.control.def.grip.shape === "flat" ? 0.2 : 0) : NEAR, h = p.t > 0.3 && this.handFor(at);
+    const arm = p.t > 0.3 ? REACH + (p.control?.def.kind === "latch" && p.control.def.grip.shape === "flat" ? 0.2 : 0) : NEAR;
+    // A frame overhead is taken as soon as an arm gets there: nearer, it would be above him and out of his sight.
+    const frame = p.control?.def.kind === "latch" && p.control.def.grip.out[1] < -0.5;
+    const h = (p.t > 0.3 || frame) && this.handFor(at);
     if (d < NEAR - 0.06 || (h && this.reaches(h, at, p, arm))) {
       this.pending = null;
       this.use(p.control ? { control: p.control } : { prop: p.prop! }, arm);
       return false;
     }
     if (d < p.d - 0.02) (p.d = d), (p.t = 0);
-    out.subVectors(at, from).multiplyScalar(Math.min(0.9, 0.25 + (d - NEAR + 0.06) * 1.6) / d);
+    out.subVectors(at, from);
+    if (frame) out.y -= UNDER;
+    out.multiplyScalar(Math.min(0.9, 0.25 + (d - NEAR + 0.06) * 1.6) / d);
     this.approach = this.go.copy(out);
     return true;
   }

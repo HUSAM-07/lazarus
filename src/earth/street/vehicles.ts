@@ -20,6 +20,15 @@ const MARKS: readonly (readonly number[])[] = [
 const LAYOUT = { aPos: 4, aSet: 4 };
 /** What is on number plates: no I and no O, as they look like 1 and 0. */
 const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+const fract = (v: number) => v - Math.floor(v);
+/** The colour `coat` and the taxis below give a vehicle, for whoever only mirrors it. */
+export function coatOf(model: number, seed: number, cab: boolean): readonly [number, number, number] {
+  if (cab) return [0.83, 0.42, 0.008];
+  const s = seed * 0.996 + 0.002, k = fract(s * 17.31), j = 0.8 + 0.4 * fract(s * 91.7);
+  if (model > 1.5 && model < 4 && fract(s * 7.7) < 0.75) return [0.62, 0.62, 0.6];
+  const c = k < 0.24 ? [0.62, 0.62, 0.6] : k < 0.48 ? [0.012, 0.012, 0.014] : k < 0.64 ? [0.07, 0.075, 0.08] : k < 0.79 ? [0.32, 0.33, 0.34] : k < 0.88 ? [0.02, 0.05, 0.15] : k < 0.95 ? [0.24, 0.015, 0.015] : [0.1, 0.11, 0.07];
+  return [c[0] * j, c[1] * j, c[2] * j];
+}
 /** Up to these distances (m, for a 50° lens): the good body, the plain one; beyond, a box with a cabin. */
 export const VEHICLE_LOD = [48, 200] as const;
 /** The level next to the camera reaches this far (m), and less when more than `most` are nearer; it dissolves over the last metre: over more, a parked car beside a standing camera would stay speckled. */

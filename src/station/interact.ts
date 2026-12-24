@@ -48,6 +48,8 @@ export interface GripDef {
   hand?: Side;
   /** The hand may also come turned half round `out` (a plain bar: true by default for wrap, clamp and turn). */
   flip?: boolean;
+  /** A clamp's thumb goes here (on the surface), not through the thing to meet the fingers: on the margin of a page. */
+  thumb?: V3;
   /** Held exactly as given, never leaned round its axis to suit the arm (a camera's grip: the hand belongs one way on it). */
   exact?: boolean;
 }
@@ -137,7 +139,7 @@ export interface PropDef {
   /** kg. */
   mass: number;
   solid: readonly Solid[];
-  /** First: how it is carried. Others by name; "use" is taken while it is used, if there is one. */
+  /** First: how it is carried (one for each `hand`, if they differ). Others by name; "use" is taken while it is used, if there is one. */
   grips: readonly GripDef[];
   /** Where it lives: the prop frame's pose in the station, and what holds it there. Without: it starts loose at the node's pose. */
   home?: { at: V3; quat?: readonly [number, number, number, number]; kind: "velcro" | "clip" | "bag" | "strap" };
@@ -263,8 +265,9 @@ export class Prop {
     this.reach = r || 0.05;
   }
 
-  grip(name?: string) {
-    return (name && this.def.grips.find((g) => g.name === name)) || this.def.grips[0];
+  /** How it is carried: by the grip meant for that hand (the one it is in), if there is one. */
+  grip(hand: Side | null = this.hand) {
+    return this.def.grips.find((g) => g.hand && g.hand === hand) ?? this.def.grips[0];
   }
   /** Put the mesh where the prop is. */
   sync() {

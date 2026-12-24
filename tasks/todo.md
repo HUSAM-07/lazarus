@@ -516,7 +516,19 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - Station: M-09 passes 10 of 10; every loose thing can be reached and taken; 14–15 ms a frame; let in 13.5 s after docking.
 - Shipped in two phases: first the full-sharpness Earth, then everything else. The live check found that the menu screens
   never scrolled: on a laptop window M-05's Launch button and M-10's card were cut off. Fixed in phase two.
-- Open, city: floating awning near (2100, −340); a tree in Fifth Avenue near 59th; some blank Times Square walls; nine closed
-  crossings still painted; Broadway bridge mouth has no light; car mirrors show no traffic.
-- Open, station: the hand on a hatch frame looks unsupported when backing out; cupboards not tried with F; a few stretched facets
-  in baked rooms; streaks on Destiny's freezer door; fingers over the page of the tablet and cue book; stiff towel.
+- Open, city: none of the listed flaws (see v1.2.1).
+- Open, station: see v1.2.1.
+
+# v1.2.1: the small flaws
+
+- [x] Awnings covered the shops' names: now end below the board. (The "floating" one was a camera standing inside a building.)
+- [x] Trees in Fifth Avenue, Eighth Avenue, 59th and 110th Street: 81 → 0. The coarse forest map reached across Central Park's wall.
+- [x] Times Square: a screen that doesn't fit whole is tried again as smaller ones side by side.
+- [x] Nine closed crossings: no bars painted, signal heads always show the hand.
+- [x] Five bridge mouths without a light: a YIELD sign. Cause of the half-working light: `Signals.has(-1)` was true.
+- [x] Car mirrors show the ten nearest vehicles behind.
+- [x] Station: hand on the hatch frame, tablet, cue book, pouches held by the edge, towel, handwriting.
+- [x] Station cupboards: he bends to the low ones, 350 of 368 doors work (252 before), 15 can't be worked from anywhere (113 before).
+- [ ] Left: those 15 doors; streaks and covered lettering on Destiny's freezer (needs lab and jpm baked again); stretched
+      facets and rubbed edges not looked at.
+- [x] Tests, commit, deploy, live check, clean up.

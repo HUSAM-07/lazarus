@@ -121,4 +121,4 @@ R back on the road · G in and out · mouse looks round. On foot Shift runs at 6
 - The drive from the hangar to Times Square among 9,000 vehicles: 9 min 24 s, 6 stops (83 s standing), 4 touches with other cars (three at
   4 km/h or less, one at 23), nothing else hit, no recovery. With the street module off: 6 min 3 s, none of either (`__car.steer` in the lab,
   100 km/h on the expressway, 50 in the streets, red lights ignored). `tele.knocks`, `hardest` and `struck` count what was hit.
-- The mirrors show road, sky and the nearest buildings as plain boxes, not traffic, people or the hangar's furniture. 0 to 100 km/h is 3.5 s, a little quicker than the 3.8 s asked for.
+- The mirrors show road, sky, the nearest buildings and the ten nearest vehicles behind as plain shapes, not people, bicycles or the hangar's furniture. A parked car's colour in them is a guess. 0 to 100 km/h is 3.5 s, a little quicker than the 3.8 s asked for.

@@ -59,10 +59,11 @@ export const enum F {
   Planter = 19,
   Rack = 20,
   Parked = 21,
+  Yield = 22,
 }
 
 const YELLOW: RGB = [0.72, 0.4, 0.01], GALV: RGB = [0.34, 0.35, 0.36], BLACK: RGB = [0.018, 0.019, 0.02], GREEN: RGB = [0.012, 0.07, 0.04], STEEL: RGB = [0.45, 0.46, 0.47];
-const WORDS = ["NEWS", "SUBWAY", "HOT DOGS", "PRETZELS", "MAIL", "BUS", "THE LAZARUS", "TRANQUILITY BASE", "HARBOR STATION", "HALAL FOOD", "COFFEE", "DAILY ORBIT"];
+const WORDS = ["NEWS", "SUBWAY", "HOT DOGS", "PRETZELS", "MAIL", "BUS", "THE LAZARUS", "TRANQUILITY BASE", "HARBOR STATION", "HALAL FOOD", "COFFEE", "DAILY ORBIT", "YIELD"];
 
 /** A three-lamp head whose lenses face −x, its middle at (x, y, z). */
 function head(s: Shape, x: number, y: number, z: number, fine: boolean) {
@@ -124,6 +125,23 @@ function sign(): Shape {
   const s = new Shape();
   s.as(S.Metal, GALV).bar([0, 0, 0], [0, 3.4, 0], 0.035, 0.035, 5, true);
   blades(s, 3.05);
+  return s;
+}
+/** Give way: a red triangle on its point with a white middle, for drivers going +x. */
+function giveWay(): Shape {
+  const s = new Shape(), y = 2.45, tri = (x: number, r: number) => {
+    // About its own middle, a third of the way down from the top edge.
+    const o = [[r / 2, -r * 0.866], [-r, 0], [r / 2, r * 0.866]].map(([v, z]) => s.v([x, y + v, z], [-1, 0, 0], 0, 0));
+    s.idx.push(o[0], o[1], o[2]);
+  };
+  s.as(S.Metal, GALV).bar([0, 0, 0], [0, 2.8, 0], 0.035, 0.035, 5, true);
+  s.as(S.Plain, [0.62, 0.02, 0.025]);
+  tri(-0.045, 0.6);
+  s.as(S.Plain, [0.72, 0.72, 0.7]);
+  tri(-0.05, 0.33);
+  s.as(S.Print, [12 / 255, 1, 0.35]).quad([-0.055, y + 0.185, -0.23], [-0.055, y + 0.185, 0.23], [-0.055, y + 0.277, 0.23], [-0.055, y + 0.277, -0.23]);
+  s.as(S.Metal, GALV);
+  tri(-0.04, 0.6);
   return s;
 }
 /** Cobra-head lamp: 9 m, arm over the road (−z). */
@@ -376,6 +394,7 @@ export function kinds(parked: Kind["draw"]): Kind[] {
     one("shelter", shelter(), 240, 24, [2.3, 0.65, 2.6]), one("stack", stack(), 420, 16, [0.4, 0.4, 3]), one("bench", bench(), 140, 160, [0.95, 0.3, 0.88]), one("kiosk", kiosk(), 260, 40, [0.45, 0.14, 2.9]),
     one("shed", shed(), 380, 120), one("flag", flag(), 320, 60), one("tables", tables(), 120, 120, [0.4, 0.4, 0.74]), one("planter", planter(), 160, 80, [0.6, 0.6, 0.66]), one("rack", rack(), 90, 50, [0.8, 0.2, 0.9]),
     { name: "parked", levels: [], solid: [2.4, 0.93, 1.5], draw: parked, range: 760 },
+    one("yield", giveWay(), 160, 40, [0.05, 0.05, 2.8]),
   ];
 }
 
@@ -486,12 +505,15 @@ void main() {
   if (kind == 1.0) a *= tintOf(seed);
   else if (kind == 2.0) glow = vPaint * (vUv.x == 0.5 ? 1.6 : 3.2);
   else if (kind == 3.0) {
-    float lamp = signalAt(eTime + vHow.y, vHow.z).x, me = vUv.x;
+    float lamp = signalAt(eTime + vHow.y, mod(vHow.z, 2.0)).x, me = vUv.x;
     vec3 c = me < 0.5 ? vec3(0.05, 1.0, 0.45) : me < 1.5 ? vec3(1.0, 0.5, 0.02) : vec3(1.0, 0.04, 0.02);
     a = c * 0.03;
     glow = abs(lamp - me) < 0.5 ? c * mix(5.5, 3.0, vUv.y) : vec3(0.0);
   } else if (kind == 4.0) {
-    float phase = vPaint.r < 0.5 ? vHow.z : 1.0 - vHow.z, w = signalAt(eTime + vHow.y, phase).y;
+    // Over this road, or over the other one; 2 and 4 on top of the phase: a crossing nobody may use, always the hand.
+    bool first = vPaint.r < 0.5;
+    float own = mod(vHow.z, 2.0), phase = first ? own : 1.0 - own, barred = first ? mod(floor(vHow.z * 0.5), 2.0) : floor(vHow.z * 0.25);
+    float w = barred > 0.5 ? 0.0 : signalAt(eTime + vHow.y, phase).y;
     a = vec3(0.01);
     float on = w > 1.5 ? step(0.5, fract(eTime * 1.0)) : 1.0;
     glow = w > 0.5 && w < 1.5 ? vec3(2.6, 2.7, 2.8) * stamp(uWord[0], vUv) : vec3(3.4, 0.95, 0.04) * on * stamp(uWord[1], vUv);

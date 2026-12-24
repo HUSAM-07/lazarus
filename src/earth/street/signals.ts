@@ -90,10 +90,14 @@ export class Signals {
   }
 
   has(node: number) {
-    return node < this.offset.length && !Number.isNaN(this.offset[node]);
+    return this.offset[node] >= 0; // NaN: no light there; undefined: no junction
   }
   phaseOf(chain: number, node: number) {
     return this.phase[chain * 2 + (this.plan.chains[chain].a === node ? 0 : 1)];
+  }
+  /** 1 if nobody may walk across this chain at this junction. */
+  shutAt(chain: number, node: number) {
+    return this.shut[chain * 2 + (this.plan.chains[chain].a === node ? 0 : 1)];
   }
   lamp(node: number, phase: number, t: number): Lamp {
     const u = ((t + this.offset[node]) % CYCLE) - GREEN[phase][0], g = GREEN[phase][1] - GREEN[phase][0];

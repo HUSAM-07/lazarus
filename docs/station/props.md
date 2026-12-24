@@ -32,7 +32,7 @@ grew or moved on the sheet needs `shape` again.
   label is on. Film (pouches, bags) is in the same mesh after everything solid, blended.
 - **Solids are what fingers close on**: kept within 6 mm of what is seen near the grip. They are the physics too.
 - **Soft parts** have a softness per corner (0 rigid to 1). One spring at the loosest end lags behind the thing; corners follow
-  by their softness. Nothing hangs: there is no down.
+  by their softness. Nothing hangs: there is no down. The towel is cloth: a slower spring, a hem that keeps its length, a bow in its middle.
 - **Loose things stay about.** The physics (hands) drifts and bounces them; a stir of air of 2.2 mm/s² keeps them from falling
   asleep, and one that wanders into another module is carried back through the hatch. Thrown, it belongs where it slows down.
 - The torch sets `sTorchAt`, `sTorchDir` (kit light): walls, hands and props all see its beam.

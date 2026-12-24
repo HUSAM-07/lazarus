@@ -1,10 +1,11 @@
 import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from "three";
 import { lanesOf } from "../street/lanes";
+import { Signals } from "../street/signals";
 import { fromGrid, PARK_LAND, toGrid } from "../layout";
 import type { HeightField } from "../types";
 import type { Plan } from "./buildings";
 import { smooth, type P2 } from "./geo";
-import { Ground, Paint } from "./ground.glsl";
+import { Ground, Paint, SHUT } from "./ground.glsl";
 import { openMouths, type Ribbon } from "./roads";
 import { downtown, HALF, Road, type Block, type Chain } from "./streets";
 
@@ -129,7 +130,7 @@ export async function buildGround(plan: Plan, ribbons: Ribbon[], h: HeightField,
     for (const f of ShapeUtils.triangulateShape(poly.map((p) => new Vector2(p.x, p.z)), [])) cut(poly[f[0]], poly[f[1]], poly[f[2]], 0);
   };
 
-  const mouths = openMouths(plan, ribbons), paint = plan.chains.map(paintOf);
+  const mouths = openMouths(plan, ribbons), paint = plan.chains.map(paintOf), { shut } = new Signals(plan);
   /** Streets with a bridge coming down in their side, away from any junction: their lines stop there. */
   const beside = new Map(mouths.filter((m) => m.node < 0).map((m) => [m.chain, m]));
   /** Two avenues crossing: a yellow box keeps the middle clear. The set-back's sign says so. */
@@ -144,7 +145,8 @@ export async function buildGround(plan: Plan, ribbons: Ribbon[], h: HeightField,
     for (let e = 0; e < n; e++) {
       const p = b.outer[e], p1 = b.outer[(e + 1) % n], q = b.kerb[e], q1 = b.kerb[(e + 1) % n], { chain, s0, s1 } = b.edges[e], c = plan.chains[chain];
       const S = sheetFor(lerp(p, p1, 0.5)), l = Math.abs(s1 - s0) || 1, dx = (p1.x - p.x) / l, dz = (p1.z - p.z) / l, dir = s1 > s0 ? 1 : -1;
-      const kind = [Ground.Road, c.setA * (boxed[c.a] ? -1 : 1), c.setB * (boxed[c.b] ? -1 : 1), paint[chain]], m = Math.max(1, Math.ceil(l / DRAPE));
+      const back = (set: number, node: number, end: 0 | 1) => (set + (shut[chain * 2 + end] ? SHUT : 0)) * (boxed[node] ? -1 : 1);
+      const kind = [Ground.Road, back(c.setA, c.a, 0), back(c.setB, c.b, 1), paint[chain]], m = Math.max(1, Math.ceil(l / DRAPE));
       // The block lies on the left of its own outline: going a → b, this half is the left one (negative).
       const put = (v: P2) => at(S, v, ROAD_Y, [-dir * Math.abs((v.x - p.x) * dz - (v.z - p.z) * dx), s0 + dir * ((v.x - p.x) * dx + (v.z - p.z) * dz), c.length, HALF[c.road]], kind);
       const open = beside.get(chain), cuts = Array.from({ length: m + 1 }, (_, k) => k / m);

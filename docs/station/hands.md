@@ -112,8 +112,14 @@ with the camera in the Cupola (carried, then raised to the eye).
 - **Close presses**: a key nearer than 45 cm to the eye is pressed from further round (leans up to 1.15 rad),
   and the choice of approach also counts how near the wrist comes to the eye and to the line of sight, and
   whether it is above the key or towards the middle of the view (`resolve`, `close`). The body is not moved.
-- **Hatch**: the hand goes flat on the frame, up at the side, and stays there as you are backed out of the
-  hatchway (you push off from it) until the arm has run out.
+- **Hatch**: the hand lies flat on the frame's inner face (`flatten`; on the sloped edge of the one in the deck, to the
+  Cupola) and stays there as you are backed out of the hatchway, your eyes just under the frame, until the arm has run out.
+- **Pages and screens** (tablet, cue book, meters, food pouches) are held by the edge: fingers behind, the thumb laid at a
+  place of its own on the margin (`GripDef.thumb`).
+- **Bending** (`Crew.stoop`, `Hands.reaching`): upright, his shoulders stop 67 cm above the deck and an arm reaches 65. While
+  he works something low his eyes come down by up to 26 cm.
+- **Doors that swing out of reach** are let go and finish by themselves (`adrift`).
+- **Writing** (`hands/script.ts`): joined-up words along the pad's lines, begun where he left off.
 
 ## Falls short
 
@@ -134,4 +140,6 @@ with the camera in the Cupola (carried, then raised to the eye).
   its skin, its pad's middle up to 2 mm off (it is at the end of its reach); round a knob the fingers stand side
   by side and touch with the side of the pad (middle within 5 mm).
 - Tendons and veins do not rise with the grip; there is no forearm hair; a crank is turned from the wrist.
+- **15 of the 368 doors and drawers can't be worked from anywhere** (7 in Zvezda, 5 in Zarya, the lids in the crew quarters,
+  one in the airlock) and three only from some places. Most open but can't be shut again. Counted without a browser.
 - Screens (PCS, RPCM) open at the touch and are then worked with the mouse as before: no fingers on those keys.

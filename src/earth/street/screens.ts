@@ -350,15 +350,22 @@ async function hang(solids: Solids, h: HeightField, breathe: () => Promise<void>
         const side = near > 0.6 && road < 70 && !wall(fx + nx * 11, ground + 12, fz + nz * 11);
         if (!(then < road - 4 && road < 48) && !side) continue;
         const top = Math.min(b.y1 - 1.5, ground + 16 + (18 + 60 * rand()) * near + (reach < 14 && half < 14 ? 60 : 0)), left = -half + 0.7, right = half - 0.7;
-        const tile = (u0: number, u1: number, y0: number, y1: number, type: Type) => {
+        const tile = (u0: number, u1: number, y0: number, y1: number, type: Type): boolean => {
           const u = (u0 + u1) / 2, y = (y0 + y1) / 2, w = u1 - u0, hh = y1 - y0;
           // u runs along (cos turn, −sin turn).
           const cx = Math.cos(turn), cz = -Math.sin(turn);
           for (const q of [-0.45, 0, 0.45]) for (const r of [-0.45, 0.45]) {
             const px = fx + cx * (u + q * w), pz = fz + cz * (u + q * w), py = y + r * hh;
-            if (!blind && (wall(px + nx * 1.2, py, pz + nz * 1.2, 0.1) || !wall(px - nx * 0.6, py, pz - nz * 0.6))) return;
+            if (!blind && (wall(px + nx * 1.2, py, pz + nz * 1.2, 0.1) || !wall(px - nx * 0.6, py, pz - nz * 0.6))) return false;
           }
           out.push({ x: fx + cx * u + nx * 0.05, y, z: fz + cz * u + nz * 0.05, angle: turn, w, h: hh, type, first: out.length * 2 + (type === Type.Tall ? Math.floor(out.length / 3) : 0), seed: rand() });
+          return true;
+        };
+        /** Where one doesn't fit whole (the wall steps back, something stands in front), smaller ones side by side. */
+        const patch = (u0: number, u1: number, y0: number, y1: number) => {
+          if (tile(u0, u1, y0, y1, y1 - y0 > u1 - u0 ? Type.Tall : Type.Wide) || u1 - u0 < 9) return;
+          const w = (u1 - u0 - 0.7) / 2, rows = Math.max(1, Math.round((y1 - y0) / (w * 0.52))), hh = (y1 - y0 + 0.7) / rows;
+          for (let r = 0; r < rows; r++) for (const u of [u0, u1 - w]) patch(u, u + w, y0 + r * hh, y0 + (r + 1) * hh - 0.7);
         };
         // A ticker over the shops, then screens in columns, bigger ones higher up.
         let y = ground + 5.4;
@@ -371,7 +378,7 @@ async function hang(solids: Solids, h: HeightField, breathe: () => Promise<void>
           for (let v = y; v < top - 5; ) {
             const tall = w < 13 && rand() < 0.6, hh = Math.min(top - v, tall ? w * (1.6 + rand() * 0.6) : w * (0.44 + rand() * 0.14));
             if (hh < 4) break;
-            if (rand() < 0.35 + 0.6 * near) tile(a, z, v, v + hh, hh > w ? Type.Tall : Type.Wide);
+            if (rand() < 0.35 + 0.8 * near) patch(a, z, v, v + hh);
             v += hh + 0.7;
           }
         }

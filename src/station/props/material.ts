@@ -26,6 +26,8 @@ uniform mat4 sStation;
 uniform vec3 pLo;
 uniform float pStep;
 uniform vec3 pSwing; // where the loosest end is, off its rest (m, prop's frame)
+uniform vec3 pBend;  // cloth: how far its middle is out of line, and which way it hangs (per metre)
+uniform vec3 pTail;
 uniform vec3 pWave;  // water: how far it is from round, by axis (sums to 0)
 varying vec3 vP;   // in the station
 varying vec3 vN;
@@ -46,7 +48,9 @@ void main() {
   vOpen = mod(etc, 64.0) / 63.0;
   vO = o; vON = n;
   float a = soft / 255.0;
-  o += pSwing * a;
+  o += pSwing * a + pBend * (4.0 * a * (1.0 - a));
+  // (Its faces turn with it: the slope of the line above along the cloth.)
+  n = normalize(n - pTail * dot(n, pSwing + pBend * (4.0 - 8.0 * a)) * 1.5 * pow(a, 0.333));
   if (pWave != vec3(0.0)) { vec3 q = normalize(o); float f = dot(pWave, q * q); o *= 1.0 + f; n = normalize(n - 2.0 * (pWave * q - q * f)); }
   vUv = vK.z > 0.5 ? aUv / 65535.0 : aUv / 20000.0;
   mat4 own = mat4(1.0);
@@ -217,6 +221,8 @@ void main() {
 
 export interface PropUniforms extends Record<string, IUniform> {
   pSwing: { value: Vector3 };
+  pBend: { value: Vector3 };
+  pTail: { value: Vector3 };
   pWave: { value: Vector3 };
   pOn: { value: number };
   pDigits: { value: Vector4 };
@@ -224,7 +230,7 @@ export interface PropUniforms extends Record<string, IUniform> {
 }
 /** One prop's: everything but its own few numbers is shared, and all use one program. */
 export function propMaterial(detail: Texture, sheet: Texture, lo: Vector3, step: number, clear: boolean) {
-  const own: PropUniforms = { pLo: { value: lo }, pStep: { value: step }, pSwing: { value: new Vector3() }, pWave: { value: new Vector3() }, pOn: { value: 1 }, pDigits: { value: new Vector4(10, 10, 10, 10) }, pLcd: { value: new Vector4(1, 1, 4, 9) } };
+  const own: PropUniforms = { pLo: { value: lo }, pStep: { value: step }, pSwing: { value: new Vector3() }, pBend: { value: new Vector3() }, pTail: { value: new Vector3() }, pWave: { value: new Vector3() }, pOn: { value: 1 }, pDigits: { value: new Vector4(10, 10, 10, 10) }, pLcd: { value: new Vector4(1, 1, 4, 9) } };
   const m = new ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG,
     ...(clear ? { transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, premultipliedAlpha: true } : {}),

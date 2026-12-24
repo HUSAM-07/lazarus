@@ -87,6 +87,7 @@ export function createCar(deps: CarDeps) {
   let roads = new Roads(null), chart: Chart | null = null, audio: ReturnType<typeof createCarAudio> | null = null;
   // Its own radius of traffic, asked for by the body; and what a bump does to everybody.
   const traffic: Traffic | null = street ? { near: (x, z, r, out) => street.near(x, z, r, out), hit: (id) => (tele.struck++, street.hit(id, 6)) } : null;
+  model.traffic = street ?? null;
   const body = new CarBody(ground, solids, { raise: (x, z) => roads.raise(x, z), grip: (x, z) => roads.grip(x, z) }, {
     bump: (v) => {
       tele.knocks++;

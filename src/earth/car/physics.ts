@@ -19,7 +19,7 @@ const G = 9.81;
 const M = SPEC.mass, WB = SPEC.wheelbase;
 
 /** A moving vehicle to bump into (street/traffic.ts `NearCar`): nose along its own +x, turned `angle` about +y; hx half its length. */
-export interface Mover { id: number; x: number; y: number; z: number; angle: number; hx: number; hz: number; height: number; speed: number }
+export interface Mover { id: number; x: number; y: number; z: number; angle: number; hx: number; hz: number; height: number; speed: number; model?: number; cab?: boolean; seed?: number }
 export interface Traffic {
   /** Vehicles that may touch a circle; fills `out`, returns how many. */
   near(x: number, z: number, r: number, out: Mover[]): number;

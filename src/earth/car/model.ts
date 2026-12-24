@@ -9,7 +9,9 @@ import { compiled, offscreen } from "../light/gpu";
 import type { EarthCtx, SolidBox, Solids } from "../types";
 import type { CarMesh } from "./build";
 import type { Part } from "./bag";
-import { BODY_FRAGMENT, BOXES, GLASS_FRAGMENT, GROUND_FRAGMENT, MIRROR_GLSL, OUTDOORS_GLSL, VERTEX } from "./paint.glsl";
+import { BODY_FRAGMENT, BOXES, CARS, GLASS_FRAGMENT, GROUND_FRAGMENT, MIRROR_GLSL, OUTDOORS_GLSL, VERTEX } from "./paint.glsl";
+import type { Mover } from "./physics";
+import { coatOf } from "../street/vehicles";
 import { SEAT, SPEC } from "./spec";
 
 /** Where the driver's door turns: on the front edge of its opening. */
@@ -93,6 +95,7 @@ export class CarModel {
     this.shared = {
       ...earthUniforms, ...indoorUniforms,
       uBoxA: { value: Array.from({ length: BOXES }, () => new Vector4()) }, uBoxB: { value: Array.from({ length: BOXES }, () => new Vector4(1, 0, 0, 0)) }, uBoxes: { value: 0 },
+      uCarA: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarB: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarC: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCars: { value: 0 },
       uOrigin: { value: new Vector3() }, uNose: { value: new Vector2(0, -1) }, uRoad: { value: new Vector3(0.07, 0.07, 0.068) }, uRoadY: { value: 0 }, uSpin: { value: 0 }, uAjar: { value: 0 },
       uSelf: { value: d }, uSelfAt: { value: new Matrix4() }, uLamps: { value: new Vector4() }, uTurn: { value: new Vector4() }, uScreen: { value: screen }, uNoise: { value: grain() }, uFade: { value: 1 },
     };
@@ -248,6 +251,9 @@ export class CarModel {
     (u.uTurn.value as Vector4).set(p.left, p.right, p.tail, p.dash);
     if (near < 250) this.surroundings();
     else u.uBoxes.value = 0;
+    // The mirrors are a hand wide: from further off nobody can tell.
+    if (near < 12) this.followers();
+    else u.uCars.value = 0;
     if (near < 120) this.sunMap(near);
   }
 
@@ -259,8 +265,10 @@ export class CarModel {
       const n = this.solids.query(o.x, o.z, 75, this.boxes);
       let kept = 0;
       score.fill(0);
+      this.standing = 0;
       for (let i = 0; i < n; i++) {
         const b = this.boxes[i], h = b.y1 - o.y;
+        if (isParked(b) && Math.hypot(b.x - o.x, b.z - o.z) < 45) this.parked[this.standing] = Object.assign(this.parked[this.standing++] ?? {}, b);
         if (h < 1.4 || b.y0 > o.y + 30) continue;
         const d = Math.max(1, Math.hypot(b.x - o.x, b.z - o.z) - Math.max(b.hx, b.hz)), s = (Math.min(h, 60) * Math.min(b.hx + b.hz, 40)) / (d * d);
         let k = kept < BOXES ? kept++ : BOXES;
@@ -279,6 +287,45 @@ export class CarModel {
       B[i].set(Math.cos(b.angle), Math.sin(b.angle), b.y0 - o.y, b.y1 - o.y);
     }
     u.uBoxes.value = this.count;
+  }
+
+  /** Moving vehicles, for the mirrors. Set by whoever has a street. */
+  traffic: { near(x: number, z: number, r: number, out: Mover[]): number } | null = null;
+  private movers: Mover[] = [];
+  /** Parked ones nearby: found with the buildings, every sixth frame, and copied, as the street reuses the boxes it hands out. */
+  private parked: SolidBox[] = [];
+  private standing = 0;
+  private gaps = new Float32Array(CARS);
+  /** The nearest vehicles behind: what the mirrors show besides the street. */
+  private followers() {
+    const u = this.shared, o = this.object.position, nose = u.uNose.value as Vector2, A = u.uCarA.value as Vector4[], B = u.uCarB.value as Vector4[], C = u.uCarC.value as Vector4[], gaps = this.gaps;
+    let n = 0;
+    const show = (x: number, y: number, z: number, angle: number, hx: number, hz: number, tall: number, paint: readonly [number, number, number], lit: number) => {
+      const dx = x - o.x, dz = z - o.z, d = dx * dx + dz * dz;
+      if (dx * nose.x + dz * nose.y > hx) return;
+      let k = n < CARS ? n++ : CARS;
+      while (k > 0 && gaps[k - 1] > d) {
+        if (k < CARS) (gaps[k] = gaps[k - 1]), A[k].copy(A[k - 1]), B[k].copy(B[k - 1]), C[k].copy(C[k - 1]);
+        k--;
+      }
+      if (k === CARS) return;
+      gaps[k] = d;
+      A[k].set(dx, dz, Math.cos(angle), Math.sin(angle));
+      B[k].set(y - o.y, hx, hz, tall);
+      C[k].set(paint[0], paint[1], paint[2], lit);
+    };
+    const m = this.traffic?.near(o.x, o.z, 90, this.movers) ?? 0;
+    for (let i = 0; i < m; i++) {
+      const c = this.movers[i], model = c.model ?? 0;
+      // Bicycles are too thin to show.
+      if (model < 5) show(c.x, c.y, c.z, c.angle, c.hx, c.hz, model > 1 ? -c.height : c.height, coatOf(model, c.seed ?? 0, c.cab ?? false), 1);
+    }
+    // The solids don't know a parked car's colour or which way it faces: any will do.
+    for (let i = 0; i < this.standing; i++) {
+      const b = this.parked[i];
+      show(b.x, b.y0 + 0.3, b.z, b.angle, b.hx, b.hz, b.y1 - b.y0 - 0.3, coatOf(0, Math.abs(b.x * 0.137 + b.z * 0.311) % 1, false), 0);
+    }
+    u.uCars.value = n;
   }
   private near: (SolidBox | null)[] = new Array(BOXES).fill(null);
   private count = 0;
@@ -317,6 +364,8 @@ export class CarModel {
   }
 }
 
+/** The box furniture.ts gives a parked car. */
+const isParked = (b: SolidBox) => Math.abs(b.hx - 2.4) < 0.01 && Math.abs(b.hz - 0.93) < 0.01;
 const swap = <T>(a: T[], i: number, j: number) => {
   const t = a[i];
   a[i] = a[j];

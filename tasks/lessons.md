@@ -35,3 +35,5 @@
   noticed that the mission list didn't scroll and M-10 couldn't be clicked. A test that skips the menu doesn't test the menu.
 - In a scripted Chrome, turn on focus emulation, or the mouse can't be captured and every mission pauses at once.
 - Don't quote a time before the run that measures it is over, and time only on a quiet Mac.
+- `Number.isNaN(undefined)` is false. To ask "is there a number here?" of a typed array that may be read out of range, compare (`a[i] >= 0`), don't test for NaN.
+- Before fixing something seen in a picture, check that the camera stood where a player can stand: from inside a building, walls vanish and awnings float.

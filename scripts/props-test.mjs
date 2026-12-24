@@ -71,13 +71,21 @@ for (const [name, p] of list) {
   for (const g of p.grips) {
     const k = M.shapeFor(g.shape, g.radius ?? 0.017), at = new Vector3(...g.at), out = new Vector3(...g.out), axis = g.axis ? new Vector3(...g.axis) : null, pos = new Vector3(), q = new Quaternion(), w = new Vector3(), pose = M.pose();
     let best = null;
-    for (const left of g.hand === "R" ? [false] : [false, true]) for (const turn of g.flip === false || !k.anchor.flip ? [0] : [0, Math.PI]) {
+    for (const left of g.hand ? [g.hand === "L"] : [false, true]) for (const turn of g.flip === false || !k.anchor.flip ? [0] : [0, Math.PI]) {
       M.wristFor(k.anchor, at, out, axis, turn, left, pos, q);
-      const f = (v) => field(w.set(left ? -v.x : v.x, v.y, v.z).applyQuaternion(q).add(pos)), touched = M.close(k.open, k.shut, f, pose, M.PRESS, k.active), deep = M.deepest(pose, f), need = g.shape === "wrap" ? 31 : g.shape === "clamp" ? 7 : 3;
+      const f = (v) => field(w.set(left ? -v.x : v.x, v.y, v.z).applyQuaternion(q).add(pos)), hand = (v) => (v.applyQuaternion(q.clone().invert()), (v.x *= left ? -1 : 1), v);
+      if (g.thumb) {
+        // On the margin of the face, and every finger that touches behind it.
+        const miss = (M.aimThumb(hand(new Vector3(...g.thumb).sub(pos)), hand(axis.clone().negate()), k.shut, k.shut, f), M.pad(k.shut, 0, new Vector3())).distanceTo(hand(new Vector3(...g.thumb).sub(pos)));
+        const on = M.close(k.open, k.shut, f, pose, M.PRESS, k.active & 30), front = [1, 2, 3, 4].filter((i) => on & (1 << i)).map((i) => { const v = M.pad(pose, i, new Vector3()); return f(v), w.z - g.at[2]; });
+        best = { ok: miss < 0.009 && (on & 6) === 6 && Math.max(...front) < 0.001 && M.deepest(pose, f) > -0.002, touched: on, deep: M.deepest(pose, f), miss, front: Math.max(...front) };
+        continue;
+      }
+      const touched = M.close(k.open, k.shut, f, pose, M.PRESS, k.active), deep = M.deepest(pose, f), need = g.shape === "wrap" ? 31 : g.shape === "clamp" ? 7 : 3;
       const r = { ok: (touched & need) === need && deep > -0.0015, touched, deep };
       if (!best || (r.ok && !best.ok)) best = r;
     }
-    check(`${name}: ${g.name ?? "hold"} (${g.shape}): thumb and fingers meet on it, none inside`, best.ok, `fingers ${best.touched.toString(2)}, nearest skin ${mm(best.deep)}`);
+    check(`${name}: ${g.name ?? "hold"} (${g.shape}): thumb and fingers meet on it, none inside`, best.ok, `fingers ${best.touched.toString(2)}, nearest skin ${mm(best.deep)}${best.miss ? `, thumb off by ${mm(best.miss)}, fingers in front ${mm(best.front)}` : ""}`);
   }
 
   // Home.

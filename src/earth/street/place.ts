@@ -287,7 +287,7 @@ export async function place(plan: Plan, pave: Pavement, signals: Signals, names:
         const o = outward(k.node, q);
         return o.x * k.dx + o.z * k.dz < -0.8 && arrives(k.node, q);
       });
-      add(facing ? F.Signal : F.Post, k.x, y, k.z, angle, signals.offset[k.node], signals.phaseOf(k.chain, k.node), pair);
+      add(facing ? F.Signal : F.Post, k.x, y, k.z, angle, signals.offset[k.node], signals.phaseOf(k.chain, k.node) + 2 * signals.shutAt(k.chain, k.node) + 4 * signals.shutAt(k.cross, k.node), pair);
     } else if (names[k.chain] < 511 && !signed.has(k.node)) {
       signed.add(k.node);
       add(F.Sign, k.x, y, k.z, angle, 0, 0, pair);
@@ -308,7 +308,15 @@ export async function place(plan: Plan, pave: Pavement, signals: Signals, names:
   // Whoever comes down off a bridge looks at a light on the far pavement of the street he runs into.
   for (const r of planRibbons(plan, h).entries()) for (const [end, f] of r[1].feet.entries()) {
     const m = plan.mouths?.find((o) => o.ribbon === r[0] && o.end === end);
-    if (!f || !m || !signals.has(m.node)) continue;
+    if (!f || !m) continue;
+    if (!signals.has(m.node)) {
+      // No junction near enough for a light: he gives way, and a sign on his right says so.
+      for (const [up, w] of [[3, 1.8], [6, 1.8], [3, 2.8], [6, 2.8], [10, 2.8], [3, 4.5], [10, 4.5], [16, 3]]) {
+        const x = f.x + f.dx * up + f.dz * (r[1].half + w), z = f.z + f.dz * up - f.dx * (r[1].half + w);
+        if (add(F.Yield, x, h.heightAt(x, z) + WALK_Y, z, Math.atan2(f.dz, -f.dx))) break;
+      }
+      continue;
+    }
     const far = 2 * HALF[chains[f.chain].road] + 0.9;
     for (const w of [r[1].half - 0.6, 5, -5, 0.6 - r[1].half]) {
       const x = f.x - f.dx * far + f.dz * w, z = f.z - f.dz * far - f.dx * w;

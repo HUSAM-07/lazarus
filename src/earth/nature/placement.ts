@@ -79,6 +79,12 @@ function onRoad(x: number, z: number) {
   return false;
 }
 
+/** Central Park has a map of its own. A coarse texel of its woods here would reach across the wall, and plant the avenues round it. */
+function roundPark(x: number, z: number) {
+  const { s, e } = toGrid(x, z), out = 50;
+  return s > PARK_LAND.s0 - out && s < PARK_LAND.s1 + out && e > PARK_LAND.e0 - out && e < PARK_LAND.e1 + out;
+}
+
 /** Ask the terrain once where forest grows (a million questions, sliced), roughen the edges, and add lone trees in the fields. */
 export async function bakeCover(ctx: EarthCtx) {
   field = ctx.height;
@@ -99,7 +105,7 @@ export async function bakeCover(ctx: EarthCtx) {
       const wild = g < 0.05 && river > 25 && y < 1500 && salt < 0.1 && (land > 200 || beach(x, z) < 0.1);
       // Copses and lone trees out in the open.
       if (wild && !onField && d < 0.3) d = Math.max(d, 0.012 + 0.5 * Math.max(0, noise.noise(x / 210, z / 210, 9) - 0.62));
-      near[o] = Math.round(255 * Math.max(0, Math.min(1, onField || (d > 0 && byRoad(x, z)) ? 0 : d)));
+      near[o] = Math.round(255 * Math.max(0, Math.min(1, onField || (d > 0 && (byRoad(x, z) || roundPark(x, z))) ? 0 : d)));
       const slope = Math.hypot(field.heightAt(x + 14, z) - y, field.heightAt(x, z + 14) - y) / 14;
       const grass = (onField || g < 0.35 ? 1 : 0) * (river > 12 ? 1 : 0) * Math.max(salt, Math.min(1, (y - 2) / 3)) * (1 - (land < 110 ? 0.9 * beach(x, z) : 0)) * Math.max(0, 1 - Math.max(0, slope - 0.45) / 0.3) * Math.max(0, Math.min(1, (1650 - y) / 300));
       near[o + 1] = Math.round(255 * Math.max(0, grass));

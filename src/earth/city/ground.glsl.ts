@@ -34,12 +34,15 @@ export const enum Paint {
   Open = 9,
 }
 
+/** Added to a crossing's set-back where nobody may walk (`Signals.shut`): cars still stop there, but no bars are painted. */
+export const SHUT = 1000;
+
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
 export const GROUND_VERTEX = /* glsl */ `
 ${CITY_VERTEX}
 attribute vec4 aRoad; // roads: metres right of the centre line (going a to b), along, length, half-width. Pavements: from the kerb, along, width, seed
-attribute vec4 aKind; // kind, crossing set-backs at each end (negative: a yellow box in the junction; 0: no crossing there), paint
+attribute vec4 aKind; // kind, crossing set-backs at each end (negative: a yellow box in the junction; 0: no crossing there; ${SHUT} more: nobody walks there), paint
 attribute float aAo;
 varying vec3 vWp;
 varying vec4 vRoad;
@@ -111,7 +114,8 @@ vec3 road(vec2 p, vec2 pw, inout float rough) {
   float c = vRoad.x, s = vRoad.y, L = vRoad.z, hw = vRoad.w, ac = abs(c);
   float wc = fwidth(c) + 1e-5, ws = length(vec2(dFdx(s), dFdy(s))) + 1e-5, px = max(wc, ws);
   float cls = floor(vKind.w), way = floor((vKind.w - cls) * 4.0 + 0.5) - 1.0; // 1: a to b, -1: b to a, 0: both
-  float a = vKind.y == 0.0 ? 1e3 : s - abs(vKind.y), b = vKind.z == 0.0 ? 1e3 : L - s - abs(vKind.z); // metres past the crossing line at each end
+  vec2 back = mod(abs(vKind.yz), ${f(SHUT)}), walked = step(abs(vKind.yz), vec2(${f(SHUT)}));
+  float a = vKind.y == 0.0 ? 1e3 : s - back.x, b = vKind.z == 0.0 ? 1e3 : L - s - back.y; // metres past the crossing line at each end
   float body = smoothstep(3.0, 5.4, min(a, b)), key = h11(L * 3.7 + hw);
   vec3 white = vec3(0.5, 0.49, 0.46), yellow = vec3(0.52, 0.32, 0.05);
   if (cls == 7.0) {
@@ -169,9 +173,9 @@ vec3 road(vec2 p, vec2 pw, inout float rough) {
   } else if (cls > 8.5 && hw > 5.0) w = line(ac, hw > 9.0 ? 8.4 : 4.7, 0.06, wc);
   w *= body; y *= body;
   {
-    if (L > abs(vKind.y) + abs(vKind.z) + 16.0 && (cls < 6.5 || high)) {
+    if (L > back.x + back.y + 16.0 && (cls < 6.5 || high)) {
       // Crossings: broad bars between two lines, and a stop line for whoever arrives there.
-      float on = line(a, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws) + line(b, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws);
+      float on = walked.x * line(a, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws) + walked.y * line(b, ${f((ZEBRA[0] + ZEBRA[1]) / 2)}, ${f((ZEBRA[1] - ZEBRA[0]) / 2)}, ws);
       w = max(w, on * pulse((c + 40.0) / 1.22, 0.0, 0.5, wc / 1.22) * step(ac, hw - 0.5));
       // Traffic runs on the right: that half arrives at b, the other at a.
       float atB = way > 0.5 || (way > -0.5 && c > 0.0) ? 1.0 : 0.0, inner = cls == 3.0 ? 1.4 : high ? 0.7 : 0.2;

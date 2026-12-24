@@ -36,6 +36,10 @@ export interface NearCar {
   height: number;
   /** m/s along its nose. */
   speed: number;
+  /** What it looks like, for a mirror. */
+  model: Model;
+  cab: boolean;
+  seed: number;
 }
 /** Something to brake for: the player's car, or the player. `hx`, `hz`, `angle` sharpen the circle to a box. */
 export interface Obstacle {
@@ -834,8 +838,8 @@ export class Traffic {
     for (let k = 0; k < n; k++) {
       const i = local ? this.close[k] : k, dx = this.x[i] - x, dz = this.z[i] - z, g = SIZE[this.model[i]], d = r + g.len / 2;
       if (dx * dx + dz * dz > d * d || this.limbo[i] || this.seen(i) < 0.5) continue;
-      const o = (out[m++] ??= { id: 0, x: 0, y: 0, z: 0, angle: 0, hx: 0, hz: 0, height: 0, speed: 0 });
-      (o.id = i), (o.x = this.x[i]), (o.y = this.y[i]), (o.z = this.z[i]), (o.angle = this.yaw[i]), (o.hx = g.len / 2), (o.hz = g.hw), (o.height = g.h), (o.speed = this.v[i]);
+      const o = (out[m++] ??= { id: 0, x: 0, y: 0, z: 0, angle: 0, hx: 0, hz: 0, height: 0, speed: 0, model: Model.Sedan, cab: false, seed: 0 });
+      (o.id = i), (o.x = this.x[i]), (o.y = this.y[i]), (o.z = this.z[i]), (o.angle = this.yaw[i]), (o.hx = g.len / 2), (o.hz = g.hw), (o.height = g.h), (o.speed = this.v[i]), (o.model = this.model[i]), (o.cab = this.cab[i] > 0), (o.seed = this.seed[i]);
     }
     return m;
   }

@@ -27,8 +27,18 @@ export interface Home {
 
 const box = (c: V3, half: V3): Solid => ({ type: "box", c, half });
 const rod = (a: V3, b: V3, r: number): Solid => ({ type: "capsule", a, b, r });
-/** Held by an edge, thumb on the face: fingers behind. */
-const edge = (at: V3, radius: number, out: V3 = [1, 0, 0]): GripDef => ({ shape: "clamp", at, out, axis: [0, 0, 1], radius });
+/** A limp sheet by its edge, between thumb and fingers, either way round. */
+const edge = (at: V3, radius: number): GripDef => ({ shape: "clamp", at, out: [1, 0, 0], axis: [0, 0, 1], radius });
+/**
+ * Held by an edge, each hand by the one on its side: the thumb on the margin of the face, the fingers behind. The hand comes
+ * from below and a little from the front (65 and 20 degrees), so that the open fingers pass behind the
+ * edge, not across the face; found by trying them all on every stiff flat thing here (scripts/props-test.mjs has the rule).
+ * `thumb`: how much further in than the grip it lies.
+ */
+const edges = ([x, y, z]: V3, radius: number, thumb = 0.012): GripDef[] => (["R", "L"] as const).map((hand, i) => {
+  const s = i ? -1 : 1, front = 0.342, flat = 0.94;
+  return { shape: "clamp", at: [s * x, y, z], out: [s * 0.423 * flat, -0.906 * flat, front], axis: [s * -0.423 * front, 0.906 * front, flat], thumb: [s * (x - thumb), y, z + radius], radius, hand, flip: false, exact: true };
+});
 /** Round a handle along x, thumb towards +x, where the switch is. */
 const fist = (x: number, radius: number): GripDef => ({ shape: "wrap", at: [x, 0, 0], out: [0, 0, 1], axis: [-1, 0, 0], radius, flip: false });
 const read = { use: "read" as UseKind, aim: [0, 0, -1] as V3 };
@@ -37,7 +47,7 @@ const roll = (r: number, t: number): Solid[] => [box([0, -r, 0], [0.026, t, 0.02
 const pouch = (label: string, mass: number): PropInfo => ({
   kind: "pouch", label, mass, back: [[0, 0, -1], 0.015],
   solid: [box([0, -0.006, 0.0015], [0.034, 0.066, 0.0145]), box([0, -0.003, 0.001], [0.044, 0.086, 0.007]), rod([-0.004, 0.1, 0], [0.004, 0.18, 0.011], 0.0035)],
-  grips: [edge([0.028, -0.012, 0.0015], 0.0147)], use: "drink", aim: [0.09, 0.95, 0.3], tip: [0.005, 0.1885, 0.015],
+  grips: edges([0.028, -0.012, 0.0015], 0.0147), use: "drink", aim: [0.09, 0.95, 0.3], tip: [0.005, 0.1885, 0.015],
 });
 
 export const PROPS: Record<string, PropInfo> = {
@@ -58,8 +68,8 @@ export const PROPS: Record<string, PropInfo> = {
     solid: [rod([-0.062, 0, 0], [0.035, 0, 0], 0.0146), rod([0.056, 0, 0], [0.057, 0, 0], 0.0186), box([-0.034, 0, -0.0165], [0.026, 0.0035, 0.0025])],
     grips: [fist(-0.014, 0.0147)], use: "light", aim: [1, 0, 0], tip: [0.022, 0.0174, 0],
   },
-  tablet: { kind: "tablet", label: "tablet", mass: 0.64, back: [[0, 0, -1], 0.0205], hold: { at: [0.08, 0.055, 0], size: 0.011 }, solid: [box([0, 0, -0.0015], [0.128, 0.093, 0.0073])], grips: [edge([0.108, -0.01, -0.0015], 0.0076)], ...read },
-  cuebook: { kind: "book", label: "cue cards", mass: 0.36, back: [[0, 0, -1], 0.0122], hold: { at: [0, -0.04, 0], size: 0.0062 }, solid: [box([0, 0, 0], [0.066, 0.102, 0.0055]), box([0, -0.085, 0.004], [0.066, 0.017, 0.0085]), box([0.07, -0.025, 0], [0.004, 0.056, 0.001]), rod([-0.034, 0.1, 0], [0.034, 0.1, 0], 0.011)], grips: [edge([0.054, -0.01, 0.0005], 0.006)], ...read },
+  tablet: { kind: "tablet", label: "tablet", mass: 0.64, back: [[0, 0, -1], 0.0205], hold: { at: [0.08, 0.055, 0], size: 0.011 }, solid: [box([0, 0, -0.0015], [0.128, 0.093, 0.0073])], grips: edges([0.122, -0.01, -0.0015], 0.0076), ...read },
+  cuebook: { kind: "book", label: "cue cards", mass: 0.36, back: [[0, 0, -1], 0.0122], hold: { at: [0, -0.04, 0], size: 0.0062 }, solid: [box([0, 0, 0], [0.066, 0.102, 0.0055]), box([0, -0.085, 0.004], [0.066, 0.017, 0.0085]), box([0.07, -0.025, 0], [0.004, 0.056, 0.001]), rod([-0.034, 0.1, 0], [0.034, 0.1, 0], 0.011)], grips: edges([0.063, -0.01, 0.0005], 0.006), ...read },
   pen: {
     kind: "pen", label: "pen", mass: 0.018, back: [[0, 1, 0], 0.0063], adrift: [0.45, 0.25, 7.6],
     solid: [rod([-0.066, 0, 0], [0.052, 0, 0], 0.0049), rod([0.056, 0, 0], [0.067, 0, 0], 0.002)],
@@ -85,11 +95,11 @@ export const PROPS: Record<string, PropInfo> = {
   },
   tape: { kind: "tape", label: "grey tape", mass: 0.44, back: [[0, 0, -1], 0.026], hold: { at: [0, 0, 0], size: 0.118 }, aim: [0, 0, -1], solid: roll(0.0465, 0.0088), grips: [{ shape: "clamp", at: [0, -0.0465, 0], out: [0, 0, 1], axis: [0, -1, 0], radius: 0.0088 }] },
   tape2: { kind: "tape", label: "orange tape", mass: 0.29, back: [[0, 0, -1], 0.026], hold: { at: [0, 0, 0], size: 0.108 }, adrift: [-6.9, 0.45, 0.1], aim: [0, 0, -1], solid: roll(0.0435, 0.0056), grips: [{ shape: "clamp", at: [0, -0.0435, 0], out: [0, 0, 1], axis: [0, -1, 0], radius: 0.0058 }] },
-  multimeter: { kind: "meter", label: "multimeter", mass: 0.55, back: [[0, 0, -1], 0.0228], solid: [box([0, -0.03, -0.001], [0.041, 0.06, 0.0188]), box([0, 0.058, -0.001], [0.047, 0.033, 0.0188]), rod([0, -0.013, 0.01], [0, -0.013, 0.0105], 0.0215), rod([0.0086, -0.073, 0.02], [0.0086, -0.073, 0.0305], 0.0056), rod([0.026, -0.073, 0.02], [0.026, -0.073, 0.0305], 0.0056)], grips: [edge([0.034, 0.02, -0.001], 0.019)], ...read },
-  co2meter: { kind: "meter", label: "CO₂ meter", mass: 0.24, back: [[0, 0, -1], 0.0165], solid: [box([0, 0, 0], [0.034, 0.06, 0.0145])], grips: [edge([0.024, -0.026, 0], 0.0146)], ...read },
-  curry: { kind: "food", label: "lentil curry", mass: 0.23, back: [[0, 0, -1], 0.0183], solid: [box([0, 0, 0.0005], [0.051, 0.068, 0.0165]), box([0, 0, 0], [0.064, 0.092, 0.007])], grips: [edge([0.038, -0.02, 0.0005], 0.0168)], use: "drink", verb: "eat", aim: [0, 1, 0], tip: [0, 0.094, 0] },
+  multimeter: { kind: "meter", label: "multimeter", mass: 0.55, back: [[0, 0, -1], 0.0228], solid: [box([0, -0.03, -0.001], [0.041, 0.06, 0.0188]), box([0, 0.058, -0.001], [0.047, 0.033, 0.0188]), rod([0, -0.013, 0.01], [0, -0.013, 0.0105], 0.0215), rod([0.0086, -0.073, 0.02], [0.0086, -0.073, 0.0305], 0.0056), rod([0.026, -0.073, 0.02], [0.026, -0.073, 0.0305], 0.0056)], grips: edges([0.054, 0.005, -0.001], 0.019, 0.008), ...read },
+  co2meter: { kind: "meter", label: "CO₂ meter", mass: 0.24, back: [[0, 0, -1], 0.0165], solid: [box([0, 0, 0], [0.034, 0.06, 0.0145])], grips: edges([0.024, -0.026, 0], 0.0146), ...read },
+  curry: { kind: "food", label: "lentil curry", mass: 0.23, back: [[0, 0, -1], 0.0183], solid: [box([0, 0, 0.0005], [0.051, 0.068, 0.0165]), box([0, 0, 0], [0.064, 0.092, 0.007])], grips: edges([0.068, -0.02, 0.0005], 0.0168, 0.008), use: "drink", verb: "eat", aim: [0, 1, 0], tip: [0, 0.094, 0] },
   shrimp: { kind: "food", label: "prawn cocktail", mass: 0.06, back: [[0, 0, -1], 0.003], solid: [box([0, -0.012, 0.0055], [0.048, 0.056, 0.0065]), box([0, 0, 0.001], [0.061, 0.079, 0.001]), box([0, 0.084, 0], [0.009, 0.008, 0.003])], grips: [edge([0.05, 0.05, 0.001], 0.0012)], ...read },
-  nuts: { kind: "food", label: "nuts and candy", mass: 0.05, back: [[0, 0, -1], 0.0165], adrift: [0.35, 0.3, 0.7], solid: [box([0, -0.006, 0.0015], [0.038, 0.036, 0.0145]), box([0, 0, 0.001], [0.048, 0.055, 0.006])], grips: [edge([0.032, 0, 0.0015], 0.0148)], use: "drink", verb: "eat", aim: [0, 1, 0], tip: [0, 0.062, 0] },
+  nuts: { kind: "food", label: "nuts and candy", mass: 0.05, back: [[0, 0, -1], 0.0165], adrift: [0.35, 0.3, 0.7], solid: [box([0, -0.006, 0.0015], [0.038, 0.036, 0.0145]), box([0, 0, 0.001], [0.048, 0.055, 0.006])], grips: edges([0.032, 0, 0.0015], 0.0148), use: "drink", verb: "eat", aim: [0, 1, 0], tip: [0, 0.062, 0] },
   drink: pouch("mango drink", 0.27),
   coffee: { ...pouch("coffee", 0.23), adrift: [-0.4, 0.15, -1.0] },
   tortillas: { kind: "food", label: "tortillas", mass: 0.23, back: [[0, 0, -1], 0.0097], solid: [box([0, -0.006, 0], [0.09, 0.09, 0.0075]), box([0, 0, 0.0005], [0.106, 0.121, 0.0012])], grips: [edge([0.078, -0.03, 0], 0.0085)], ...read },

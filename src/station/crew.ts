@@ -26,6 +26,8 @@ const RADIUS = 0.26;
 const REACH_IN = 0.18;
 const SPEED = 1.6;
 const SPRINT = 2.6;
+/** His eyes above his middle, and how far they come down when he bends to the deck (m). */
+const EYES = 0.42, STOOP = 0.26;
 const ACCEL = 2.4;
 /** Hand-over-hand braking when you let go of the keys (1/s). */
 const CATCH = 1.6;
@@ -41,6 +43,8 @@ export class Crew {
   /** The pilot, out of his seat, and what his hands are doing. */
   readonly body: Body;
   readonly hands: Hands;
+  /** How far he has bent down to something low (m). */
+  private stoop = 0;
   private m = new Matrix4();
   private fwd = new Vector3();
   private right = new Vector3();
@@ -133,6 +137,9 @@ export class Crew {
       k.inspect = live.justPressed("KeyR");
       k.turn = (live.down("KeyE") ? 1 : 0) - (live.down("KeyQ") ? 1 : 0);
     }
+    // A cupboard in the deck is further down than an upright body reaches: he bends to it while he works it.
+    const low = this.hands.reaching(this.tmp), bend = low ? Math.max(0, Math.min(STOOP, p.y + EYES - low.y - 0.42)) : 0;
+    this.stoop += (bend - this.stoop) * (1 - Math.exp(-5 * dt));
     this.eye(st.eye);
     st.yaw = this.yaw;
     st.pitch = this.pitch;
@@ -165,7 +172,7 @@ export class Crew {
   }
 
   eye(out: Vector3) {
-    return out.copy(this.position).addScaledVector(this.up, 0.42);
+    return out.copy(this.position).addScaledVector(this.up, EYES - this.stoop);
   }
 
   /** World camera from the station frame `toWorld`: first person between his eyes, third person behind (kept inside). */

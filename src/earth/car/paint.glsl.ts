@@ -1,6 +1,8 @@
 import { SPEC } from "./spec";
 
 export const BOXES = 12;
+/** Vehicles the mirrors show: the nearest behind. */
+export const CARS = 10;
 const n = (v: number) => v.toFixed(4);
 /** Eight places on a disc, evenly spread (a sunflower's spiral). */
 const TAPS = Array.from({ length: 8 }, (_, i) => { const r = Math.sqrt((i + 0.5) / 8) * 0.0032, w = i * 2.39996; return `textureLod(uSelf, q + vec3(m * vec2(${(r * Math.cos(w)).toFixed(6)}, ${(r * Math.sin(w)).toFixed(6)}), 0.0), 0.0)`; }).join(" + ");
@@ -15,11 +17,19 @@ uniform vec2 uNose;           // the way it points: x, z
 uniform vec3 uRoad;           // the colour of what it stands on
 uniform float uRoadY;         // the road's height from the car's origin
 
+// Vehicles behind, for the mirrors' glass alone: paint on a bonnet is too curved to tell a taxi from a van.
+uniform vec4 uCarA[${CARS}]; // x, z (from the car), cos and sin of its turn: it faces (cos, -sin)
+uniform vec4 uCarB[${CARS}]; // its road's height from the car's origin, half length, half width, height (negative: a van, lorry or bus, one box)
+uniform vec4 uCarC[${CARS}]; // paint; are its lamps lit
+uniform int uCars;
+float seenAt = 1e5; // how far seen() looked
+
 // Radiance from direction r at o (from the car's origin, world axes). cone: how far r turns within one pixel (a
 // bonnet's curve fits a whole street into a hand's breadth); indoors: how far inside the hangar.
 vec3 seen(vec3 o, vec3 r, float rough, float cone, float indoors) {
   vec3 wp = uOrigin + o;
   vec3 room = indoors > 0.0 ? hReflect(wp, r, rough) : vec3(0.0);
+  seenAt = 1e5;
   if (indoors >= 1.0) return room;
   float t = 1e5, side = 0.0;
   vec3 face = vec3(0.0, 1.0, 0.0);
@@ -43,6 +53,7 @@ vec3 seen(vec3 o, vec3 r, float rough, float cone, float indoors) {
       seed = fract(sin(dot(a.zw + b.zw, vec2(12.9898, 78.233))) * 43758.5453);
     }
   }
+  if (side > 0.0 || r.y < -1e-3) seenAt = t;
   vec3 sky = eSky(normalize(vec3(r.x, max(r.y, 0.004), r.z)));
   vec3 col = sky;
   if (side > 0.0 || r.y < -1e-3) {
@@ -65,6 +76,66 @@ vec3 seen(vec3 o, vec3 r, float rough, float cone, float indoors) {
     col = mix(sky, col, exp(-t / 2600.0));
   }
   return mix(col, room, indoors);
+}
+
+// Where a ray meets a box whose front and back lean in by lean.x and lean.y metres over its height; 1e5: nowhere.
+float hull(vec3 p, vec3 d, vec3 lo, vec3 hi, vec2 lean, out vec3 face) {
+  vec3 inv = 1.0 / (d + vec3(1e-5)), a = (lo - p) * inv, b = (hi - p) * inv, m = min(a, b), f = max(a, b);
+  float near = max(m.x, max(m.y, m.z)), far = min(f.x, min(f.y, f.z));
+  face = near == m.x ? vec3(-sign(d.x), 0.0, 0.0) : near == m.y ? vec3(0.0, -sign(d.y), 0.0) : vec3(0.0, 0.0, -sign(d.z));
+  for (int k = 0; k < 2; k++) {
+    float l = k == 0 ? lean.x : lean.y, s = k == 0 ? 1.0 : -1.0;
+    if (l <= 0.0) continue;
+    vec2 q = normalize(vec2(s * (hi.y - lo.y), l));
+    float e = dot(q, p.xy - vec2(k == 0 ? hi.x : lo.x, lo.y)), v = dot(q, d.xy), at = -e / (abs(v) < 1e-5 ? 1e-5 : v);
+    if (v < 0.0) { if (at > near) { near = at; face = vec3(q, 0.0); } }
+    else far = min(far, at);
+  }
+  return near > 0.0 && near < far ? near : 1e5;
+}
+// 1 inside a..b, soft over w.
+float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
+
+// What seen() returned, with the traffic in front of it. cone: how far r turns within one pixel.
+vec3 traffic(vec3 o, vec3 r, float cone, vec3 back) {
+  float t = seenAt, shade = 1.0;
+  int who = -1;
+  bool cabin = false;
+  vec3 at = vec3(0.0), face = vec3(0.0), dir = r;
+  for (int i = 0; i < uCars; i++) {
+    vec4 a = uCarA[i], b = uCarB[i];
+    vec2 q = o.xz - a.xy;
+    vec3 p = vec3(q.x * a.z - q.y * a.w, o.y - b.x, q.x * a.w + q.y * a.z), d = vec3(r.x * a.z - r.z * a.w, r.y, r.x * a.w + r.z * a.z), n1, n2;
+    float H = abs(b.w), t1 = hull(p, d, vec3(-b.y, 0.2, -b.z), vec3(b.y, b.w < 0.0 ? H : 0.6 * H, b.z), vec2(b.w < 0.0 ? 0.25 : 0.1, 0.05), n1), t2 = 1e5;
+    if (b.w > 0.0) t2 = hull(p, d, vec3(-0.84 * b.y, 0.6 * H, -0.86 * b.z), vec3(0.42 * b.y, H, 0.86 * b.z), vec2(0.62, 0.4), n2);
+    float hit = min(t1, t2);
+    if (hit < t) { t = hit; who = i; cabin = t2 < t1; at = p + d * hit; face = cabin ? n2 : n1; dir = d; }
+    // The dark under it.
+    if (r.y < 0.0) {
+      vec2 k = abs(p.xz + d.xz * seenAt) - b.yz;
+      shade *= 0.25 + 0.75 * smoothstep(-0.35, 0.35, max(k.x, k.y));
+    }
+  }
+  if (who < 0) return back * shade;
+  vec4 a = uCarA[who], b = uCarB[who], c = uCarC[who];
+  float H = abs(b.w), w = 0.004 + 0.7 * t * cone, y = at.y, z = abs(at.z) / b.z, wz = w / b.z;
+  bool tall = b.w < 0.0, ahead = face.x > 0.4, behind = face.x < -0.4;
+  float glass = 0.0, dark = 0.0, lamp = 0.0;
+  if (cabin) glass = face.y > 0.95 ? 0.0 : band(y, 0.6 * H + 0.03, H - 0.09, w) * (ahead || behind ? band(z, -1.0, 0.78, wz) : 1.0 - band(abs(at.x + 0.1), -1.0, 0.05, w));
+  else if (tall) {
+    if (ahead) { glass = band(y, 0.46 * H, 0.78 * H, w) * band(z, -1.0, 0.9, wz); dark = band(y, 0.0, 0.42, w) + band(y, 0.24 * H, 0.33 * H, w) * band(z, -1.0, 0.5, wz); lamp = band(y, 0.24 * H, 0.31 * H, w) * band(z, 0.66, 0.92, wz); }
+    else if (behind) { dark = band(y, 0.0, 0.42, w); lamp = band(y, 0.26 * H, 0.36 * H, w) * band(z, 0.84, 0.96, wz); }
+  } else {
+    if (ahead) { dark = band(y, 0.0, 0.32, w) * 0.8 + band(y, 0.40, 0.58, w) * band(z, -1.0, 0.5, wz); lamp = band(y, 0.52, 0.68, w) * band(z, 0.6, 0.92, wz); }
+    else if (behind) { dark = band(y, 0.0, 0.32, w) * 0.8; lamp = band(y, 0.6, 0.78, w) * band(z, 0.62, 0.95, wz); }
+  }
+  if (!cabin && abs(face.z) > 0.5) dark = 1.0 - smoothstep(0.36 - w, 0.36 + w, length(vec2(abs(at.x) - 0.6 * b.y, y - 0.34)));
+  vec3 f = vec3(face.x * a.z + face.z * a.w, face.y, -face.x * a.w + face.z * a.z), wp = uOrigin + o + r * t;
+  vec3 light = eSunAt(wp.y) * (max(dot(f, eSunDir), 0.0) * eLand(wp + f * 0.3)) + eAmbient(f), m = reflect(r, f), sky = eSky(normalize(vec3(m.x, abs(m.y) + 0.05, m.z)));
+  vec3 col = mix(c.rgb, vec3(0.012), clamp(dark, 0.0, 1.0)) * light * 0.3183 + 0.05 * sky * (1.0 - clamp(dark, 0.0, 1.0));
+  col = mix(col, vec3(0.006) + 0.22 * sky, glass);
+  col = mix(col, ahead ? vec3(0.3) * light * 0.3183 + vec3(1.5, 1.45, 1.3) * c.a : vec3(0.35, 0.012, 0.01) * (light * 0.3183 + 0.35 * c.a), lamp);
+  return mix(back, col, exp(-t / 2600.0));
 }
 `;
 
@@ -315,6 +386,7 @@ void main() {
   if (vKind == 14) {
     // Mirrors: what is behind, and what of the car itself stands in between. d: the same direction in the car's frame.
     vec3 w = reflect(-v, n), d = mat3(uPart) * (w * mat3(modelMatrix)), back = seen(vO, w, 0.0, length(fwidth(w)), indoors);
+    back = traffic(vO, w, length(fwidth(w)), back);
     d.z = max(d.z, 0.05);
     if (abs(vC.x) < 0.3) {
       // The rear window: its upper edge is 80 cm behind the middle of the car, its lower one 1.66 m; round it the roof's lining and the shelf.

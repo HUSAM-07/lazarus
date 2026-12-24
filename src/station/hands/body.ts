@@ -153,10 +153,11 @@ export class Body {
       inner.call(m, sh, r);
       Object.assign(sh.uniforms, this.uni);
       // His own sleeves end where the first-person ones begin: measured along the arm as it was modelled (src/person/rig.ts, BIND).
+      // (Near the trunk only what is close to the arm; the forearm's folds stand out further, and a scrap of one was left in the air.)
       if (his && sh.vertexShader.includes("#include <begin_vertex>") && sh.fragmentShader.includes("void main() {")) {
         sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float hFirst;\nvarying float vArmCut;").replace("#include <begin_vertex>", `#include <begin_vertex>
           { float sx = sign(position.x); vec3 q = position - vec3(sx * 0.185, 1.445, 0.012), dir = vec3(sx * 0.581, -0.814, 0.0); float along = dot(q, dir);
-            vArmCut = hFirst * smoothstep(${(ARM_CUT - 0.004).toFixed(3)}, ${(ARM_CUT + 0.004).toFixed(3)}, along) * step(length(q - dir * along), 0.09); }`);
+            vArmCut = hFirst * smoothstep(${(ARM_CUT - 0.004).toFixed(3)}, ${(ARM_CUT + 0.004).toFixed(3)}, along) * step(length(q - dir * along), along > 0.3 ? 0.13 : 0.09); }`);
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vArmCut;").replace("void main() {", "void main() {\n  if (vArmCut > 0.5) discard;");
       }
       for (const k of ["uFlexL", "uFlexR"]) {
