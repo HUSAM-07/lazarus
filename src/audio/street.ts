@@ -1,4 +1,6 @@
 import { regularVoiceCues, type RegularCue, type RegularVoiceId } from "./regularVoiceCues";
+import { passengerVoiceCues } from "./passengerVoiceCues";
+import { passengers } from "../earth/helicopter/stories";
 import { burst, filter, gain, thump } from "./synth";
 
 /** The crowd bed is decoded once per audio context, only when there are people within earshot. */
@@ -49,6 +51,11 @@ export class StreetAudio {
     const [start, duration] = regularVoiceCues[id][line];
     this.play("voices/" + id, start, duration);
     return duration;
+  }
+
+  passenger(id: number, line: number) {
+    const [start,duration]=passengerVoiceCues[id][line];
+    this.play("voices/crew-"+passengers[id].name.toLowerCase(),start,duration);
   }
 
   stageDoor() {

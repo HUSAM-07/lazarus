@@ -14,6 +14,7 @@ const TO_ROOF={key:"F",text:"Ride to the helipad"};
 const CALL={key:"F",text:"Call lift"};
 const WAIT={key:"…",text:"Lift arriving"};
 const RIDING={key:"…",text:"Lift in motion"};
+const CREW={key:"…",text:"Wait for the passengers"};
 type Stop="roof"|"street";
 const world=(x:number,z:number,y=0)=>new Vector3(HELIPAD.x+x*C+z*S,y,HELIPAD.z-x*S+z*C);
 function localX(p:{x:number;z:number}) { return (p.x-HELIPAD.x)*C-(p.z-HELIPAD.z)*S; }
@@ -83,8 +84,23 @@ export class Rooftop {
   private target:Stop="roof";
   private speed=0;
   private phase:"idle"|"closing"|"moving"|"opening"="idle";
+  private crewStop:Stop|null=null;
+  private doorwayOccupied=false;
+  private requested:Stop|null=null;
 
   get available() { return !!this.host && Math.abs(this.host.y1-this.height)<.18; }
+  gateOpen(stop:Stop) {return this.available && this.stop===stop && this.phase==="idle" && this.doorOpen===1;}
+  holdForCrew(stop:Stop|null,doorwayOccupied=false){this.crewStop=stop;this.doorwayOccupied=doorwayOccupied;}
+  /** The two walking lanes leave a clear place down the middle of the car for the player. */
+  passengerPoint(id:number,where:"bridge"|"queue"|"car"|"exit") {
+    const side=id%2?1:-1, row=Math.floor(id/2);
+    const z=where==="bridge"?8.1:where==="queue"?17.85-row*1.1:where==="car"?LIFT_Z+.76-.76*row:LIFT_Z+2.65+.25*row;
+    return world(LIFT_X+side*.78,z,where==="exit"?this.streetDoor.y:where==="car"?this.cabin.y:this.center.y);
+  }
+  roofFooting(x:number,z:number) {
+    const p={x,z},u=localX(p),v=localZ(p);
+    return Math.abs(u)<=12.94 && Math.abs(v)<=10.46 || Math.abs(u-LIFT_X)<1.37 && v>9.6 && v<LIFT_Z+1.30;
+  }
   /** The original roof collider follows city building damage; upper equipment goes out of service together. */
   init(ctx:EarthCtx) {
     const near:SolidBox[]=[];
@@ -219,7 +235,7 @@ export class Rooftop {
   }
 
   reset() {
-    this.stop=this.target="roof";this.phase="idle";this.speed=0;this.doorOpen=1;
+    this.stop=this.target="roof";this.phase="idle";this.speed=0;this.doorOpen=1;this.crewStop=null;this.doorwayOccupied=false;this.requested=null;
     this.cabin.y=this.center.y;
     this.sync();
   }
@@ -247,20 +263,26 @@ export class Rooftop {
   }
   prompt(p:{x:number;y:number;z:number}){
     if(!this.available || (p.x-this.cabin.x)**2+(p.z-this.cabin.z)**2>28)return null;
-    if(this.inside(p))return this.phase==="idle"?(this.stop==="roof"?TO_STREET:TO_ROOF):RIDING;
+    if(this.inside(p))return this.phase==="idle"?(this.crewStop===this.stop?CREW:this.stop==="roof"?TO_STREET:TO_ROOF):RIDING;
     const at=this.landing(p);
     if(!at)return null;
     if(this.phase!=="idle")return WAIT;
-    return at===this.stop?WALK_IN:CALL;
+    return at===this.stop?WALK_IN:this.requested===at?WAIT:CALL;
   }
   operate(p:{x:number;y:number;z:number}) {
     const a=this.prompt(p);
     if(a!==CALL && a!==TO_STREET && a!==TO_ROOF)return false;
-    this.target=this.stop==="roof"?"street":"roof";this.phase="closing";return true;
+    const dest=this.stop==="roof"?"street":"roof";
+    if(a===CALL&&this.doorwayOccupied){this.requested=dest;return true;}
+    this.requested=null;this.target=dest;this.phase="closing";return true;
   }
   /** The walk controller applies the same displacement to the rider before its ordinary gravity/footing pass. */
   advance(dt:number,p?:{x:number;y:number;z:number}) {
-    if(!this.available||this.phase==="idle"||!(dt>0))return 0;
+    if(!this.available||!(dt>0))return 0;
+    if(this.phase==="idle"){
+      if(!this.requested||this.doorwayOccupied)return 0;
+      this.target=this.requested;this.requested=null;this.phase="closing";
+    }
     const rider=!!p && Math.abs(p.y-this.cabin.y)<.66 && Math.abs(localX(p)-LIFT_X)<HALF && Math.abs(localZ(p)-LIFT_Z)<HALF, previous=this.cabin.y;
     const h=Math.min(.12,dt);
     if(this.phase==="closing"){

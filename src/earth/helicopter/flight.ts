@@ -14,6 +14,8 @@ export interface HelicopterInput {
 // Game tuning for the commuter transport. Mass includes its regular passenger and fuel load.
 const MASS = 4280, SHAFT_WATTS = 1160000;
 const HOVER_BRAKING = 4.4;
+// The governor leaves some power in reserve for a bank or a climb.
+const TRIM_SPEED = 74;
 const clamp = (x:number,lo:number,hi:number) => Math.max(lo,Math.min(hi,x));
 const smooth = (rate:number,dt:number) => 1-Math.exp(-rate*dt);
 const tau = 2*Math.PI;
@@ -29,6 +31,7 @@ export class HelicopterFlight {
   engineOn = false;
   grounded = true;
   assist = true;
+  cruiseTrim = false;
   agl = 0;
   damage = 0;
   heading = 0;
@@ -75,7 +78,7 @@ export class HelicopterFlight {
     this.velocity.set(0,0,0);
     this.heading=heading; this.pitch=this.bank=this.pitchRate=this.bankRate=this.yawRate=0;
     this.rotor=this.rotorAngle=this.collective=this.damage=this.dollySpeed=this.agl=0;
-    this.engineOn=this.pilotLift=false; this.grounded=this.assist=true; this.notice="";
+    this.engineOn=this.pilotLift=this.cruiseTrim=false; this.grounded=this.assist=true; this.notice="";
     const floor=this.ground.at(position.x,position.z,position.y-.7,this.floor);
     this.position.y=this.holdingAltitude=floor.y; this.surface=floor.kind;
     this.supportedWheels=3; this.gradePitch=this.gradeBank=0;
@@ -179,9 +182,14 @@ export class HelicopterFlight {
       else { this.engineOn=true; this.holdingAltitude=p.y; this.notice="Engine starting · hold Space at flight RPM"; }
     }
     if (input?.justPressed("KeyH")) {
-      this.assist=!this.assist; this.holdingAltitude=p.y;
+      this.assist=!this.assist; this.cruiseTrim=false; this.holdingAltitude=p.y;
       this.notice=this.assist?"Hover assist on":"Manual collective";
     }
+    if (input?.justPressed("KeyT") && this.assist && this.engineOn && !this.grounded) {
+      this.cruiseTrim=!this.cruiseTrim;
+      this.notice=this.cruiseTrim?"Forward cruise · steer with A/D or pedals":"Cruise released · braking to hover";
+    }
+    if (this.cruiseTrim && (input?.down("KeyS") || !this.engineOn || this.grounded)) this.cruiseTrim=false;
     const key=(code:string)=>input?.down(code)?1:0;
     const lift=key("Space")-key("KeyC"), yaw=key("KeyE")-key("KeyQ");
     const pitch=clamp(key("KeyS")-key("KeyW")-(input&&!input.freeLook?input.stick.y:0),-1,1);
@@ -248,19 +256,40 @@ export class HelicopterFlight {
     else this.collective+=(target-this.collective)*smooth(3.8,h);
     const level=this.assist?1:0, authority=clamp((this.rotor-.28)/.66,0,1);
     const slow=this.grounded?0:1;
-    const wantPitch=this.grounded ? this.gradePitch : clamp(.57*pitch+level*(1-Math.abs(pitch))*.040*forward,-.59,.49);
-    const wantBank=this.grounded ? this.gradeBank : clamp(.47*bank-level*(1-Math.abs(bank))*.045*lateral,-.51,.51);
+    // Trim commands disc angle, never velocity. Drag feed-forward maintains speed through turns
+    // and the speed-error term accelerates from hover or eases off when a bank is rolled out.
+    const dragRate=.025+this.air.density/1.225*.00069*speed;
+    // Limit the neutral braking angle before mixing the pilot's cyclic: a partial forward
+    // mouse input must not continue asking for full aft pitch at cruise speed.
+    const hoverPitch=level*clamp(.040*forward,-.59,.49);
+    const hoverBank=level*clamp(-.045*lateral,-.51,.51);
+    let pitchTarget=clamp(.57*pitch+(1-Math.abs(pitch))*hoverPitch,-.59,.49);
+    if (this.cruiseTrim) {
+      const speedTarget=TRIM_SPEED-pitch*10;
+      const accel=forward*dragRate+(speedTarget-forward)*.24;
+      pitchTarget=clamp(-Math.atan2(accel,EARTH.g),-.62,.44);
+    }
+    const wantPitch=this.grounded ? this.gradePitch : pitchTarget;
+    const wantBank=this.grounded ? this.gradeBank : clamp(.47*bank+(1-Math.abs(bank))*hoverBank,-.51,.51);
     this.pitchRate+=((wantPitch-this.pitch)*8.5-this.pitchRate*4.5)*h*authority;
     this.bankRate+=((wantBank-this.bank)*9.7-this.bankRate*4.8)*h*authority;
     this.pitch+=this.pitchRate*h;this.bank+=this.bankRate*h;
-    this.yawRate+=(yaw*1.13+slow*Math.sin(this.bank)*Math.min(speed/18,1)*.26-this.yawRate)*smooth(2.6,h)*authority;
+    let pedalRate=1.13, bankTurn=Math.sin(this.bank)*Math.min(speed/18,1)*.26;
+    if (this.cruiseTrim) {
+      const turnSpeed=Math.max(14,forward);
+      // Follow the curved flight path as the bank supplies the centripetal force. Pedals can
+      // still point the nose off course, with finer travel per keypress as speed builds.
+      bankTurn=(EARTH.g*Math.tan(this.bank)+.48*lateral)/turnSpeed;
+      pedalRate=1.13/(1+Math.max(0,forward)*.030);
+    }
+    this.yawRate+=(yaw*pedalRate+slow*bankTurn-this.yawRate)*smooth(2.6,h)*authority;
     this.heading+=this.yawRate*h;this.attitude();
     this.direction.set(0,1,0).applyQuaternion(this.quaternion);
     const thrust=available*this.collective/MASS;
     v.addScaledVector(this.direction,thrust*h);
     v.y-=EARTH.g*h;
     // Wider broadside than nose-on. Parasite drag rises with dynamic pressure and falls in thinner air.
-    const rho=this.air.density/1.225, drag=(.025+rho*.00069*speed)*h;
+    const rho=this.air.density/1.225, drag=dragRate*h;
     const crosswind=lateral*(.042+rho*.0004*Math.abs(lateral))*h;
     v.x-=v.x*drag+cs*crosswind; v.z-=v.z*drag+sn*crosswind;
     v.y-=v.y*(.053+.003*Math.abs(v.y))*h;

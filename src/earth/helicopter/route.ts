@@ -38,7 +38,7 @@ export function approachCue(f: HelicopterFlight, roof: Vector3, cruise: number) 
     return f.engineOn ? "On the pad · R shut down" : f.safeExit ? "On the pad · Y passengers · G exit to the lift" : "On the pad · wait for the rotor to stop";
   if (distance < HELIPAD.radius && clearance>=-1) {
     const align=wrap(heading(HELIPAD.heading)-heading(f.heading));
-    if (speed>1.8) return "Over the H · release cyclic to settle lateral drift";
+    if (speed>1.8) return f.cruiseTrim ? "Over the H · T to brake to hover" : "Over the H · release cyclic to settle lateral drift";
     if (distance>2.5) return `Pad centre ${distance.toFixed(1)} m away · centre the map arrow inside the H before descent`;
     if (Math.abs(align)>12) return `Over the H · ${align>0?"E right":"Q left"} to align with the deck arrow`;
     return `Over the H · ${Math.round(clearance)} m above deck · C lower collective`;
@@ -50,6 +50,6 @@ export function approachCue(f: HelicopterFlight, roof: Vector3, cruise: number) 
   const bearing=String(heading(Math.atan2(dx,-dz))).padStart(3,"0");
   const toward=(f.velocity.x*dx+f.velocity.z*dz)/Math.max(1,distance);
   const braking=toward>0 && distance<Math.max(38,f.stoppingDistance+28);
-  const course=braking ? "Slow to a hover" : Math.abs(turn)>10 ? (turn>0?"Turn right":"Turn left") : "On course";
+  const course=braking ? (f.cruiseTrim ? "T · brake to hover" : "Slow to a hover") : Math.abs(turn)>10 ? (turn>0?"Turn right":"Turn left") : "On course";
   return `Rooftop ${distance>=1000?(distance/1000).toFixed(1)+" km":Math.round(distance)+" m"} · ${bearing}° · ${course} · ${cruise} m MSL until overhead`;
 }

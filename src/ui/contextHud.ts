@@ -3,11 +3,13 @@ import type { SuitTelemetry } from "../eva/eva";
 /** One line of the key legend: key caps and what they do. */
 export type KeyHint = [keys: string, label: string];
 
+export interface ActionPrompt { key: string; text: string; secondary?: { key: string; text: string } }
+
 export interface ContextState {
   /** The controls that matter right now (changes with the situation). */
   keys: KeyHint[];
   /** A big "press X to …" prompt when something is in reach. */
-  prompt: { key: string; text: string } | null;
+  prompt: ActionPrompt | null;
   /** Suit telemetry while on foot (switches the HUD to EVA layout). */
   suit: SuitTelemetry | null;
   /** Aboard Harbor (switches the HUD to the station layout). */
@@ -54,11 +56,20 @@ export class ContextHud {
         .map(([k, l]) => `<div>${k.split(" ").map((c) => `<kbd>${c}</kbd>`).join("")}<span>${l}</span></div>`)
         .join("");
     }
-    const prompt = s.prompt ? `${s.prompt.key}|${s.prompt.text}` : "";
+    const secondary = s.prompt?.secondary;
+    const prompt = s.prompt ? `${s.prompt.key}|${s.prompt.text}|${secondary?.text ?? ""}` : "";
     if (prompt !== this.last.prompt) {
       this.last.prompt = prompt;
       this.promptEl.classList.toggle("on", !!s.prompt);
-      if (s.prompt) this.promptEl.innerHTML = `<kbd>${s.prompt.key}</kbd><span>${s.prompt.text}</span>`;
+      if (s.prompt) {
+        this.promptEl.replaceChildren();
+        for (const action of [s.prompt, secondary]) {
+          if (!action) continue;
+          const key = document.createElement("kbd"), label = document.createElement("span");
+          key.textContent = action.key; label.textContent = action.text;
+          this.promptEl.append(key, label);
+        }
+      }
     }
     const eva = !!s.suit;
     if (eva !== this.last.suit) {

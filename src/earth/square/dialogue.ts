@@ -2,6 +2,8 @@ import type { RegularCue } from "../../audio/regularVoiceCues";
 import type { StreetAudio } from "../../audio/street";
 import type { Input } from "../../engine/input";
 import type { EarthWalk } from "../walk";
+import type { Passengers } from "../helicopter/passengers";
+import { passengers as passengerStories } from "../helicopter/stories";
 import { conversations, stageDoorLine, StreetStories, type TopicCue } from "./conversations";
 import { BARISTA } from "./plan";
 import type { SquareActor, SquareRegulars } from "./regulars";
@@ -20,8 +22,11 @@ export class StreetDialogue {
   private remaining = 0;
   private options: { cue: TopicCue; label: string }[] = [];
   private expecting?: SquareActor;
+  private group?: Passengers;
+  private passengerId: number | null = null;
+  private readonly asked = new Set<number>();
 
-  get active() { return !!this.talking; }
+  get active() { return !!this.talking || this.passengerId !== null; }
 
   constructor(host: HTMLElement, private audio: () => StreetAudio | undefined) {
     this.root.className = "street-dialogue";
@@ -83,6 +88,7 @@ export class StreetDialogue {
   }
 
   update(dt: number, input: Input, walk: EarthWalk, regulars: SquareRegulars, counter: boolean) {
+    if (this.passengerId !== null) return;
     const p = walk.position, actor = this.talking;
     if (walk.state !== "walking" || walk.astro.swimming) { this.close(); return; }
     if (actor) {
@@ -108,7 +114,66 @@ export class StreetDialogue {
     walk.prompt = endPrompt;
   }
 
+  passenger(input: Input, walk: EarthWalk, group: Passengers) {
+    if (walk.state !== "walking" || walk.astro.swimming) {
+      if (this.passengerId !== null) this.close();
+      return;
+    }
+    if (this.talking) return;
+    const p=walk.position, look=walk.astro.camHeading;
+    let id=this.passengerId, best=Infinity;
+    if (id === null) {
+      for (const a of group.actors) {
+        if (a.phase==="aboard" || a.phase==="unloading" || a.phase==="boarding" || a.phase==="unavailable" || a.phase==="crossing") continue;
+        const dx=a.position.x-p.x, dz=a.position.z-p.z, d=Math.hypot(dx,dz);
+        if (d>2.8 || Math.abs(a.position.y-p.y)>1.25) continue;
+        const facing=(look.x*dx+look.z*dz)/Math.max(.05,d);
+        if (facing<.54) continue;
+        const score=d-2.2*facing;
+        if (score<best) { id=a.id; best=score; }
+      }
+      if (id===null) return;
+    }
+    const actor=group.actors[id], story=passengerStories[id];
+    if (actor.position.distanceToSquared(p)>3.8**2 || Math.abs(actor.position.y-p.y)>1.8 ||
+        actor.phase==="aboard" || actor.phase==="boarding" || actor.phase==="unavailable") { this.close(); return; }
+    const onStreet = actor.phase === "street";
+    const finishedErrand = actor.phase === "routine";
+    const opening=this.passengerId === null;
+    if (opening) {
+      const other=walk.prompt, talk="Talk to "+story.name;
+      const action = { key: "E", text: talk };
+      walk.prompt = other ? { ...other, secondary: action } : action;
+      if (!input.justPressed("KeyE")) return;
+      this.close(); this.group=group; this.passengerId=id;
+    } else if (input.justPressed("KeyE")) { this.close(); return; }
+    group.pauseConversation(id,p);
+    const liftPrompt=walk.prompt;
+    const end = { key: "E", text: "Say goodbye" };
+    walk.prompt = liftPrompt?.key === "F" ? { ...liftPrompt, secondary: end } : end;
+    let line = -1;
+    if (opening) {
+      if (finishedErrand && this.asked.has(id)) line = 3;
+      else line = onStreet ? 1 : 0;
+    }
+    if (!opening) {
+      if (input.justPressed("Digit1")) { line=1; this.asked.add(id); }
+      if (input.justPressed("Digit2")) line=2;
+      if (finishedErrand && input.justPressed("Digit3")) line=3;
+    }
+    if (line<0) return;
+    this.show(story.name, line===0 ? story.hello : story.replies[line-1],actor.position,Infinity);
+    this.audio()?.passenger(id,line);
+    this.choices.replaceChildren();
+    for (let i=0;i<(finishedErrand?3:2);i++) {
+      const item=document.createElement("span"), key=document.createElement("kbd");
+      key.textContent=String(i+1); item.append(key,story.topics[i]); this.choices.append(item);
+    }
+  }
+
   close() {
+    this.group?.pauseConversation(null);
+    this.group=undefined; this.passengerId=null;
     if (this.root.hidden) return;
     this.talking = undefined;
     this.remaining = 0;
@@ -117,5 +182,5 @@ export class StreetDialogue {
     this.audio()?.hush();
   }
 
-  reset() { this.close(); this.expecting = undefined; this.stories.reset(); }
+  reset() { this.close(); this.expecting = undefined; this.stories.reset(); this.asked.clear(); }
 }

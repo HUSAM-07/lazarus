@@ -34,7 +34,7 @@ import { planStreets } from "./streets";
  */
 export interface City extends EarthModule {
   readonly solids: Solids;
-  strike(box: SolidBox): boolean;
+  strike(box: SolidBox, burst?: boolean): boolean;
   readonly damageRevision: number;
   roofHeight(id: number): number;
   advanceDamage(dt: number): void;
@@ -393,12 +393,12 @@ export function createCity(): City {
       const building = plan!.buildings[id];
       return (building.parts[0] as Placed).foot + damage.height(id, building.height);
     },
-    strike(box) {
+    strike(box, burst = false) {
       if (box.building === undefined || !plan) return false;
       const b = plan.buildings[box.building], lot = b.plan;
       const n = solids.query(lot.x, lot.z, Math.hypot(lot.hx, lot.hz) + 32, neighbours);
       revision++;
-      return damage.strike(box.building, (b.parts[0] as Placed).foot, b.height, neighbours, n);
+      return damage.strike(box.building, (b.parts[0] as Placed).foot, b.height, neighbours, n, burst);
     },
     advanceDamage: dt => damage.update(dt),
     resetDamage() { damage.reset(); revision++; },

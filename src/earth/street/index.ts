@@ -7,6 +7,8 @@ import { planStreets, type Streets } from "../city/streets";
 import { earthUniforms } from "../light";
 import type { EarthCtx, EarthFrame, EarthModule, SolidBox, Solids } from "../types";
 import { furnitureMaterial, kinds } from "./furniture";
+import { BARISTA } from "../square/plan";
+import { Crosswalks } from "./crosswalks";
 import { buildNetwork } from "./network";
 import { layPavement } from "./pavement";
 import { People } from "./people";
@@ -37,6 +39,7 @@ export interface Street extends EarthModule, ParkingStreet {
   resetDamage(): void;
   readonly people: People | null;
   readonly traffic: Traffic | null;
+  readonly crosswalks: Crosswalks | null;
   /** False: no detailed models next to the camera. For measuring what they cost. */
   closeCars: boolean;
   /** The next traffic light for a driver at (x, z) going along (dx, dz), or null. For now only the test's driver looks at it. */
@@ -48,6 +51,7 @@ export function createStreet(city: City, hasPlazas: () => boolean): Street {
   const trash: { dispose(): void }[] = [];
   const uPx = { value: 900 };
   let traffic: Traffic | null = null, fleet: Fleet | null = null, things: Scatter | null = null, trees: Trees | null = null, steam: Scatter | null = null, people: People | null = null, screens: Screens | null = null;
+  let crosswalks: Crosswalks | null = null;
   let signals: Signals | null = null, obstacle: Obstacle | null = null, low = false;
   /** Parked cars, poles, stands and trunks. Moving cars are in `near`. */
   const solids: Solids = {
@@ -77,6 +81,7 @@ export function createStreet(city: City, hasPlazas: () => boolean): Street {
     await breathe();
     traffic = new Traffic(net, signals, plan.chains.length, low ? 4500 : 9000);
     traffic.obstacle = obstacle;
+    crosswalks = new Crosswalks(signals, traffic, height, () => earthUniforms.eTime.value as number, BARISTA);
     await traffic.fill(breathe);
     await breathe();
     const pave = await layPavement(plan, breathe);
@@ -185,6 +190,7 @@ export function createStreet(city: City, hasPlazas: () => boolean): Street {
       things?.stale();
     },
     get people() { return people; },
+    get crosswalks() { return crosswalks; },
     get traffic() {
       return traffic;
     },

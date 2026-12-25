@@ -32,13 +32,15 @@ Follow the amber line on the map to the square **H**. Climb above the apron to t
 | Space / C | Climb or descend with hover assist, or adjust collective in manual mode |
 | W / S, A / D, or mouse | Pitch and bank |
 | Q / E | Yaw |
+| T | Engage forward cruise. Tap T again or pull back with S to brake toward a hover |
 | H | Toggle hover assist |
 | V / Alt + mouse | Switch cameras / look around the cockpit |
 | Click or X | Fire the fictional arcade pulse while airborne |
-| Y | Unload six uniformed passengers after shutdown, or collect them again nearby |
+| Z | Trigger a violet arcade burst while airborne |
+| Y | Unload the six passengers after shutdown, or collect them near the helicopter before the rooftop walk |
 | R, then G | Shut down on the pad, wait for the rotor and step out |
 
-Follow the marked bridge into the exterior lift. Press **F** inside and walk onto Seventh Avenue when the street gate opens. The same lift takes you back to the aircraft.
+On the roof, face a passenger and press **E** to talk. Use **1** or **2** to ask a question and **E** to say goodbye. Walk toward the exterior lift to bring the group with you. Wait for everyone to board, then press **F** inside. On Seventh Avenue the six head for different stops around the plaza. Find them again on the map and try **3** for a follow-up. You can call the lift for the return trip.
 
 In the Lazarus, use **Q/E** to bank through atmospheric turns. In **Free Flight**, approach Earth or climb back out of its atmosphere. When **Circularize Earth orbit** appears, press **O** to perform the insertion burn. The ship then coasts under gravity. **W/S** changes the orbit, **B** starts a deorbit burn, and **O** returns to flight assist. Orbital distances and speeds follow the game's scaled globe.
 

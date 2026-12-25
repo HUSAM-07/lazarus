@@ -3,13 +3,13 @@ import { HELIPAD } from "../square/rooftop";
 import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
-import type { SquareActor } from "../square/regulars";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 
 const size = 176;
 const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
 const letters = ["C", "P", "L", "F"];
 type View = "walking" | "driving" | "flight";
+export interface MapResident extends P2 { id: string; name: string; visible: boolean }
 const available = (id: number, view: View) => id === 1 ? view !== "driving" : id === 2 ? view !== "flight" : id === 3 ? view === "flight" : true;
 
 export class PlayerMap {
@@ -29,7 +29,7 @@ export class PlayerMap {
   private flyingHelicopter = false;
   private helicopter?: P2;
   private roof?: P2;
-  private residents: readonly SquareActor[] = [];
+  private residents: readonly MapResident[] = [];
 
   private selectable(i: number, view: View) {
     if (i === destinations.length + this.residents.length + 2) return !!this.roof;
@@ -63,7 +63,7 @@ export class PlayerMap {
 
   hide() { this.root.hidden = true; this.since = 1; }
 
-  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly SquareActor[] = [], helicopter?: P2, flyingHelicopter = false, roof?: P2) {
+  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly MapResident[] = [], helicopter?: P2, flyingHelicopter = false, roof?: P2) {
     this.residents = residents;
     if (!save.settings.earthMap) { this.hide(); return; }
     this.root.hidden = false;

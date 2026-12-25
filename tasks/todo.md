@@ -578,3 +578,11 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Mark the 18 m rooftop pad on the player map and show bearing, terrain clearance, braking and final approach cues.
 - [x] Support a rooftop touchdown on three wheels, rotor shutdown and on-foot exit.
 - [x] Connect the roof to the Seventh Avenue sidewalk by a guarded bridge and a working two-stop lift.
+
+## Passengers on Seventh Avenue
+
+- [x] Give the six passengers separate voices, rooftop conversations, street follow-ups and walking-map markers.
+- [x] Keep each passenger visible from the helicopter door through the lift gates to their own plaza routine.
+- [x] Share marked crossings, pedestrian signals and traffic yielding with the street simulation.
+- [x] Clear the Manhattan Bridge tower from the FDR lanes and check the drive in both directions.
+- [x] Add forward cruise trim, hover braking and a fictional arcade burst with synchronized building damage.

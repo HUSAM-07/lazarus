@@ -109,12 +109,15 @@ export interface Bridge {
   /** Tower tops (m) and where they stand: fractions of the way from a to b. */
   tower: number;
   at: readonly [number, number];
+  /** Ends of the level road deck, when the road grade breaks away from the towers. */
+  crown?: readonly [number, number];
 }
 /** Road surfaces you can drive over: `bridgeDeck` gives their height. */
 export const BRIDGES: readonly Bridge[] = [
   { name: "Queensboro Bridge", kind: "cantilever", a: fromGrid(4330, 530), b: fromGrid(4330, 1700), deck: 25, half: 11, tower: 84, at: [0.257, 0.628] },
   { name: "Brooklyn Bridge", kind: "suspension", a: fromGrid(900, 180), b: fromGrid(380, 1680), deck: 28, half: 11, tower: 84, at: [0.42, 0.64] },
-  { name: "Manhattan Bridge", kind: "suspension", a: fromGrid(1250, 560), b: fromGrid(760, 1960), deck: 28, half: 14, tower: 98, at: [0.34, 0.63] },
+  // The Manhattan-side caissons stand in the East River. FDR Drive runs beneath the level side span at 0.342.
+  { name: "Manhattan Bridge", kind: "suspension", a: fromGrid(1250, 560), b: fromGrid(760, 1960), deck: 28, half: 14, tower: 98, at: [0.39, 0.63], crown: [0.34, 0.63] },
   { name: "Williamsburg Bridge", kind: "suspension", a: fromGrid(1650, 800), b: fromGrid(1700, 2260), deck: 28, half: 14, tower: 102, at: [0.36, 0.7] },
   { name: "George Washington Bridge", kind: "suspension", a: fromGrid(9000, -135), b: fromGrid(9000, -1750), deck: 48, half: 15, tower: 184, at: [0.191, 0.667] },
   { name: "Narrows Bridge", kind: "suspension", a: { x: -1500, z: 6790 }, b: { x: -4700, z: 7190 }, deck: 60, half: 15, tower: 211, at: [0.4, 0.62] },
@@ -122,8 +125,9 @@ export const BRIDGES: readonly Bridge[] = [
 /** Height of a bridge's road at `t` (0..1 from a to b); ga, gb: ground at its ends. A level crown and two even ramps, 8 % at most. */
 export function bridgeDeck(b: Bridge, t: number, ga: number, gb: number): number {
   const len = Math.hypot(b.b.x - b.a.x, b.b.z - b.a.z), m = Math.min(t, 1 - t) * len, g = t < 0.5 ? ga : gb;
-  // To its tower, or further if that would be steeper than 8 %.
-  const shore = Math.max((t < 0.5 ? b.at[0] : 1 - b.at[1]) * len, ((b.deck - g) * 1.175) / 0.08);
+  // To the level crown, or further if the approach would be steeper than 8 %.
+  const crown = b.crown ?? b.at;
+  const shore = Math.max((t < 0.5 ? crown[0] : 1 - crown[1]) * len, ((b.deck - g) * 1.175) / 0.08);
   const u = Math.min(1, m / shore);
   return g + 0.12 + (b.deck - g) * u * u * (3 - 2 * u) * 0.35 + (b.deck - g) * u * 0.65;
 }

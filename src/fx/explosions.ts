@@ -27,6 +27,17 @@ export class Explosions {
     this.fire = new Billboards(scene, 1200, "fire", sunDir);
   }
 
+  /** A building settling into rubble sends rolling dust across its footprint. Reuse the smoke pool. */
+  masonryDust(x: number, floor: number, z: number, radius: number) {
+    const spread = Math.max(3, Math.min(24, radius));
+    for (let i=0;i<24;i++) {
+      const a=(i+Math.random())*Math.PI/12, dx=Math.cos(a), dz=Math.sin(a);
+      const r=spread*(.45+Math.random()*.4);
+      this.smoke.spawn(x+dx*r, floor+1+Math.random()*3, z+dz*r, dx*4, 2+Math.random()*3, dz*4,
+        {life:2.6+Math.random()*1.2, size0:3, size1:spread*.75+7, alpha:.45, heat:0, drag:.8});
+    }
+  }
+
   /** A warhead detonation at `at`; `drift` is the velocity the cloud inherits (m/s). */
   blast(at: Vector3, scale = 1, drift?: Vector3) {
     const dx = drift?.x ?? 0, dy = drift?.y ?? 0, dz = drift?.z ?? 0;

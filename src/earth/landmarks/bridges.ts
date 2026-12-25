@@ -229,7 +229,10 @@ class Span {
 }
 const span = (k: Kit, name: string) => new Span(k, BRIDGES.find((b) => b.name.startsWith(name))!);
 /** From the shore ends of the deck to the anchorages. */
-const between = (s: Span, w: number): [number, number] => { const [a, b] = s.lifts(4.5); return [Math.max(a + 8, s.t[0] - w), Math.min(b - 8, s.t[1] + w)]; };
+const between = (s: Span, west: number, east = west): [number, number] => {
+  const [a, b] = s.lifts(4.5);
+  return [Math.max(a + 8, s.t[0] - west), Math.min(b - 8, s.t[1] + east)];
+};
 
 /** Queensboro: a cantilever of silver-tan steel. You drive through the inside of it. */
 export const queensboro: Builder = (k) => {
@@ -435,7 +438,9 @@ export const brooklyn: Builder = (k) => {
 };
 
 export const manhattan: Builder = (k) => {
-  const s = span(k, "Manhattan"), { f } = k, skin = S.blueSteel, lace = S.blueLace, top = s.b.tower, ends = between(s, 220), C = [-20.5, -15.8, 15.8, 20.5];
+  const s = span(k, "Manhattan"), { f } = k, skin = S.blueSteel, lace = S.blueLace, top = s.b.tower;
+  // The west side cable starts 284.3 m along the alignment, over its existing shore anchorage.
+  const ends = between(s, s.t[0] - 284.3, 220), C = [-20.5, -15.8, 15.8, 20.5];
   for (const x of s.t) {
     const y = s.deck(x);
     for (const z of [-18.2, 18.2]) f.tier(rect(9, 5, x, z), -16, 6, S.granite, { to: rect(8, 4.4, x, z), roof: S.granite, parapet: 0 });

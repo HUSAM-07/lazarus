@@ -15,7 +15,7 @@ const shot=name=>page.shot(join(out,name+".png"));
 const until=(expr,sec=25)=>page.until(expr,sec);
 function fly() {
   const i=window.__saad.input,f=window.f,center=window.pad.center;
-  const trip=window.trip={phase:"climb",time:0,peakSpeed:0,leg:0,yaw:f.heading,lastSink:0};
+  const trip=window.trip={phase:"climb",time:0,peakSpeed:0,leg:0,yaw:f.heading,lastSink:0,trimEngaged:false,flareStarted:false,hoverCaptured:false};
   const sx=f.position.x,sz=f.position.z, routeHeading=Math.atan2(center.x-sx,sz-center.z);
   const horizontal=Math.hypot(center.x-sx,center.z-sz);
   trip.altitude=window.h.cruiseAltitude;trip.routeLength=horizontal;
@@ -36,6 +36,13 @@ function fly() {
       window.__devTick=undefined;return;
     }
     if(trip.phase==="climb"){dx=sx-f.position.x;dz=sz-f.position.z;}
+    i.release("KeyT");
+    if(trip.phase==="cruise" && !trip.trimEngaged && f.agl>10) {
+      i.press("KeyT");trip.trimEngaged=true;
+    } else if(f.cruiseTrim && !trip.flareStarted && dist<=f.stoppingDistance+60) {
+      i.press("KeyT");trip.flareStarted=true;trip.releaseSpeed=speed;
+    }
+    if(trip.flareStarted && speed<.6)trip.hoverCaptured=true;
     const d=Math.hypot(dx,dz),wanted=Math.min(73,Math.sqrt(2*2.6*d),d*.35);
     const vx=d?dx/d*wanted:0,vz=d?dz/d*wanted:0;
     const sn=Math.sin(f.heading),cs=Math.cos(f.heading);
@@ -43,8 +50,10 @@ function fly() {
     const drag=.025+.00069*speed;
     const af=clamp(.55*(vx*sn-vz*cs-vf)+vf*drag,-4.3,6.3);
     const ar=clamp(.55*(vx*cs+vz*sn-vr)+vr*(drag+.042+.0004*Math.abs(vr)),-4.5,4.5);
-    const px=cyclic(Math.atan2(ar,9.81),-.045*vr,.47),py=-cyclic(-Math.atan2(af,9.81),.04*vf,.57);
+    const px=cyclic(Math.atan2(ar,9.81),clamp(-.045*vr,-.51,.51),.47),py=-cyclic(-Math.atan2(af,9.81),clamp(.04*vf,-.59,.49),.57);
     const stick=Math.max(1,Math.hypot(px,py));i.stick.x=px/stick;i.stick.y=py/stick;
+    if(f.cruiseTrim || trip.trimEngaged && !trip.flareStarted)i.stick.y=0;
+    if(trip.flareStarted && !trip.hoverCaptured)i.stick.x=i.stick.y=0;
     const goal=dist<130?-1.0328800388:routeHeading;
     const yawCommand=wrap(goal-f.heading)-.38*wrap(f.heading-trip.yaw)/Math.max(.001,dt);
     trip.yaw=f.heading;key("KeyE",yawCommand>.015);key("KeyQ",yawCommand<-.015);
@@ -91,6 +100,7 @@ try {
   const landing=await page.ev("({...trip,feet:f.supportedWheels,offset:Math.hypot(f.position.x-pad.center.x,f.position.z-pad.center.z),height:f.position.y,deck:pad.center.y,damage:f.damage,surface:f.surface})");
   assert.equal(landing.phase,"landed",JSON.stringify(landing));assert.equal(landing.feet,3);assert.equal(landing.damage,0);
   assert.ok(landing.offset<1 && Math.abs(landing.height-landing.deck)<.30 && landing.lastSink<2.6);
+  assert.ok(landing.trimEngaged && landing.releaseSpeed>68 && landing.hoverCaptured,"T cruise and hands-off capture of the approach hover");
   assert.ok(landing.peakSpeed>60 && landing.routeLength>6500 && landing.surface==="roof");
   assert.equal(await page.ev("e.map.span"),192,"final approach map shows 96 metres across");
   await until("f.velocity.lengthSq()<.14");await tap("KeyR");await until("f.safeExit");

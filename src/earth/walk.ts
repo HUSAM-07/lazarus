@@ -1,3 +1,4 @@
+import type { ActionPrompt } from "../ui/contextHud";
 import { Group, type LOD, Quaternion, Vector3, Vector4, type Object3D, type PerspectiveCamera, type Scene } from "three";
 import type { Input } from "../engine/input";
 import { cityEdge, FIELD } from "./layout";
@@ -46,7 +47,7 @@ export class EarthWalk {
   helicopter?: Helicopter;
   state: WalkState = "aboard";
   readonly astro: Astronaut;
-  prompt: { key: string; text: string } | null = null;
+  prompt: ActionPrompt | null = null;
   private frame = new Group();
   private waypoints: Vector3[] = [];
   private hit = Ground.hit();

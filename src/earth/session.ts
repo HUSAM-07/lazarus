@@ -20,7 +20,8 @@ import { AirFlight, ENTRY, type AirTelemetry } from "./flight";
 import { Fragments } from "./fx/fragments";
 import { createEntryFx } from "./fx";
 import { Helicopter } from "./helicopter";
-import { PlayerMap } from "./hud/playerMap";
+import { PlayerMap, type MapResident } from "./hud/playerMap";
+import { passengers as crewStories } from "./helicopter/stories";
 import { save } from "../game/save";
 import { StreetDialogue } from "./square/dialogue";
 import { BARISTA } from "./square/plan";
@@ -82,6 +83,7 @@ export class EarthSession {
   readonly pilot: Person;
   active = false;
   private map: PlayerMap;
+  private residents: MapResident[] = [];
   private seated: PersonPose = { mode: "sit", speed: 0, phase: 0, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
   private mapAhead = new Vector3();
   private hud: ReturnType<typeof createAirHud>;
@@ -89,6 +91,7 @@ export class EarthSession {
   private audio: ReturnType<typeof createAirAudio> | null = null;
   private streetAudio?: StreetAudio;
   private audibleSteps = false;
+  private passengerSteps = new Int32Array(6);
   private passerby = (x: number, z: number, distance: number) => {
     if (!this.audibleSteps) return;
     const cam = this.host.camera, m = cam.matrixWorld.elements;
@@ -168,15 +171,19 @@ export class EarthSession {
         if (traffic && traffic.t < car) return { fraction: traffic.t, target: traffic.id };
         return Number.isFinite(car) ? { fraction: car, target: -1 } : null;
       },
-      fired: barrel => { if (this.walk.state !== "helicopter") ship.guns.fire(barrel); host.cannon(); },
-      impact: (point, target, box) => {
+      fired: (barrel, burst) => {
+        if (this.walk.state !== "helicopter") ship.guns.fire(barrel);
+        else if (burst) this.helicopter.passengers.signal();
+        host.cannon();
+      },
+      impact: (point, target, box, burst) => {
         const street = this.world.street;
         let broke = false;
         if (target === -1) broke = this.car.damageBy(.38, point);
         else if (target !== null) broke = street.traffic?.damageBy(target, .38) ?? false;
         else if (box?.streetProp !== undefined) broke = street.breakProp(box.streetProp);
         else if (box?.parkedCar !== undefined) broke = street.damageParked(box.parkedCar, .38);
-        else if (box?.building !== undefined) broke = this.world.city.strike(box);
+        else if (box?.building !== undefined) broke = this.world.city.strike(box, burst);
         else if (box) broke = this.world.square.strike(box);
         const water = !box && target === null && point.y <= this.world.ground.waterAt(point.x, point.z) + .12 && this.world.ground.depth(point.x, point.z) > 0;
         const distance = point.distanceTo(host.camera.position);
@@ -188,7 +195,10 @@ export class EarthSession {
           this.impacts.spawn(point, this.tmp.set(0, 1, 0), true, broke ? 1.5 : .28);
           if (broke) {
             this.fragments.scatter(point, box?.building !== undefined);
-            if (box?.building !== undefined) this.explosions.blast(point, .12);
+            if (box?.building !== undefined) {
+              this.explosions.blast(point, .12);
+              this.explosions.masonryDust(box.x,this.world.terrain.heightAt(box.x,box.z),box.z,Math.max(box.hx,box.hz));
+            }
           }
           this.streetAudio?.impact(distance, broke);
         }
@@ -215,9 +225,15 @@ export class EarthSession {
       .then(() => {
         this.helicopter.reset();
         this.helicopter.setDestination(this.world.square.rooftop);
+        this.helicopter.passengers.setDestination(this.world.square.rooftop, this.world.street.crosswalks);
         this.world.scene.add(this.car.object);
         this.walk.car = this.car;
         const people = this.world.street.people;
+        this.residents=[...(people?.regulars.actors ?? []), ...this.helicopter.passengers.actors.map(a=>({
+          id:"passenger-"+a.id, name:crewStories[a.id].name,
+          get x(){return a.position.x;}, get z(){return a.position.z;},
+          get visible(){return a.phase!=="aboard" && a.phase!=="boarding" && a.phase!=="unloading" && a.phase!=="unavailable";},
+        }))];
         if (people) {
           people.stallOpen = i => this.world.square.stallOpen(i);
           people.regulars.onExchange = (a, b) => { if (this.audibleSteps) this.dialogue.exchange(a, b, this.walk); };
@@ -368,7 +384,11 @@ export class EarthSession {
   leave(ascent = false) {
     this.startInTransport = false;
     // Returning to space preserves the physical payload. A new mission starts with the hangar car.
-    if (!ascent) this.helicopter.reset();
+    if (!ascent) {
+      this.helicopter.reset();
+      this.world.square.rooftop.reset();
+      this.dialogue.reset();
+    }
     if (!this.active) {
       if (!ascent && this.cargo.attached) { this.cargo.reset(); this.car.reset(); this.air.payloadKg = 0; }
       return;
@@ -383,11 +403,10 @@ export class EarthSession {
     this.world.square.resetDamage();
     this.world.city.resetDamage();
     this.map.hide();
-    this.dialogue.reset();
+    this.dialogue.close();
     this.world.street.people?.regulars.reset();
     this.walk.reset(keepCar);
     this.world.airport.resetTraffic();
-    this.world.square.rooftop.reset();
     if (this.pilot.root.parent === ship.root) this.pilot.root.removeFromParent();
     this.coffee = "new";
     this.world.square.setCoffeeReady(false);
@@ -423,13 +442,15 @@ export class EarthSession {
     const belly = host.ship.belly!;
     air.gearDown = belly.gearTarget > 0.5;
     // Out for a walk: the ship stands on its gear, locked.
-    this.helicopter.passengers.tick(live ? dt : 0);
     const roof = this.world.square.rooftop;
     const ride = roof.advance(live ? dt : 0,this.walk.state === "walking" ? this.walk.position : undefined);
     if (ride) {
+      // Follow camera smoothing operates in the moving cabin frame, so the eye stays below its ceiling.
+      host.camera.position.y += ride;
       this.walk.astro.position.y += ride;
       this.walk.position.y += ride;
     }
+    this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
       const regulars = this.world.street.people?.regulars;
@@ -441,6 +462,7 @@ export class EarthSession {
         } else this.visitCounter(dt, input);
         const p = this.walk.prompt;
         if (regulars && !lift) this.dialogue.update(dt, input, this.walk, regulars, p === ORDER || p === BREW || p === COLLECT || p === CHAT);
+        this.dialogue.passenger(input,this.walk,this.helicopter.passengers);
       }
     }
     else if (live && this.cargo.flightReady) {
@@ -474,11 +496,12 @@ export class EarthSession {
     const emitter = rotorcraft ?? air;
     const fire = rotorcraft ? !rotorcraft.grounded && rotorcraft.engineOn : !this.walk.active;
     this.pulses.update(live ? dt : 0, live && fire && !input.freeLook && (input.fireHeld || input.down("KeyX")),
-      emitter.position, emitter.quaternion, emitter.velocity, rotorcraft ? TRANSPORT_PULSE : undefined);
+      emitter.position, emitter.quaternion, emitter.velocity, rotorcraft ? TRANSPORT_PULSE : undefined,
+      !!rotorcraft && live && fire && !input.freeLook && input.justPressed("KeyZ"));
     if (live) this.world.city.advanceDamage(dt);
-    this.fragments.update(dt);
-    this.impacts.update(dt);
-    this.explosions.update(dt, host.camera);
+    this.fragments.update(live ? dt : 0);
+    this.impacts.update(live ? dt : 0);
+    this.explosions.update(live ? dt : 0, host.camera);
 
     if (!this.audio) {
       const a = host.audioOut();
@@ -497,6 +520,15 @@ export class EarthSession {
     this.dialogue.locate(cam.position, right[0], right[2]);
     this.audibleSteps = live && view === "walking";
     if (people && this.streetAudio) people.footfall = this.passerby;
+    if (this.audibleSteps && this.streetAudio && this.helicopter.passengers.state !== "aboard") {
+      for (const actor of this.helicopter.passengers.actors) {
+        const step = Math.floor(actor.stride / Math.PI);
+        if (step === this.passengerSteps[actor.id]) continue;
+        this.passengerSteps[actor.id] = step;
+        if (actor.walk > .1 && actor.position.distanceToSquared(cam.position) < 9 ** 2)
+          this.passerby(actor.position.x, actor.position.z, actor.position.distanceTo(cam.position));
+      }
+    }
     this.streetAudio?.update(people?.crowdLevel ?? 0, view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
     if (live && input.justPressed("KeyJ")) {
       save.settings.earthMap = !save.settings.earthMap;
@@ -505,7 +537,7 @@ export class EarthSession {
     if (live && input.justPressed("KeyU")) this.map.next(view);
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
     const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rotorcraft?.position ?? air.position;
-    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, people?.regulars.actors, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
+    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
     else this.map.hide();
 
     const x = this.hudExtra;

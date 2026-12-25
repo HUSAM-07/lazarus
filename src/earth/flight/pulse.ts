@@ -15,13 +15,15 @@ const LIFE = 1.7;
 const SHIP_MOUNT = new Vector3(5.82,1.08,-50.16);
 const NOSE = new Vector3(0, 0, -1);
 const TRAIL = new Vector3(0.62, 0.62, 6);
+const BURST_SHAPE = new Vector3(2.4, 2.4, 3.1);
+const BLUE = new Color(1.1, 3.2, 4.5), VIOLET = new Color(4.9, 1.2, 6.2);
 
 interface PulseEvents<T> {
   /** A damageable object's first intersection on the segment. This query has no side effects. */
   trace(from: Vector3, to: Vector3): { fraction: number; target: T } | null;
   /** Reused world point. Scenery collisions supply the actual registered box. */
-  impact(point: Vector3, target: T | null, box?: SolidBox): void;
-  fired?(barrel: number): void;
+  impact(point: Vector3, target: T | null, box: SolidBox | undefined, burst: boolean): void;
+  fired?(barrel: number, burst: boolean): void;
 }
 
 class Pulse {
@@ -29,6 +31,7 @@ class Pulse {
   readonly velocity = new Vector3();
   readonly rotation = new Quaternion();
   life = 0;
+  burst = false;
 }
 
 /** Two alternating lights from the ship's nose. All live pulses share one draw call. */
@@ -42,10 +45,11 @@ export class EarthPulses<T> {
   private count = 0;
   private barrel = 0;
   private cooldown = 0;
+  private burstCooldown = 0;
 
   constructor(scene: Scene, private ground: Ground, private solids: Solids, private events: PulseEvents<T>) {
     const material = new MeshBasicMaterial({
-      color: new Color(1.1, 3.2, 4.5), blending: AdditiveBlending, transparent: true, depthWrite: false,
+      color: 0xffffff, blending: AdditiveBlending, transparent: true, depthWrite: false,
     });
     this.mesh = new InstancedMesh(new OctahedronGeometry(1), material, this.pool.length);
     this.mesh.name = "Earth nose pulses";
@@ -53,11 +57,14 @@ export class EarthPulses<T> {
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.mesh.setColorAt(0, BLUE);
+    this.mesh.instanceColor!.setUsage(DynamicDrawUsage);
     scene.add(this.mesh);
   }
 
   clear() {
     this.count = this.mesh.count = this.barrel = this.cooldown = 0;
+    this.burstCooldown = 0;
     this.mesh.visible = false;
   }
 
@@ -68,19 +75,20 @@ export class EarthPulses<T> {
     this.mesh.material.dispose();
   }
 
-  private fire(position: Vector3, orientation: Quaternion, velocity: Vector3, mount = SHIP_MOUNT) {
+  private fire(position: Vector3, orientation: Quaternion, velocity: Vector3, mount: Vector3, burst: boolean) {
     if (this.count === this.pool.length) return;
     const pulse = this.pool[this.count++], barrel = this.barrel, side = barrel ? 1 : -1;
     this.barrel = 1 - barrel;
     // The nose barrels flank the canopy. Both point toward the centreline ahead of the hull.
     pulse.position.copy(mount).setX(side * mount.x).applyQuaternion(orientation).add(position);
     this.direction.set(-side * mount.x, -mount.y, -550).normalize().applyQuaternion(orientation);
-    pulse.velocity.copy(this.direction).multiplyScalar(SPEED).add(velocity);
+    pulse.burst = burst;
+    pulse.velocity.copy(this.direction).multiplyScalar(burst ? 210 : SPEED).add(velocity);
     const speed = pulse.velocity.length();
     if (speed > 0) this.direction.copy(pulse.velocity).divideScalar(speed);
     pulse.rotation.setFromUnitVectors(NOSE, this.direction);
-    pulse.life = Math.min(LIFE, RANGE / Math.max(1, speed));
-    this.events.fired?.(barrel);
+    pulse.life = Math.min(burst ? 3 : LIFE, RANGE / Math.max(1, speed));
+    this.events.fired?.(barrel, burst);
     return pulse;
   }
 
@@ -115,7 +123,7 @@ export class EarthPulses<T> {
     return Infinity;
   }
 
-  private sweep(from: Vector3, to: Vector3): boolean {
+  private sweep(from: Vector3, to: Vector3, burst: boolean): boolean {
     const reach = Math.hypot(to.x - from.x, to.z - from.z) * 0.5;
     const n = this.solids.query((from.x + to.x) * 0.5, (from.z + to.z) * 0.5, reach + 0.01, this.nearby);
     let fraction = this.surface(from, to), nearest: SolidBox | undefined;
@@ -135,16 +143,19 @@ export class EarthPulses<T> {
     }
     if (fraction > 1) return false;
     from.lerp(to, fraction);
-    this.events.impact(from, target, nearest);
+    this.events.impact(from, target, nearest, burst);
     return true;
   }
 
-  update(dt: number, trigger: boolean, position: Vector3, orientation: Quaternion, velocity: Vector3, mount = SHIP_MOUNT) {
+  update(dt: number, trigger: boolean, position: Vector3, orientation: Quaternion, velocity: Vector3, mount = SHIP_MOUNT, requestBurst = false) {
     if (dt <= 0) return;
-    const due = this.cooldown;
-    this.cooldown = Math.max(0, due - dt);
-    const born = trigger && due < dt ? this.fire(position, orientation, velocity, mount) : undefined;
-    if (born) this.cooldown = Math.max(0, INTERVAL - (dt - due));
+    this.burstCooldown = Math.max(0, this.burstCooldown-dt);
+    const burst = requestBurst && this.burstCooldown === 0;
+    const due = burst ? 0 : this.cooldown;
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    const born = (burst || trigger) && due < dt ? this.fire(position, orientation, velocity, mount, burst) : undefined;
+    if (born && burst) this.burstCooldown = 1.3;
+    else if (born) this.cooldown = Math.max(0, INTERVAL - (dt - due));
     if (!this.count) return;
     let drawn = 0;
     for (let i = 0; i < this.count;) {
@@ -155,7 +166,7 @@ export class EarthPulses<T> {
       pulse.life -= h;
       for (let part = 0; part < pieces; part++) {
         const to = this.end.copy(from).addScaledVector(pulse.velocity, h / pieces);
-        if (this.sweep(from, to)) {
+        if (this.sweep(from, to, pulse.burst)) {
           pulse.life = 0;
           break;
         }
@@ -166,11 +177,12 @@ export class EarthPulses<T> {
         this.pool[this.count] = pulse;
         continue;
       }
-      this.mesh.setMatrixAt(drawn++, this.transform.compose(from, pulse.rotation, TRAIL));
+      this.mesh.setColorAt(drawn, pulse.burst ? VIOLET : BLUE);
+      this.mesh.setMatrixAt(drawn++, this.transform.compose(from, pulse.rotation, pulse.burst ? BURST_SHAPE : TRAIL));
       i++;
     }
     this.mesh.visible = drawn > 0;
     this.mesh.count = drawn;
-    if (drawn) this.mesh.instanceMatrix.needsUpdate = true;
+    if (drawn) this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = true;
   }
 }

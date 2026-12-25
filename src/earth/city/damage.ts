@@ -37,7 +37,7 @@ export class BuildingDamage {
     this.batches.push({ owners, pos: attribute("aPos"), size: attribute("aSize"), tint: attribute("aTint") });
   }
 
-  strike(id: number, ground: number, height: number, nearby: SolidBox[], count: number) {
+  strike(id: number, ground: number, height: number, nearby: SolidBox[], count: number, burst = false) {
     let site = this.touched.get(id);
     if (!site) {
       const rows: Row[] = [];
@@ -57,7 +57,7 @@ export class BuildingDamage {
     }
     if (site.damage >= 1) return false;
     const powered = site.damage < .55;
-    site.damage = Math.min(1, site.damage + 1 / (2.8 + Math.min(9, height / 13)));
+    site.damage = Math.min(1, site.damage + (burst ? .58 : 1 / (2.8 + Math.min(9, height / 13))));
     if (powered && site.damage >= .55) this.onPower?.(id, false);
     this.settling.add(site);
     return site.damage === 1;
@@ -75,7 +75,7 @@ export class BuildingDamage {
 
   update(dt: number) {
     for (const site of this.settling) {
-      site.progress = Math.min(site.damage, site.progress + dt * 1.5);
+      site.progress = Math.min(site.damage, site.progress + dt * (site.damage === 1 ? .48 : 1.5));
       this.apply(site, site.progress);
       if (site.progress === site.damage) this.settling.delete(site);
     }

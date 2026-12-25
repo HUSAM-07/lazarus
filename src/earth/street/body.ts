@@ -32,6 +32,8 @@ const enum Slot {
   Bundle = 8,
   Stem = 9,
   Bloom = 10,
+  Recorder = 11,
+  Coffee = 12,
 }
 
 /** An oval slice of a limb: height, middle (x forwards, z right), radii. */
@@ -48,7 +50,7 @@ const FACE: readonly (readonly number[])[] = [
 ];
 
 /** Faces +x, right is +z, feet at 0, 1.76 m tall. Colour slots travel as whole numbers. */
-export function body(level: 0 | 1 | 2): Shape {
+export function body(level: 0 | 1 | 2, transport = false): Shape {
   const s = new Shape(), pick = (n: number) => (level === 0 ? n : level === 1 ? Math.max(4, Math.round(n * 0.5)) : 4);
   // Shape stores √colour in 8 bits: this comes out as the slot itself.
   const as = (b: Bone, c: Slot) => s.as(b, [(c / 255) ** 2, 0, 0]);
@@ -94,6 +96,13 @@ export function body(level: 0 | 1 | 2): Shape {
     as(Bone.ArmR, Slot.Paper);
     s.quad([.03, .61, .133], [.03, .80, .133], [.03, .80, .273], [.03, .61, .273]);
     s.quad([.032, .61, .273], [.032, .80, .273], [.032, .80, .133], [.032, .61, .133]);
+    if (transport) {
+      as(Bone.ArmR, Slot.Recorder);
+      s.box(.005, .694, .219, .043, .825, .267, "");
+      as(Bone.ArmR, Slot.Coffee);
+      s.bar([.061, .776, .226], [.047, .651, .226], .032, .045, 8);
+      s.bar([.047, .651, .226], [.045, .643, .226], .048, .046, 8);
+    }
     // Delivery props move with the left hand and disappear with distance.
     as(Bone.ArmL, Slot.Bundle);
     s.box(-.018, .64, -.34, .050, .92, -.113, "");
@@ -182,10 +191,19 @@ void main() {
   vec3 p = position, n = normal.xyz;
   float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, role = mod(floor(aSet.w / 8.0), 8.0), hands = mod(aSet.w, 8.0);
 #ifdef TRANSPORT_CREW
-  hands = 0.; role = 0.;
+  float seatId = floor((seed - .124) / .132 + .5);
+  bool onErrand = aSet.w == -1. || aSet.w == -2.;
+  bool inConversation = aSet.w <= -2.;
+  bool hasPaper = seatId == 0. || seatId == 1. || seatId == 4.;
+  hands = inConversation ? 5. : onErrand && seatId != 2. ? 1. : 0.;
+  role = 0.;
 #endif
   bool carrying = aSet.w >= 64.0;
   float woman = role == 0.0 ? step(0.5, hash(seed, 1.0)) : (role == 2.0 || role == 3.0 || role == 4.0 ? 1.0 : 0.0), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
+#ifdef TRANSPORT_CREW
+  woman = seatId == 0. || seatId == 2. || seatId == 4. ? 1. : 0.;
+  tall = (woman > .5 ? .94 : 1.) * (.95 + .10 * hash(seed, 4.));
+#endif
   float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
   // The florist keeps a tote; the courier carries a delivery pack. Len wears a flat cap.
   if (role > 0.0) {
@@ -281,8 +299,17 @@ void main() {
   if (go < 0.05) p.x += 0.006 * sin(eTime * 1.7 + seed * 30.0) * p.y;
   p *= tall;
 #ifdef TRANSPORT_CREW
-  gone = bone == 7.0 || bone == 9.0 || bone == 10.0 || slot >= 7.0;
+  gone = bone == 7. || bone == 9. || bone == 10. && (woman < .5 || cap) ||
+         bone == 11. && !cap || bone == 8. && seatId != 0. && seatId != 3. || slot >= 7.;
   float seated = clamp(aSet.w,0.0,1.0);
+  float signal = max(0.0, aSet.w-1.0);
+  if(bone==4.0 && signal>0.0){
+    turn(p,n,vec2(0.0,1.13)*tall,1.08*signal*smoothstep(1.21,1.06,position.y));
+    turn(p,n,vec2(0.0,1.40)*tall,.74*signal*smoothstep(1.45,1.33,position.y));
+  }
+  if (onErrand && slot >= 7.)
+    gone = !(hasPaper && slot == 7. || seatId == 2. && (slot == 9. || slot == 10.) ||
+             seatId == 3. && slot == 11. || seatId == 5. && slot == 12.);
   if (seated > 0.) {
     if (bone == 1.0 || bone == 2.0) {
       if (position.y < .49) turn(p,n,vec2(.012,.49)*tall,-1.4*seated);
@@ -336,7 +363,14 @@ void main() {
 #ifdef TRANSPORT_CREW
   if (slot == 0.0 || slot == 1.0 || slot == 5.0 || slot == 6.0)
     vCol = mix(vec3(.076,.086,.052),vec3(.155,.150,.094),r2) * (slot == 5.0 ? .64 : 1.);
+  // Repeated jacket colours let the player recognize the same person on the roof and in a crowd.
+  if (slot == 0.) vCol = seatId == 0. ? vec3(.135,.205,.173) : seatId == 1. ? vec3(.15,.085,.049) :
+    seatId == 2. ? vec3(.28,.145,.115) : seatId == 3. ? vec3(.073,.105,.145) :
+    seatId == 4. ? vec3(.195,.157,.108) : vec3(.086,.106,.063);
   if (slot == 3.0) vCol = vec3(.051,.040,.030);
+  if (slot == 10.) vCol = vec3(.8,.78,.68);
+  if (slot == 11.) vCol = position.y > .798 ? vec3(.21,.23,.24) : vec3(.033,.038,.041);
+  if (slot == 12.) vCol = position.y < .652 ? vec3(.09,.078,.065) : vec3(.62,.46,.29);
 #endif
   vHow = vec2(slot, seed);
   air(vWp);

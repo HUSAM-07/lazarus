@@ -137,7 +137,7 @@ export class Helicopter {
       this.lookYaw *= ease; this.lookPitch *= ease;
     }
     const f = this.flight;
-    if (input.justPressed("KeyY")) this.toast("Black Hawk",this.passengers.toggle(f.safeExit && f.damage<1,f.position.y));
+    if (input.justPressed("KeyY")) this.toast("Black Hawk",this.passengers.toggle(f.safeExit,f.position.y));
     if (!this.passengers.moving) f.update(dt,input);
     this.pose(dt);
     this.pilot.pose(seated,dt);
@@ -150,9 +150,10 @@ export class Helicopter {
       this.sound?.update(f.rotor,f.collective,this.inside);
     } else if (this.sound) { this.sound.stop(); this.sound = undefined; }
     this.guidance.textContent = this.roof?.available ? approachCue(f,this.roof.center,this.cruiseAltitude) : "Times Square helipad unavailable";
-    this.instruments.textContent = `BLACK HAWK    ${Math.round(f.position.y)} m MSL    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
+    this.instruments.textContent = `BLACK HAWK    ${Math.round(f.position.y)} m MSL    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.cruiseTrim ? "CRUISE" : f.assist ? "HOVER ASSIST" : "MANUAL"}    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
+    const trimControl=f.cruiseTrim?"T / S · brake to hover":"T · trim forward cruise";
     this.controls.textContent = f.grounded && !f.engineOn ? "Arrows · ground dolly     R · start outside     G · exit     Y · passengers     V · view"
-      : `Space / C · raise / lower collective     W A S D or mouse · cyclic     Q / E · pedals     H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look     X · pulse${f.grounded ? "     R · shut down" : ""}`;
+      : `Space / C · collective     WASD or mouse · cyclic     Q / E · pedals     ${f.assist && !f.grounded ? trimControl+"     " : ""}H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look     X · pulse     Z · arc burst${f.grounded ? "     R · shut down" : ""}`;
   }
 
   camera(camera: PerspectiveCamera, dt: number) {
