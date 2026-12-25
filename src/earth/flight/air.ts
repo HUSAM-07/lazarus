@@ -1,6 +1,8 @@
 /**
  * The air, and what it does to the Lazarus. Pure functions: no state, no allocation.
  */
+import { SHIP } from "../../config";
+
 export const R_AIR = 287.053;
 
 export interface Air {
@@ -48,7 +50,7 @@ export function atmosphere(z: number, out: Air): Air {
  * (HL-20: 3.6 trimmed), but they have no wings to unfold.
  */
 export const HULL = {
-  mass: 120000,
+  mass: SHIP.mass,
   area: 600,
   span: 55,
   chord: 35,

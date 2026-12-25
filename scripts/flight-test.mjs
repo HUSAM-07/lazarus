@@ -875,6 +875,20 @@ test("gear and landing here", (T) => {
 // ---------------------------------------------------------------- the mouse as the stick (what the game starts with)
 const byStick = (world, gear) => { const f = fly(world, gear); f.ship.pointing = false; return f; };
 const hold = (f, x, y = 0) => ((f.keys.stick.x = x), (f.keys.stick.y = -y));
+test("bank keys: level coordinated turn", (T) => {
+  for (const [key,side] of [["KeyQ",-1],["KeyE",1]]) {
+    const f=byStick(SEA).enter(V3(0,1600,0),V3(0,0,-155),3);
+    f.run(4);
+    const y=f.ship.position.y;
+    f.keys.set(key); f.run(10);
+    T.near(side*f.ship.tele.bank,42,6,"bank");
+    T.ok(side*track(f.ship)>22,"track follows bank");
+    T.near(f.ship.position.y,y,7,"altitude");
+    f.keys.set(); f.run(8);
+    T.near(f.ship.tele.bank,0,2,"wings level on release");
+  }
+});
+
 test("stick: default", (T) => {
   const s = new AirFlight(new Ground(SEA.h, SEA.s), SEA.s, feet, { touchdown() {}, crash() {}, damage() {}, toast() {}, boom() {} });
   T.ok(s.pointing === false && s.assist, "direct control, computer on");

@@ -21,7 +21,10 @@ import { createShardGeometry, DebrisField, type Collider } from "./world/debris"
 import { createEarth } from "./world/earth";
 import { createSky } from "./world/sky";
 import { createShipModel, type ShipModel } from "./ship/shipModel";
+import { loadedInertia } from "./ship/cargoInertia";
 import { FlightModel } from "./ship/flight";
+import { surfaceFrame } from "./ship/earthOrbit";
+import { ENTRY } from "./earth/flight/guidance";
 import { LAZARUS_SPEC, RcsFlight } from "./ship/rcsFlight";
 import { LandingSim } from "./game/landing";
 import type { Readout } from "./game/readouts";
@@ -184,7 +187,18 @@ function boot() {
   // The Lazarus in precision mode: the Ranger's Newtonian RCS physics, scaled
   // up. It takes over when the gear comes down near the Moon (real 1.62 m/s²
   // gravity, hover jets, B to hold a hover) and hands back when it goes up.
-  const lazRcs = new RcsFlight(LAZARUS_SPEC);
+  const lazRcs = new RcsFlight({ ...LAZARUS_SPEC, angAccel: LAZARUS_SPEC.angAccel.clone() });
+  function spacePayload(kg: number) {
+    const linear = flight.thrustAuthority = SHIP.mass / (SHIP.mass + kg);
+    const turn = loadedInertia(0, flight.turnAuthority).divide(loadedInertia(kg, new Vector3()));
+    const spec = lazRcs.spec;
+    spec.angAccel.copy(LAZARUS_SPEC.angAccel).multiply(turn);
+    spec.rcsLateral = LAZARUS_SPEC.rcsLateral * linear;
+    spec.rcsUp = LAZARUS_SPEC.rcsUp * linear;
+    spec.rcsDown = LAZARUS_SPEC.rcsDown * linear;
+    spec.rcsAxial = LAZARUS_SPEC.rcsAxial * linear;
+    spec.main = LAZARUS_SPEC.main * linear;
+  }
   let lazMode: "flight" | "rcs" = "flight";
   /** Whatever the player is flying right now. */
   let craft: Craft = flight;
@@ -250,6 +264,7 @@ function boot() {
     to.velocity.copy(from.velocity);
     to.angular.set(0, 0, 0);
     if (m === "rcs") {
+      flight.orbit.stop();
       lazRcs.locked = false;
       lazRcs.rollHold = 0;
       lazRcs.sas = "rate";
@@ -308,8 +323,10 @@ function boot() {
   let earthLoading = false;
   const onEarth = () => !!earthSide?.active;
   /** Where on the globe you went in: climbing back out returns you there. */
-  const entryDir = new Vector3(0, 1, 0);
   const UP = new Vector3(0, 1, 0);
+  const entryDir = earth.landing.clone();
+  let localFrame = surfaceFrame(entryDir, UP);
+  let holdingOrbitEntry = false;
   const earthStatus: EarthStatus = {
     get inside() { return onEarth(); },
     get landing() { return earth.landing; },
@@ -321,10 +338,17 @@ function boot() {
     get toField() { return earthSide?.active ? earthSide.toField : Infinity; },
     get agl() { return earthSide?.tele.agl ?? Infinity; },
     get outside() { return !!earthSide?.active && (earthSide.walk.onFoot || earthSide.walk.driving); },
-    get driving() { return !!earthSide?.active && earthSide.walk.driving; },
-    get toSquare() { return earthSide?.active ? earthSide.toSquare : Infinity; },
+    get drivingHangarCar() { return !!earthSide?.active && earthSide.walk.driving && earthSide.car.vehicleId === 0; },
+    hangarCar(out) {
+      if (!earthSide?.active) return false;
+      const car = earthSide.car, hangar = car.fleetCars[0];
+      if (!hangar || (car.vehicleId === 0 && !car.suspended && (earthSide.walk.onFoot || earthSide.walk.driving))) return false;
+      out.copy(hangar.position); out.y += 1.7;
+      return true;
+    },
+    get toSquare() { return earthSide?.active ? earthSide.car.distanceToSquare(0) : Infinity; },
     get toDrive() {
-      const by = earthSide?.car.tele.toGo ?? -1;
+      const by = earthSide?.car.vehicleId === 0 ? earthSide.car.tele.toGo : -1;
       return by >= 0 ? by : earthStatus.toSquare;
     },
     target(out, from) {
@@ -376,14 +400,22 @@ function boot() {
     // otherwise park the ship in mid-air). A boost the other way still gets you out.
     const pull = Math.min(1, Math.max(0, (20000 - alt) / 10000)) * 620;
     let fall = -craft.velocity.dot(tmp);
-    if (fall < pull) {
+    if (!flight.orbit.active && fall < pull) {
       const dv = Math.min(pull - fall, 900 * dt);
       craft.velocity.addScaledVector(tmp, -dv);
       fall += dv;
     }
     if (earthSide?.approach(alt, fall)) {
       entryDir.copy(tmp);
-      goDown();
+      localFrame = surfaceFrame(entryDir, craft.velocity);
+      if (flight.orbit.active) {
+        const toCity = localFrame.clone().invert();
+        goDown({ position: new Vector3(ENTRY.x, EARTH.entryAltitude, ENTRY.z), velocity: craft.velocity.clone().applyQuaternion(toCity), quaternion: toCity.multiply(craft.quaternion) });
+      } else goDown();
+    } else if (alt < 2600 && flight.orbit.active) {
+      // A grazing orbit can climb back out while city assets finish loading. Hold the incoming state
+      // under the whiteout, including its downward momentum, until EarthSession takes the controls.
+      holdingOrbitEntry = true;
     } else if (alt < 2600) {
       // Down before the world is built: hang in the plasma until it is.
       craft.position.addScaledVector(tmp, 2600 - alt);
@@ -391,6 +423,8 @@ function boot() {
     }
   }
   function goDown(at?: Parameters<EarthSession["enter"]>[0]) {
+    holdingOrbitEntry = false;
+    flight.orbit.stop();
     setLazMode("flight");
     chase.setRig("lazarus");
     weapons.deployed = false;
@@ -401,12 +435,16 @@ function boot() {
     craft = earthSide!.air;
   }
   function leaveForSpace() {
-    earthSide!.leave();
-    flight.reset(tmp.copy(earth.center).addScaledVector(entryDir, earth.radius + 21000).clone(), earth.center.clone().addScaledVector(entryDir, earth.radius * 4), entryDir.clone().multiplyScalar(620));
+    spacePayload(earthSide!.cargo.massKg);
+    const fromAir = runner.isFreeFlight, attitude = localFrame.clone().multiply(craft.quaternion);
+    const velocity = fromAir ? craft.velocity.clone().applyQuaternion(localFrame) : entryDir.clone().multiplyScalar(620);
+    earthSide!.leave(true);
+    flight.reset(earth.center.clone().addScaledVector(entryDir, earth.radius + 21000), earth.center.clone().addScaledVector(entryDir, earth.radius * 4), velocity);
+    if (fromAir) flight.quaternion.copy(attitude);
     craft = flight;
     camera.position.set(0, 24, 106).applyQuaternion(flight.quaternion).add(flight.position);
     fade();
-    hud.toast("Orbit", "Back above the Earth", false);
+    hud.toast("Above the atmosphere", runner.isFreeFlight ? "O to make a circular Earth orbit" : "Back above the Earth", false);
   }
   /** Cut to another place: a quick fade up from black. */
   const fadeEl = document.createElement("div");
@@ -675,8 +713,12 @@ function boot() {
     const def = missionById(id);
     if (!def) return;
     earthSide?.leave();
+    spacePayload(0);
     if (def.earth) loadEarth();
     homeward = 0;
+    holdingOrbitEntry = false;
+    entryDir.copy(earth.landing);
+    localFrame = surfaceFrame(entryDir, UP);
     currentId = id;
     setVehicle(def.vehicle ?? "lazarus");
     const spawn = runner.start(def, missionEnv);
@@ -778,6 +820,7 @@ function boot() {
     fadeEl.classList.remove("wait");
     fadeEl.textContent = "";
     earthSide?.leave();
+    spacePayload(0);
     runner.dispose();
     debris.restoreAll();
     input.releaseLock();
@@ -1195,7 +1238,7 @@ function boot() {
     const active = mode === "flying" && (input.locked || devActive) && !dead;
     if (mode === "flying") {
       // V: first ↔ third person (ship, moonwalk or station). N: the next third-person shot.
-      const driving = onEarth() && earthSide!.walk.driving; // the car has views of its own
+      const driving = onEarth() && (earthSide!.walk.driving || earthSide!.walk.state === "helicopter"); // ground vehicles and the H4 own their cameras
       if (input.justPressed("KeyV") && !aboard.inside && !driving) {
         const a = walker();
         if (a) {
@@ -1214,6 +1257,19 @@ function boot() {
   }
 
   function spaceKeys(active: boolean) {
+      if (active && runner.isFreeFlight && vehicle === "lazarus" && craft === flight && !harborDock.engaged && !eva.active && !aboard.inside) {
+        if (input.justPressed("KeyO")) {
+          if (flight.orbit.active) {
+            flight.orbit.stop();
+            holdingOrbitEntry = false;
+            hud.toast("Orbital flight released", "Flight assist active", false);
+          } else if (flight.orbit.start(flight.position, flight.velocity, flight.forward(tmp), flight.thrustAuthority)) {
+            hud.toast("Orbital insertion burn", "Building tangential speed · use thrust to take over", false);
+          } else hud.toast("Orbit insertion unavailable", "Approach to 4.3–52 km above Earth with room to slow down", false);
+        }
+        if (input.justPressed("KeyB") && flight.orbit.deorbit())
+          hud.toast("Retrograde burn", "Lowering periapsis into the atmosphere", false);
+      }
       if (input.justPressed("Tab")) navMap.toggle();
       for (const n of [1, 2, 3] as WeaponGroup[]) {
         if (active && vehicle === "lazarus" && input.justPressed(`Digit${n}`) && weapons.group !== n) {
@@ -1359,7 +1415,9 @@ function boot() {
           } else landPilot.step(lazSim, lazRcs, moonShape);
         }
       }
-      if (!aboard.inside) craft.update(dt, controls);
+      const wasInserting = flight.orbit.phase === "insertion";
+      if (!aboard.inside && !holdingOrbitEntry) craft.update(dt, controls);
+      if (wasInserting && flight.orbit.phase === "coast") hud.toast("Orbital coast", "B deorbit  ·  O flight assist", false);
       if (vehicle === "lazarus") harborDock.update(dt, craft);
       if (vehicle === "lazarus" && lazMode === "rcs") {
         if (lazBinding === "rock") rockLand.update(dt);
@@ -1416,6 +1474,7 @@ function boot() {
         approachEarth(dt, earthAlt);
         if (onEarth()) return void input.endFrame(dt);
       } else {
+        if (flight.orbit.active) flight.orbit.stop();
         earthSide?.calm();
         craft.resolveSphere(earth.center, earth.radius * 1.3);
       }
@@ -1676,7 +1735,10 @@ function boot() {
     missionTick(dt, active);
     // The mouse on foot or at the wheel isn't a hand on the ship's stick: she'd start turning as you take off.
     if (e.walk.driving || e.walk.onFoot) input.stick.x = input.stick.y = 0;
-    if (e.walk.driving && mode !== "menu") {
+    if (e.walk.state === "helicopter" && mode !== "menu") {
+      e.helicopter.camera(camera,sim);
+      wasOnFoot = true;
+    } else if (e.walk.driving && mode !== "menu") {
       e.car.cameraPose(camera, sim);
       wasOnFoot = true; // stepping out eases, it doesn't cut
     } else if (e.walk.onFoot && mode !== "menu") {
@@ -1789,7 +1851,7 @@ function boot() {
     let pro: ScreenPoint | null = null;
     let retro: ScreenPoint | null = null;
     const rcs = rcsCraft();
-    if (rcs && rs > 0.05) {
+    if ((rcs || flight.orbit.active) && rs > 0.05) {
       pro = toScreen(tmp.copy(camera.position).addScaledVector(rv, 1000 / rs), proPt);
       retro = toScreen(tmp.copy(camera.position).addScaledVector(rv, -1000 / rs), retroPt);
     }
@@ -1849,12 +1911,14 @@ function boot() {
       };
     }
 
+    const earthAltitude = craft.position.distanceTo(earth.center) - earth.radius;
     return {
       speed: rcs ? rs : craft.speed,
       throttle: craft.throttle,
       boosting: craft.boosting,
-      altitude,
-      earthKm: (craft.position.distanceTo(earth.center) - earth.radius) / 1000,
+      altitude: flight.orbit.active ? earthAltitude : altitude,
+      altitudeBody: flight.orbit.active ? "Earth" : "Moon",
+      otherBodyKm: (flight.orbit.active ? altitude : earthAltitude) / 1000,
       warning: nearest < 140 && craft.speed > 40 && !dead,
       stick: input.stick,
       aim,
@@ -1900,6 +1964,7 @@ function boot() {
   const KEYS: Record<string, KeyHint[]> = {
     flight: [["W S", "Thrust"], ["A D", "Strafe"], ["Space C", "Lift"], ["Q E", "Roll"], ["Shift", "Boost"], ["LMB", "Fire"], ["RMB", "Missile"], ["1 2 3", "Gun group"], ["G", "Wings"], ["L", "Gear · land"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     lander: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll"], ["B", "Brake drift"], ["Y", "Level hold"], ["H", "Fine control"], ["P", "Autopilot"], ["Shift W", "Main engine"], ["L", "Gear up"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    orbit: [["W S", "Thrust"], ["A D", "Strafe"], ["Q E", "Roll"], ["Space C", "Up · down"], ["B", "Deorbit burn"], ["O", "Flight assist"], ["V", "1st · 3rd person"]],
     rockLanded: [["Space", "Lift off (hold)"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     landed: [["Space", "Lift off (hold)"], ["G", "Climb out"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     eva: [["W A S D", "Walk"], ["Shift", "Lope"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Plant flag"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
@@ -1908,7 +1973,7 @@ function boot() {
     station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Take · use"], ["V", "1st · 3rd person"]],
     stationHeld: [["Click", "Use it"], ["R", "Look closer"], ["Q E", "Turn it"], ["X", "Other hand"], ["T", "Toss"], ["Right click", "Let go"], ["F", "Put back"]],
     ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Rudder · sidestep"], ["Q E", "Roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
+    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Turn · sidestep"], ["Q E", "Bank · raw roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
     walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Talk · use"], ["G", "Drive · board"], ["J", "Show map"], ["U", "Next destination"], ["V", "1st · 3rd person"]],
     swim: [["W A S D", "Swim"], ["Shift", "Faster stroke"], ["Mouse", "Look"], ["V", "1st · 3rd person"]],
     airLanded: [["Space", "Lift off (hold)"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
@@ -1954,7 +2019,13 @@ function boot() {
     }
     else {
       ctxState.keys = KEYS.flight;
-      if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode  ·  P autopilot" };
+      if (flight.orbit.active) {
+        ctxState.keys = KEYS.orbit;
+        const phase = flight.orbit.phase === "insertion" ? "Insertion burn" : flight.orbit.phase === "deorbit" ? "Retrograde burn" : "Orbital coast";
+        ctxState.prompt = { key: "O", text: `${phase} · periapsis ${(flight.orbit.periapsis(craft.position, craft.velocity)/1000).toFixed(1)} km · release` };
+      } else if (runner.isFreeFlight && flight.orbit.available(craft.position, craft.velocity, flight.thrustAuthority))
+        ctxState.prompt = { key: "O", text: "Circularize Earth orbit" };
+      else if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode  ·  P autopilot" };
       else if (harborDock.inEllipsoid && !harborDock.inKeepOut && harbor.powered)
         ctxState.prompt = craft.speed > MAX_CLEARANCE_SPEED ? { key: "S", text: `Slow below ${MAX_CLEARANCE_SPEED} m/s to call Harbor` } : { key: "K", text: "Call Harbor for docking clearance" };
     }

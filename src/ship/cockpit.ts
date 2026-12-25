@@ -765,12 +765,12 @@ export class Cockpit {
         text(g, `GRND ${r.alt < 60 ? r.slope.toFixed(0) + "°" : "--"}`, 60, 188, 15, r.checks.slope ? GOOD : WARN);
         text(g, r.padRequired ? `PAD ${r.dist.toFixed(0)} m` : "ANY GROUND", 60, 214, 13, DIM);
       } else {
-        text(g, "ALT", 8, 18, 13, DIM);
+        text(g, h.altitudeBody === "Earth" ? "ALT · EARTH" : "ALT", 8, 18, 13, DIM);
         const alt = h.altitude;
         text(g, alt > 9999 ? (alt / 1000).toFixed(1) : alt.toFixed(0), 200, 80, 42, "#fff", "right");
         text(g, alt > 9999 ? "km" : "m", 206, 80, 14, DIM);
-        text(g, "EARTH", 20, 140, 13, DIM);
-        text(g, `${h.earthKm.toFixed(0)} km`, 236, 140, 15, INK, "right");
+        text(g, h.altitudeBody === "Earth" ? "MOON" : "EARTH", 20, 140, 13, DIM);
+        text(g, `${h.otherBodyKm.toFixed(0)} km`, 236, 140, 15, INK, "right");
         text(g, "SPEED", 20, 170, 13, DIM);
         text(g, `${h.speed.toFixed(1)} m/s`, 236, 170, 15, INK, "right");
         text(g, "KILLS", 20, 200, 13, DIM);

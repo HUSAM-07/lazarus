@@ -562,3 +562,11 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Add player conversations, two overheard exchanges and follow-up questions that carry between people.
 - [x] Mark the regulars on the walking map and show seated drivers and riders in moving traffic.
 - [ ] Connect individual traffic riders to the wider named roster as it grows.
+
+## Idlewild transport and Earth flight
+
+- [x] Fly three scheduled airline services through taxi, takeoff, approach and landing, with runway holds and go-arounds.
+- [x] Reserve 16 real curb spaces for driveable city cars and retain their position and damage when switching vehicles.
+- [x] Drive onto the freight lift, secure the car, carry it through ascent and unload it on firm ground.
+- [x] Add the Sable H4 in the pad-side hangar with ground handling, a first-person cockpit, cyclic, collective, pedals and a landing sequence.
+- [x] Allow circularization, unpowered coasting and deorbit in Free Flight. Coordinate banked turns with aerodynamic lift in the atmosphere.

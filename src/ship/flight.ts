@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from "three";
 import { SHIP } from "../config";
 import type { Input } from "../engine/input";
 import type { Craft } from "./craft";
+import { EarthOrbit } from "./earthOrbit";
 
 /**
  * Arcade-Newtonian flight model.
@@ -18,6 +19,7 @@ import type { Craft } from "./craft";
  */
 export class FlightModel implements Craft {
   readonly position = SHIP.spawn.clone();
+  readonly orbit = new EarthOrbit();
   readonly quaternion = new Quaternion();
   readonly velocity = new Vector3();
   /** Local angular velocity: x = pitch, y = yaw, z = roll (rad/s). */
@@ -36,6 +38,9 @@ export class FlightModel implements Craft {
   liftInput = 0;
   /** Cruise configuration (wings folded) streamlines the boost: ×1.0–1.25. */
   speedScale = 1;
+  /** Force and torque are fixed. Payload changes acceleration and the rate at which assist arrests motion. */
+  thrustAuthority = 1;
+  readonly turnAuthority = new Vector3(1, 1, 1);
   /** Top boost speed right now (m/s): the game raises it in open space, for the crossing to the Earth. */
   boostCap = SHIP.maxBoostSpeed;
   readonly radius = SHIP.radius;
@@ -57,6 +62,7 @@ export class FlightModel implements Craft {
 
   /** Put the ship at `position`, pointing at `lookAt`, at rest. */
   reset(position: Vector3, lookAt: Vector3, velocity?: Vector3) {
+    this.orbit.stop();
     this.position.copy(position);
     this.quaternion.setFromUnitVectors(this.tmpV.set(0, 0, -1), this.axis.subVectors(lookAt, position).normalize());
     if (velocity) this.velocity.copy(velocity);
@@ -94,7 +100,13 @@ export class FlightModel implements Craft {
       roll * SHIP.rollRate,
     );
     // Exponential smoothing: frame-rate independent "lerp towards".
-    this.angular.lerp(target, 1 - Math.exp(-SHIP.angularResponse * dt));
+    if (this.thrustAuthority === 1) this.angular.lerp(target, 1 - Math.exp(-SHIP.angularResponse * dt));
+    else {
+      const response = -SHIP.angularResponse * dt;
+      this.angular.x += (target.x - this.angular.x) * (1 - Math.exp(response * this.turnAuthority.x));
+      this.angular.y += (target.y - this.angular.y) * (1 - Math.exp(response * this.turnAuthority.y));
+      this.angular.z += (target.z - this.angular.z) * (1 - Math.exp(response * this.turnAuthority.z));
+    }
 
     this.tumble.multiplyScalar(Math.exp(-1.4 * dt));
     const spin = this.axis.copy(this.angular).add(this.tumble);
@@ -123,14 +135,20 @@ export class FlightModel implements Craft {
     const accel = this.tmpV.set(
       strafe * SHIP.strafeThrust,
       lift * SHIP.strafeThrust,
-      -fwdInput * SHIP.thrust * (fwdInput > 0 && this.boosting ? SHIP.boostMultiplier * (this.boostCap / SHIP.maxBoostSpeed) : 1),
+      -fwdInput * SHIP.thrust * (fwdInput > 0 && this.boosting ? SHIP.boostMultiplier * (this.orbit.active ? 1 : this.boostCap / SHIP.maxBoostSpeed) : 1),
     ).applyQuaternion(this.quaternion);
-    this.velocity.addScaledVector(accel, dt);
+    if (this.orbit.active) {
+      // In orbit Shift raises thrust, without the open-space transit multiplier or velocity damping.
+      this.orbit.step(this.position, this.velocity, accel.multiplyScalar(this.thrustAuthority), this.thrustAuthority, dt);
+      this.throttle = Math.max(this.throttle, this.orbit.burn);
+      return;
+    }
+    this.velocity.addScaledVector(accel, dt * this.thrustAuthority);
 
     // Flight assist damping (stronger when you let go of everything = auto-brake).
     const idle = fwdInput === 0 && strafe === 0 && lift === 0;
     const damping = SHIP.linearDamping * (idle ? 1.3 : this.boosting ? 0.25 : 1);
-    this.velocity.multiplyScalar(Math.exp(-damping * dt));
+    this.velocity.multiplyScalar(Math.exp(-damping * dt * this.thrustAuthority));
 
     const max = (this.boosting ? this.boostCap : SHIP.maxSpeed) * this.speedScale;
     // Soft speed cap: ease back down instead of a hard clamp when boost ends.

@@ -8,6 +8,7 @@ import { HIPS_UP, type Person, type PersonPose } from "../person";
 import type { BellyHardware } from "../ship/gear";
 import { DRIVER, SEAT, SPEC, type Car } from "./car";
 import { DriverArms } from "./car/hands";
+import type { Helicopter } from "./helicopter";
 import { Ground } from "./ground";
 import { waveHeight } from "./water/waves";
 import { halfBeam, LADDER_TOP, makeSwimLadder } from "./swimLadder";
@@ -28,19 +29,21 @@ const REACH = 1.8, SIDE = 1.0;
 /** Beside the ramp's foot: the shot while the way down is scripted. */
 const RAMP_SHOT = new Vector3(8, -7.2, -1.5);
 
+const CITY_DRIVE = { key: "G", text: "Drive city car" };
 const BOARD = { key: "G", text: "Board the Lazarus" }, DRIVE = { key: "G", text: "Drive" }, OUT = { key: "G", text: "Get out" };
 const smooth = (a: number, b: number, v: number) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 
-export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving" | "ladderDown" | "ladderUp";
+export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving" | "helicopter" | "ladderDown" | "ladderUp";
 
 /**
  * Out of the ship on the Earth: down the ramp, a walk in real gravity, into the car and out of it wherever he likes,
  * and back aboard. Who is where is decided here and nowhere else.
  */
 export class EarthWalk {
+  helicopter?: Helicopter;
   state: WalkState = "aboard";
   readonly astro: Astronaut;
   prompt: { key: string; text: string } | null = null;
@@ -138,13 +141,14 @@ export class EarthWalk {
 
   /** Metres per second over the ground, on foot or on wheels. */
   get velocity(): Vector3 {
+    if (this.state === "helicopter") return this.helicopter!.flight.velocity;
     return this.driving && this.car ? this.car.velocity : this.astro.velocity;
   }
 
   /** Back in the seat at once (restart, leaving). */
-  reset() {
+  reset(keepCar = false) {
     if (this.state !== "aboard") this.stow();
-    this.car?.reset();
+    if (!keepCar) this.car?.reset();
     this.told = false;
     this.state = "aboard";
     this.prompt = null;
@@ -188,6 +192,17 @@ export class EarthWalk {
   /** `cam`: the game's camera, for the car to take over from where it is. */
   update(dt: number, input: Input | null, time: number, cam: PerspectiveCamera | null = null) {
     this.car?.update(this.state === "aboard" ? 0 : dt, this.state === "driving" ? input : null, time);
+    if (this.state === "helicopter") {
+      const h = this.helicopter!;
+      h.update(dt,input);
+      this.position.copy(h.flight.position);
+      this.prompt = null;
+      if (dt > 0 && input?.justPressed("KeyG")) {
+        if (h.flight.safeExit) this.leaveHelicopter(h);
+        else this.hooks.toast("Stay aboard", "Land, stop and wait for the rotor to wind down");
+      }
+      return;
+    }
     if (this.state === "aboard" || dt <= 0) return;
     this.time = time;
     // Fetched and compiled while he walks over.
@@ -228,9 +243,18 @@ export class EarthWalk {
     const ladderOut = !!this.ladder?.root.parent;
     const atLadder = ladderOut && this.ladderFoot.distanceToSquared(a.position) < 2.2 ** 2;
     const near = this.state === "walking" && (ladderOut ? atLadder : this.toWalk(this.belly.rampFoot(this.tmp)).distanceTo(a.position) < 5 || this.onRamp(a.position));
-    const drive = !near && this.state === "walking" && !a.swimming && this.byCar();
-    this.prompt = near ? BOARD : drive ? DRIVE : null;
-    if (drive && input?.justPressed("KeyG")) this.toCar();
+    const available = !near && this.state === "walking" && !a.swimming;
+    if (available && this.helicopter?.near(this.position)) {
+      this.prompt = {key:"G",text:"Board the Sable H4"};
+      if (input?.justPressed("KeyG")) {
+        this.helicopter.board(); this.state = "helicopter"; this.prompt = null;
+      }
+      return;
+    }
+    const drive = available && this.byCar();
+    const other = available && !drive ? this.car?.pickupNear(this.position) ?? null : null;
+    this.prompt = near ? BOARD : drive || other === 0 ? DRIVE : other !== null ? CITY_DRIVE : null;
+    if (input?.justPressed("KeyG") && (drive || (other !== null && this.car?.selectParked(other)))) this.toCar();
     if (near && input?.justPressed("KeyG")) {
       if (atLadder) {
         this.ladderStart.copy(a.position);
@@ -244,6 +268,36 @@ export class EarthWalk {
       a.scripted = true;
       this.state = "boarding";
     }
+  }
+
+  private leaveHelicopter(h: Helicopter) {
+    const eye = this.astro, door = h.door(this.tmp), at = this.tmp2;
+    let clear = false;
+    // Step through the pilot's door, checking both the threshold and the place where the boots land.
+    for (const along of [0,.55,-.55]) {
+      for (const out of [.35,.85]) {
+        at.set(out,0,along*out/.85).applyQuaternion(h.flight.quaternion).add(door);
+        const support = this.ground.at(at.x,at.z,door.y-.9,this.hit);
+        const wetExit = h.flight.surface === "water" && support.kind === "water";
+        clear = (wetExit || (support.kind !== "water" && Math.abs(support.y-door.y)<.72 && support.normal.y>.72))
+          && !this.walled(at.x,support.y,at.z);
+        if (!clear) break;
+        at.y = support.y+R+.04;
+      }
+      if (clear) break;
+    }
+    if (!clear) {
+      this.hooks.toast("Door obstructed", "Roll the aircraft to clear, level footing");
+      return;
+    }
+    h.leave();
+    this.frame.add(this.suit.root);
+    this.suit.root.visible = true;
+    const look = this.from.set(0,0,-1).applyQuaternion(h.flight.quaternion).setY(0).add(at);
+    eye.place(at,look);
+    eye.firstPerson = h.inside;
+    this.position.copy(at); this.position.y -= R;
+    this.state = "walking";
   }
 
   private ladderEnds() {
@@ -293,7 +347,7 @@ export class EarthWalk {
   /** Near enough to the car, and not on its roof, to get in. */
   private byCar() {
     const c = this.car;
-    if (!c?.ready || !c.canLeave) return false;
+    if (!c?.ready || c.suspended || !c.canLeave) return false;
     const p = this.inCar(this.tmp2.copy(this.position));
     return Math.abs(p.y) < 1.2 && Math.max(Math.abs(p.x) - SPEC.width / 2, Math.abs(p.z) - SPEC.length / 2) < REACH;
   }
@@ -389,7 +443,7 @@ export class EarthWalk {
       if (this.t > 1.35) {
         this.state = "driving";
         if (c.state !== "driving") c.start(null);
-        if (!this.told) (this.told = true), this.hooks.toast("Manhattan", "Out of the west door · follow the blue line to Times Square");
+        if (!this.told) (this.told = true), this.hooks.toast("Manhattan", c.vehicleId === 0 ? "Out of the west door · follow the blue line to Times Square" : "G to park · U to select a destination");
       }
     } else if (this.state === "driving") {
       this.sit(1, dt);
@@ -458,7 +512,7 @@ export class EarthWalk {
         a.position.z = p.z;
       }
     }
-    if (car?.ready && this.state !== "toCar") {
+    if (car?.ready && !car.suspended && this.state !== "toCar") {
       // The car, wherever it was left: a box that leans with the road.
       const p = this.inCar(this.tmp2.copy(a.position).setY(a.position.y - R)), px = SPEC.width / 2 + 0.36 - Math.abs(p.x), pz = SPEC.length / 2 + 0.36 - Math.abs(p.z);
       if (px > 0 && pz > 0 && Math.abs(p.y) < 1.1) {
@@ -488,7 +542,7 @@ export class EarthWalk {
       a.scripted = false;
       if (this.state === "descending") {
         this.state = "walking";
-        this.hooks.toast("Home", this.car?.ready ? "Your car is in the hangar · Shift runs" : "WASD walk · Shift run · Space jump · 9.81 m/s²");
+        this.hooks.toast("On foot", this.car?.ready ? "G at a car door to drive · F near the ship’s striped vehicle lift" : "WASD walk · Shift run · Space jump");
       } else if (this.state === "boarding") {
         this.stow();
         this.belly.rampTarget = 0;

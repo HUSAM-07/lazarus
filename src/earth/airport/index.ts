@@ -8,7 +8,9 @@ import { buildGate } from "./gate";
 import { buildGrain, grainUniform } from "./grain";
 import { buildHangar } from "./hangar";
 import { Indoors, indoorUniforms } from "./indoor";
-import { buildJets } from "./jets";
+import { aircraftEffects } from "./aircraftEffects";
+import { AirfieldOperations } from "./operations";
+import { buildJets, type Fleet } from "./jets";
 import { Detail, split, type Piece } from "./lod";
 import { createLamps, fieldLamps, type Lamp } from "./lamps";
 import { markings } from "./markings";
@@ -26,6 +28,10 @@ export { indoorLight, withHangarLight, INDOOR_GLSL, indoorUniforms, type IndoorL
  */
 export interface Airport extends EarthModule {
   readonly solids: Solids;
+  readonly operations: AirfieldOperations;
+  /** Step with gameplay time, including physics-only frames. A zero step pauses traffic. */
+  advance(dt: number, player: {x:number; y:number; z:number}): void;
+  resetTraffic(): void;
   shadowCasters(): Object3D[];
   /** A car standing or driving in the hangar darkens the floor under it and blocks the sun. `angle`: three.js, nose = local +x. Null: gone. */
   carAt(x: number | null, z?: number, angle?: number): void;
@@ -36,7 +42,9 @@ export function createAirport(): Airport {
   let casters: Object3D[] = [], atlas: Atlas | null = null;
   const near: { mesh: Object3D; at: Vector3; reach: number }[] = [], middle = new Vector3(ROOM.x0 + 38, Y + 8, ROOM.z);
 
-  const details: { mesh: Object3D; detail: Detail }[] = [], fleets: { mesh: Object3D; detail: Detail; list: readonly (typeof JETS)[number][] }[] = [];
+  const operations = new AirfieldOperations();
+  let stepped = false, motionFx: ReturnType<typeof aircraftEffects> | undefined;
+  const details: { mesh: Object3D; detail: Detail }[] = [], fleets: { mesh: Object3D; fleet: Fleet; list: readonly (typeof JETS)[number][] }[] = [];
   /** Low quality lets things go nearer by. */
   let sharp = 1;
 
@@ -58,7 +66,7 @@ export function createAirport(): Airport {
     markings(paint);
     await breathe();
     await buildHangar({ out, room, props, glass, marksIn, marksOut: signs, lamps }, breathe);
-    const jets = await buildJets(out, signs, lamps, breathe);
+    const jets = await buildJets(out, signs, lamps, operations.jets, breathe);
     for (const part of [() => terminal(out, signs, lamps), () => bird(out, signs, lamps), () => tower(out, signs, lamps), () => sheds(out, signs, lamps), () => fittings(out, signs, lamps), () => approach(out, h), () => buildGate(out, signs, lamps, h)]) {
       part();
       await breathe();
@@ -99,7 +107,7 @@ export function createAirport(): Airport {
     near.push({ mesh: roomMesh, at: middle, reach: 5200 * far }, { mesh: glassMesh, at: middle, reach: 2600 * far }, { mesh: propMesh, at: middle, reach: 750 * far }, { mesh: markMesh, at: middle, reach: 450 * far });
     for (const f of jets) {
       const list = JETS.filter((j) => j.kind === f.kind), c = new Vector3();
-      fleets.push({ mesh: show(f.geometry, jetSkin, f.kind, -2.2), detail: f.detail, list });
+      fleets.push({ mesh: show(f.geometry, jetSkin, f.kind, -2.2), fleet: f, list });
       for (const j of list) c.add(new Vector3(j.x / list.length, Y + 8, j.z / list.length).setY((Y + 8) / list.length));
       f.geometry.boundingSphere = new Sphere(c, Math.max(...list.map((j) => Math.hypot(j.x - c.x, j.z - c.z))) + 75);
     }
@@ -120,6 +128,8 @@ export function createAirport(): Airport {
     trash.push(slim);
     await breathe();
 
+    motionFx = aircraftEffects(operations.jets, uPx);
+    object.add(motionFx.object);
     const L = createLamps(lamps, uPx);
     object.add(L);
     trash.push(L.geometry, L.material as ShaderMaterial);
@@ -164,6 +174,7 @@ export function createAirport(): Airport {
   };
   const plainOf = new Map<InstancedBufferGeometry, BufferGeometry>();
   function update(f: EarthFrame) {
+    if (!stepped) operations.advance(f.dt, f.focus);
     const cam = f.camera.position;
     uPx.value = f.height / (2 * Math.tan((f.camera.fov * Math.PI) / 360));
     const far = Math.hypot(cam.x - 7000, cam.z - 2600, cam.y);
@@ -173,11 +184,20 @@ export function createAirport(): Airport {
     const px = uPx.value * sharp;
     for (const d of details) d.mesh.visible = d.detail.update(cam.x, cam.y, cam.z, px);
     for (const k of fleets) {
-      let r = Infinity;
-      for (const j of k.list) r = Math.min(r, Math.hypot(j.x - cam.x, Y - cam.y, j.z - cam.z));
-      // From the nose's wheel; the rest is up to 63 m aft of it.
-      k.mesh.visible = k.detail.set(Math.max(0, r - 65) / px);
+      let r2 = Infinity, extent = 0;
+      const sphere = k.fleet.geometry.boundingSphere!;
+      // Bound the complete fleet in world space, including today's airborne service.
+      for (const j of k.list) r2 = Math.min(r2,(j.x-cam.x)**2+(Y-cam.y)**2+(j.z-cam.z)**2);
+      for (const j of k.fleet.moving) {
+        r2 = Math.min(r2,(j.x-cam.x)**2+(j.y-cam.y)**2+(j.z-cam.z)**2);
+        extent = Math.max(extent,Math.hypot(j.x-sphere.center.x,j.y-sphere.center.y,j.z-sphere.center.z));
+      }
+      for (const j of k.list) extent = Math.max(extent, Math.hypot(j.x-sphere.center.x,Y-sphere.center.y,j.z-sphere.center.z));
+      sphere.radius = extent + 80;
+      k.mesh.visible = k.fleet.detail.set(Math.max(0,Math.sqrt(r2)-70)/px);
+      if (k.mesh.visible) k.fleet.update();
     }
+    motionFx?.update(cam);
   }
 
   /** Paving is level at Y; and the stair to the hangar's gallery is a slope to walk up. */
@@ -192,10 +212,13 @@ export function createAirport(): Airport {
 
   return {
     name: "airport",
+    operations,
+    advance(dt, player) { stepped = true; operations.advance(dt, player); },
+    resetTraffic() { operations.reset(); },
     object,
     init,
     update,
-    solids: { query: (x, z, r, o) => solids.query(x, z, r, o), deckAt },
+    solids: { query: (x, z, r, o) => operations.query(x,z,r,o,solids.query(x,z,r,o)), deckAt },
     shadowCasters: () => casters,
     carAt(x, z = 0, angle = 0) {
       indoorUniforms.hCarOn.value = x === null ? 0 : 1;
@@ -203,6 +226,7 @@ export function createAirport(): Airport {
     },
     dispose() {
       for (const t of trash) t.dispose();
+      motionFx?.dispose();
       atlas?.dispose();
       indoors.dispose();
       casters = [];

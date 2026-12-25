@@ -16,7 +16,8 @@ export interface HudState {
   throttle: number;
   boosting: boolean;
   altitude: number;
-  earthKm: number;
+  altitudeBody: "Earth" | "Moon";
+  otherBodyKm: number;
   warning: boolean;
   stick: { x: number; y: number };
   /** Where the guns converge, in screen pixels (null = behind the camera). */
@@ -68,6 +69,8 @@ export class Hud {
     boost: $("boost"),
     config: $("config"),
     alt: $("alt"),
+    altitudeBody: $("alt-ref"),
+    rangeBody: $("range-ref"),
     earth: $("earth"),
     warning: $("warning"),
     stick: $("stick"),
@@ -294,7 +297,11 @@ export class Hud {
     this.set("speed", s.speed < 20 ? s.speed.toFixed(1) : Math.round(s.speed).toString(), text(e.speed));
     this.updateRanger(s);
     this.set("alt", Math.max(0, Math.round(s.altitude)).toLocaleString("en-US"), text(e.alt));
-    this.set("earth", s.earthKm.toFixed(1), text(e.earth));
+    this.set("alt-ref", s.altitudeBody, (body) => {
+      e.altitudeBody.textContent = body;
+      e.rangeBody.textContent = body === "Moon" ? "Earth" : "Moon";
+    });
+    this.set("earth", s.otherBodyKm.toFixed(1), text(e.earth));
     this.set("thr", `${Math.round(Math.min(1, s.throttle) * 100)}%`, (v) => (e.throttle.style.width = v));
     this.set("boost", s.boosting ? "1" : "0", (v) => e.boost.classList.toggle("on", v === "1"));
     this.set("warn", s.warning ? "1" : "0", (v) => e.warning.classList.toggle("hidden", v !== "1"));

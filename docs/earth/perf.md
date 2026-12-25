@@ -108,3 +108,5 @@ References
 - [Phacelle noise](https://blog.runevision.com/2026/01/) and [the erosion filter](https://blog.runevision.com/2026/03/), Rune Skovbo Johansen, after Clay John's 2018 Shadertoy "Eroded Terrain Noise".
 - [Schüler, An Approximation to the Chapman Grazing-Incidence Function](https://www.gameenginegems.com/gemsdb/article.php?id=1133), GPU Pro 3 (abstract only; the fit here is our own).
 - [O'Neil, Accurate Atmospheric Scattering](https://developer.nvidia.com/gpugems/GPUGems2/gpugems2_chapter16.html), GPU Gems 2 ch. 16.
+
+The build with airport traffic, the parkable city fleet and the Sable H4 measured 60.0 fps on the M4 during a 10.7 m walk near Café Meridian at 1920 × 1080. The median frame was 16.7 ms and the 95th percentile was 17.7 ms. This is the street walk benchmark; helicopter flight, Retina resolution and Windows have different rendering loads.

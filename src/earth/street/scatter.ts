@@ -1,4 +1,4 @@
-import { SIZE } from "./traffic";
+import { Model, SIZE } from "./traffic";
 import type { Material } from "three";
 import type { SolidBox, Solids } from "../types";
 import { Crowd, together, type Shape } from "./mesh";
@@ -61,6 +61,27 @@ export class Scatter implements Solids {
     this.damaged.add(id);
     this.stale();
     return this.data[o] >= 1;
+  }
+
+  /** Reserve an actual empty sedan space before the game starts. Removes the original mesh and box together. */
+  takeCurb(x: number, z: number, r: number) {
+    let best = -1, closest = r * r;
+    const { x0, z0, nx, nz, data, start } = this;
+    for (let j = Math.max(0, Math.floor((z-r-z0)/CELL)); j <= Math.min(nz-1, Math.floor((z+r-z0)/CELL)); j++)
+      for (let i = Math.max(0, Math.floor((x-r-x0)/CELL)); i <= Math.min(nx-1, Math.floor((x+r-x0)/CELL)); i++) {
+        const cell = j * nx + i;
+        for (let k = start[cell]; k < start[cell+1]; k++) {
+          const o = k*8;
+          if (!this.kinds[this.kind[k]]?.parked || data[o+5] !== Model.Sedan) continue;
+          const d = (data[o]-x)**2 + (data[o+2]-z)**2;
+          if (d < closest) { best = k; closest = d; }
+        }
+      }
+    if (best < 0) return;
+    this.kind[best] = 255;
+    this.stale();
+    const o = best*8;
+    return { x: data[o], y: data[o+1], z: data[o+2], angle: data[o+3] };
   }
 
   breakProp(id: number) {

@@ -1,7 +1,8 @@
-import { InstancedBufferAttribute, InstancedBufferGeometry } from "three";
+import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry } from "three";
 import { JETS, Y, type Kind } from "./plan";
 import { Mat, Smith, type RGB, type V3 } from "./smith";
 import type { Lamp } from "./lamps";
+import type { AirlineJet } from "./operations";
 import { Detail } from "./lod";
 
 /** Main numbers of a jet (m). Nose tip at x = 0, everything else aft of it at −x; ground at y = 0. */
@@ -123,6 +124,8 @@ function build(s: JetSpec): Smith {
     // Tailplane.
     const T = s.tail, tx = L - T.root - s.length * 0.035, ty = axis + r * 0.62;
     surface([0, 0.5, 1].map((t) => ({ x: tx + t * (T.span / 2) * 0.72, y: ty + t * T.span * 0.045, z: (r * 0.25 + t * (T.span / 2 - r * 0.25)) * side, c: T.root + (T.tip - T.root) * t, t: 1 })), Mat.Gloss, WING);
+    // aFat.x tags retractable parts for the jet vertex shader.
+    m.turning = true;
     // Main gear.
     const G = s.gear;
     for (let i = 0; i < G.wheels; i++) for (const o of [-0.45, 0.45]) {
@@ -133,10 +136,12 @@ function build(s: JetSpec): Smith {
     m.beam([-G.main, G.wheel, G.track * side], [-G.main + 0.3, axis - r * 0.4, G.track * side * 0.92], 0.34, 0.34, STRUT, Mat.Gloss);
     m.beam([-G.main, G.wheel * 2.2, G.track * side], [-G.main, axis - r * 0.55, r * 0.6 * side], 0.16, 0.16, STRUT, Mat.Gloss);
     m.box(-G.main, G.track * side + 0.62 * side, 1.1, 0.04, G.wheel * 1.9, axis - r * 0.6, [0.6, 0.6, 0.59], Mat.Gloss);
+    m.turning = false;
     m.disc([-(w.x + 1.5), y0 + 0.2, side * (r * 1.05)], 2, 0.16, [3, 2.8, 2.4], Mat.Glow, 8, side);
   }
   const F = s.fin, fx = L - F.root - s.length * 0.05, fy = axis + r * 0.86;
   surface([0, 0.12, 0.5, 1].map((t) => ({ x: fx + t * F.h * F.sweep - (t === 0 ? F.root * 0.3 : 0), y: fy + t * F.h, z: 0, c: F.root + (F.tip - F.root) * t + (t === 0 ? F.root * 0.3 : 0), t: 1.05, up: 1 })), Mat.Fin, [1, 1, 1]);
+  m.turning = true;
   // Nose gear.
   const G = s.gear;
   for (const o of [-0.26, 0.26]) m.lathe([-G.nose, G.wheel * 0.72, o - 0.11], 2, [[0, G.wheel * 0.5], [0.04, G.wheel * 0.72], [0.18, G.wheel * 0.72], [0.22, G.wheel * 0.5]], TYRE, Mat.Rubber, 12);
@@ -145,21 +150,45 @@ function build(s: JetSpec): Smith {
   return m;
 }
 
-export interface Fleet { kind: Kind; geometry: InstancedBufferGeometry; detail: Detail }
+export interface Fleet {
+  kind: Kind;
+  geometry: InstancedBufferGeometry;
+  detail: Detail;
+  moving: AirlineJet[];
+  update(): void;
+}
 
 /** One instanced geometry per type; `solid` and `words` go to the shared meshes. */
-export async function buildJets(m: Smith, decals: Smith, lamps: Lamp[], breathe: () => Promise<void>): Promise<Fleet[]> {
+export async function buildJets(m: Smith, decals: Smith, lamps: Lamp[], services: readonly AirlineJet[], breathe: () => Promise<void>): Promise<Fleet[]> {
   const out: Fleet[] = [];
   for (const kind of Object.keys(SPECS) as Kind[]) {
     const list = JETS.filter((j) => j.kind === kind), s = SPECS[kind], shape = build(s), base = shape.geometry(), g = new InstancedBufferGeometry();
     await breathe();
     for (const [n, a] of Object.entries(base.attributes)) g.setAttribute(n, a);
-    const at = new Float32Array(list.length * 4), tone = new Float32Array(list.length * 4), tone2 = new Float32Array(list.length * 3);
+    const moving = services.filter(j => j.kind === kind), count = list.length + moving.length;
+    const at = new Float32Array(count * 4), tone = new Float32Array(count * 4), tone2 = new Float32Array(count * 4), flight = new Float32Array(count * 4);
+    const place = new InstancedBufferAttribute(at, 4).setUsage(DynamicDrawUsage);
+    const pose = new InstancedBufferAttribute(flight, 4).setUsage(DynamicDrawUsage);
+    const update = () => {
+      for (const [i, j] of moving.entries()) {
+        const row = i + list.length;
+        place.setXYZW(row, j.x, j.z, Math.cos(j.angle), Math.sin(j.angle));
+        pose.setXYZW(row, j.y - Y, j.pitch, j.bank, j.gear);
+      }
+      place.needsUpdate = pose.needsUpdate = true;
+    };
+    for (const [i, j] of moving.entries()) {
+      const row = list.length + i, a = AIRLINES[j.service.airline];
+      tone.set([...a.tail, j.service.airline], row*4);
+      tone2.set([...a.second, s.gear.main], row*4);
+    }
+    update();
     list.forEach((j, i) => {
       const a = AIRLINES[j.airline];
       at.set([j.x, j.z, Math.cos(j.angle), Math.sin(j.angle)], i * 4);
       tone.set([...a.tail, j.airline], i * 4);
-      tone2.set(a.second, i * 3);
+      tone2.set([...a.second,s.gear.main], i * 4);
+      flight[i*4+3] = 1;
       // Solid: the body in three lengths, and the wings as strips.
       m.at(j.x, Y, j.z, j.angle);
       const L = s.length, r = s.r;
@@ -188,11 +217,12 @@ export async function buildJets(m: Smith, decals: Smith, lamps: Lamp[], breathe:
         lamps.push({ ...t, y: Y + s.axis + s.wing.y + (s.span / 2) * s.wing.rise + 0.5, c: side > 0 ? [0.3, 6, 1.6] : [7, 0.4, 0.2], size: 0.9 });
       }
     });
-    g.setAttribute("aAt", new InstancedBufferAttribute(at, 4));
+    g.setAttribute("aAt", place);
+    g.setAttribute("aFlight", pose);
     g.setAttribute("aTone", new InstancedBufferAttribute(tone, 4));
-    g.setAttribute("aTone2", new InstancedBufferAttribute(tone2, 3));
-    g.instanceCount = list.length;
-    out.push({ kind, geometry: g, detail: new Detail(g, shape.pieces, shape.indices, Uint16Array) });
+    g.setAttribute("aTone2", new InstancedBufferAttribute(tone2, 4));
+    g.instanceCount = count;
+    out.push({ kind, geometry: g, moving, update, detail: new Detail(g, shape.pieces, shape.indices, Uint16Array) });
     await breathe();
   }
   return out;

@@ -445,3 +445,13 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 
 .street-topics:not(:empty) { display: flex; justify-content: center; flex-wrap: wrap; gap: .4em 1.1em; padding-top: .5em; margin-top: .45em; border-top: 1px solid #ffffff36; font-size: .82em; }
 .street-topics kbd { display: inline-block; margin-right: .4em; padding: 0 .35em; border: 1px solid #ffffff70; border-radius: 3px; color: #f6d6aa; }
+
+.rotor-panel {
+  position: absolute; bottom: clamp(18px, 5vh, 54px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 85vw; padding: 9px 14px; border-radius: 5px;
+  background: #0c1a20d9; border: 1px solid #acbec650; color: #ecf4f1; text-align: center;
+  font: 12px/1.6 system-ui, sans-serif; pointer-events: none;
+}
+.rotor-panel strong, .rotor-panel span { display: block; white-space: pre-wrap; }
+.rotor-panel strong { font-variant-numeric: tabular-nums; }
+.rotor-panel span { color: #ced9d6; font-size: 11px; }

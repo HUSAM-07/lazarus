@@ -12,12 +12,14 @@ import { rtUniforms } from "../render/raytrace";
 import { createPerson, type Person, type PersonPose } from "../person";
 import type { ChaseCamera } from "../ship/chaseCamera";
 import type { ShipModel } from "../ship/shipModel";
+import { VehicleBay } from "./cargo";
 import { type Car, createCar } from "./car";
 import { TIMES_SQUARE } from "./car/roads";
 import { EarthPulses } from "./flight/pulse";
 import { AirFlight, ENTRY, type AirTelemetry } from "./flight";
 import { Fragments } from "./fx/fragments";
 import { createEntryFx } from "./fx";
+import { Helicopter } from "./helicopter";
 import { PlayerMap } from "./hud/playerMap";
 import { save } from "../game/save";
 import { StreetDialogue } from "./square/dialogue";
@@ -72,6 +74,8 @@ export class EarthSession {
   readonly walk: EarthWalk;
   /** Waits in the hangar. */
   readonly car: Car;
+  readonly cargo: VehicleBay;
+  readonly helicopter: Helicopter;
   /** One pilot shared by the pressurized flight deck, the street and the driver’s seat. */
   readonly pilot: Person;
   active = false;
@@ -138,6 +142,9 @@ export class EarthSession {
     this.map = new PlayerMap(host.hudRoot);
     this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
     this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
+    this.helicopter = new Helicopter(this.world.scene,this.world.ground,this.world.solids,host.hudRoot,this.pilot,host.audioOut,host.toast);
+    this.walk.helicopter = this.helicopter;
+    this.world.solids.add(this.helicopter);
     this.car = createCar({
       scenery: box => {
         const broken = box.streetProp !== undefined ? this.world.street.breakProp(box.streetProp) : this.world.square.strike(box);
@@ -147,12 +154,15 @@ export class EarthSession {
       plan: () => this.world.city.plan, street: this.world.street, airport: this.world.airport,
       hudRoot: host.hudRoot, sharedMap: true, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
     });
+    this.cargo = new VehicleBay(ship.root, this.world.ground, this.world.solids, this.world.street,
+      (title, text) => host.toast(title, text), seconds => host.crew.sound.rampMotor(seconds));
+    this.world.solids.add({ query: () => 0, deckAt: (x,z,y) => this.cargo.deckAt(x,z,y) });
     this.impacts = new ImpactFX(this.world.scene);
     this.explosions = new Explosions(this.world.scene, EARTH.sun, this.impacts);
     this.fragments = new Fragments(this.world.scene, this.world.ground);
     this.pulses = new EarthPulses(this.world.scene, this.world.ground, this.world.solids, {
       trace: (from, to) => {
-        const car = this.car.traceShot(from, to), traffic = this.world.street.traffic?.traceShot(from, to);
+        const car = this.car.suspended ? Infinity : this.car.traceShot(from, to), traffic = this.world.street.traffic?.traceShot(from, to);
         if (traffic && traffic.t < car) return { fraction: traffic.t, target: traffic.id };
         return Number.isFinite(car) ? { fraction: car, target: -1 } : null;
       },
@@ -201,6 +211,7 @@ export class EarthSession {
     this.built ??= this.world.build()
       .then(() => this.car.init(breathe)) // needs the city's plan
       .then(() => {
+        this.helicopter.reset();
         this.world.scene.add(this.car.object);
         this.walk.car = this.car;
         const people = this.world.street.people;
@@ -351,8 +362,15 @@ export class EarthSession {
   }
 
   /** Give everything back to space. */
-  leave() {
-    if (!this.active) return;
+  leave(ascent = false) {
+    // Returning to space preserves the physical payload. A new mission starts with the hangar car.
+    if (!ascent) this.helicopter.reset();
+    if (!this.active) {
+      if (!ascent && this.cargo.attached) { this.cargo.reset(); this.car.reset(); this.air.payloadKg = 0; }
+      return;
+    }
+    const keepCar = ascent && this.cargo.attached;
+    if (!keepCar) { this.cargo.reset(); this.air.payloadKg = 0; }
     const { composer, ship, chase, space, hudRoot, camera } = this.host;
     this.active = false;
     this.pulses.clear();
@@ -363,7 +381,8 @@ export class EarthSession {
     this.map.hide();
     this.dialogue.reset();
     this.world.street.people?.regulars.reset();
-    this.walk.reset();
+    this.walk.reset(keepCar);
+    this.world.airport.resetTraffic();
     if (this.pilot.root.parent === ship.root) this.pilot.root.removeFromParent();
     this.coffee = "new";
     this.world.square.setCoffeeReady(false);
@@ -408,11 +427,16 @@ export class EarthSession {
         if (regulars) this.dialogue.update(dt, input, this.walk, regulars, p === ORDER || p === BREW || p === COLLECT || p === CHAT);
       }
     }
-    else if (live) {
+    else if (live && this.cargo.flightReady) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
       for (let i = 0; i < belly.feet.length; i++) belly.reach(i, air.legReach[i]);
     }
+    if (live && !this.walk.active && !this.cargo.flightReady && input.justPressed("Space"))
+      host.toast("Vehicle lift interlock", this.cargo.moving ? "Wait for the lift to seal" : "Step outside and secure the car or clear the platform");
+    this.cargo.update(live ? dt : 0, this.walk, this.car, input, tele.landed && !tele.afloat && belly.gear > .97);
+    air.payloadKg = this.cargo.massKg;
+    this.world.airport.advance(live ? dt : 0, this.walk.active ? this.walk.position : air.position);
     if (!live || !this.walk.active) this.dialogue.close();
     // Turbulence inside clouds, buffet near the stall and through Mach 1: small, so it reads as air, not as damage.
     const d = this.world.clouds.densityAt?.(air.position.x, air.position.y, air.position.z) ?? 0;
@@ -440,10 +464,12 @@ export class EarthSession {
     }
     this.audio?.update(tele, live ? dt : 0);
 
+    const rotorcraft = this.walk.state === "helicopter" ? this.helicopter.flight : null;
     const view = this.walk.driving ? "driving" : this.walk.onFoot ? "walking" : "flight";
     const people = this.world.street.people;
     if (people) people.regularsDt = live ? dt : 0;
     const cam = host.camera, right = cam.matrixWorld.elements;
+    this.audio?.airfield.update(this.world.airport.operations.jets, cam, live, view === "walking" || (!!rotorcraft && !this.helicopter.inside) || (view === "driving" && this.car.view !== "inside"));
     this.dialogue.locate(cam.position, right[0], right[2]);
     this.audibleSteps = live && view === "walking";
     if (people && this.streetAudio) people.footfall = this.passerby;
@@ -453,9 +479,9 @@ export class EarthSession {
       save.write();
     }
     if (live && input.justPressed("KeyU")) this.map.next(view);
-    const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : air.quaternion);
-    const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : air.position;
-    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, people?.regulars.actors);
+    const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
+    const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rotorcraft?.position ?? air.position;
+    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, people?.regulars.actors, this.helicopter.flight.position, !!rotorcraft);
     else this.map.hide();
 
     const x = this.hudExtra;
@@ -488,12 +514,12 @@ export class EarthSession {
     const f = this.frame;
     f.time = time;
     f.dt = dt;
-    const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, away = foot || wheel;
+    const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, heli = walk.state === "helicopter", away = foot || wheel || heli;
     world.light.walker = foot ? walk.position : null;
-    world.light.shadowCaster = wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
+    world.light.shadowCaster = heli ? this.helicopter.model.object : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
     f.focus = away ? walk.position : this.air.position;
     f.velocity = away ? walk.velocity : this.air.velocity;
-    f.agl = away ? 0 : this.tele.agl;
+    f.agl = heli ? this.helicopter.flight.agl : away ? 0 : this.tele.agl;
     f.width = renderer.domElement.width;
     f.height = renderer.domElement.height;
     // High up, nothing is within 20 m of the chase camera: a farther near plane gives the mountains their depth precision back.
@@ -524,8 +550,9 @@ export class EarthSession {
     if (car.object.parent !== garage) garage.add(car.object);
     this.deckPass.enabled = firstPerson || near;
     this.shade();
-    car.beforeRender(camera, dt, foot);
-    const atWaterline = foot ? walk.astro.swimming : !wheel && this.tele.afloat;
+    this.helicopter.parkedDetail(camera);
+    car.beforeRender(camera, dt, foot && !car.suspended);
+    const atWaterline = foot ? walk.astro.swimming : !away && this.tele.afloat;
     f.waterline = atWaterline ? world.ground.waterAt(f.focus.x, f.focus.z) : undefined;
     f.waterWakes = this.walk.waterWakes;
     this.world.update(f);

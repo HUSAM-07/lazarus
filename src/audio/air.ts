@@ -1,3 +1,4 @@
+import { AirfieldAudio } from "./airfield";
 import type { AirTelemetry } from "../earth/flight/types";
 import type { GroundKind } from "../earth/types";
 import { burst, clamp01, filter, gain, metal, noise, perc, saturationCurve, thump } from "./synth";
@@ -96,9 +97,11 @@ export function createAirAudio(ctx: BaseAudioContext, out: AudioNode) {
   src("brown").connect(filter(ctx, "lowpass", 240, 0.5)).connect(city).connect(master);
   src("pink").connect(filter(ctx, "bandpass", 480, 0.5)).connect(gain(ctx, 0.12)).connect(city);
 
+  const airfield = new AirfieldAudio(ctx, master);
   let gearWas = -1, moving = false, dead = false;
 
   return {
+    airfield,
     /** Once a frame; dt 0 while paused holds everything down. */
     update(t: AirTelemetry, dt: number) {
       if (dead) return;
@@ -177,6 +180,7 @@ export function createAirAudio(ctx: BaseAudioContext, out: AudioNode) {
     stop() {
       if (dead) return;
       dead = true;
+      airfield.stop();
       const t = ctx.currentTime;
       master.gain.cancelScheduledValues(t);
       master.gain.setTargetAtTime(0, t, 0.12);

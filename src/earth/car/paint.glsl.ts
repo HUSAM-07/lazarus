@@ -165,6 +165,7 @@ out vec4 vPar;      // roughness, metal, sky seen; does the sun reach the car
 out vec2 vAt;
 flat out int vKind;
 uniform vec3 uOrigin;
+uniform vec3 uPaint;
 void main() {
   vKind = int(look.a * 255.0 + 0.5);
   vec3 p = position;
@@ -185,7 +186,7 @@ void main() {
   vL = position;
   vCn = mat3(uPart) * normal;
   vN = mat3(modelMatrix) * normal;
-  vLook = vec4(look.rgb * look.rgb, 1.0);
+  vLook = vec4(vKind == 1 ? uPaint : look.rgb * look.rgb, 1.0);
 #ifdef PANEL
   vLook.rgb *= 1.0 - 0.58 * max(endFold, sideFold);
 #endif
@@ -264,6 +265,7 @@ vec2 lobe(float rough, float nv) {
 
 export const BODY_FRAGMENT = /* glsl */ `
 ${COMMON}
+uniform vec3 uPaint;
 // Tilt n against the slope of a height h (m) drawn on the surface.
 vec3 bump(vec3 n, float h) {
   vec3 px = dFdx(vO), py = dFdy(vO), a = cross(py, n), b = cross(n, px);
@@ -414,7 +416,7 @@ void main() {
       // The car's own flank, widest over the rear wheel, with the sky in its lacquer.
       vec3 at = vC + d * ((1.3 - vC.z) / d.z);
       float x = abs(at.x) + 0.9 * max(at.y - 0.72, 0.0) * max(at.y - 0.72, 0.0), soft = 0.003 + fwidth(x), up = clamp((at.y - 0.45) / 0.5, 0.0, 1.0);
-      vec3 paint = vec3(0.027, 0.08, 0.106) * eAmbient(vec3(0.0, up, 0.3)) * 0.4 + 0.10 * eSky(normalize(vec3(w.x, 0.15 + up, w.z)));
+      vec3 paint = uPaint * eAmbient(vec3(0.0, up, 0.3)) * 0.4 + 0.10 * eSky(normalize(vec3(w.x, 0.15 + up, w.z)));
       back = mix(back, paint, (1.0 - smoothstep(0.968 - soft, 0.968 + soft, x)) * (1.0 - smoothstep(0.93, 0.95, at.y)) * (1.0 - indoors * 0.7));
     }
     gl_FragColor = vec4(back * c, 1.0);

@@ -2,6 +2,7 @@ import { boxFraction, crashDamage, type ShotPoint } from "../car/damage";
 import { mulberry32 } from "../../engine/noise";
 import { downtown } from "../city/streets";
 import { toGrid } from "../layout";
+import type { SolidBox } from "../types";
 import { POINT, Turn, type Network } from "./network";
 import { CYCLE, Lamp, type Signals } from "./signals";
 
@@ -97,6 +98,7 @@ export class Traffic {
   /** Per crossing: until when nobody new steps onto it, because a car has been kept waiting by those before. */
   readonly after: Float32Array;
   obstacle: Obstacle | null = null;
+  parked: readonly SolidBox[] = [];
   /** Counters for tests. */
   readonly stats = { respawned: 0, moved: 0, shifted: 0 };
 
@@ -160,7 +162,9 @@ export class Traffic {
   private beat = 1 / 60;
   private rand = mulberry32(2025);
   private eye = { x: 1e9, z: 1e9 };
-  private box = { x: 0, z: 0, hx: 0, hz: 0, c: 1, s: 0, vx: 0, vz: 0, on: false };
+  private primary = { x: 0, z: 0, hx: 0, hz: 0, c: 1, s: 0, vx: 0, vz: 0, on: false };
+  private stationary = { ...this.primary, on: true };
+  private box = this.primary;
 
   constructor(private net: Network, private signals: Signals, _chains: number, private max: number) {
     const n = max;
@@ -479,7 +483,7 @@ export class Traffic {
 
   /** The obstacle as a box. */
   private sight() {
-    const o = this.obstacle, b = this.box;
+    const o = this.obstacle, b = this.primary;
     b.on = !!o;
     if (!o) return;
     (b.x = o.x), (b.z = o.z), (b.vx = o.vx ?? 0), (b.vz = o.vz ?? 0);
@@ -488,6 +492,30 @@ export class Traffic {
     else if (v > 0.8) (b.c = b.vx / v), (b.s = b.vz / v);
     b.hx = o.hx ?? o.r;
     b.hz = o.hz ?? Math.min(o.r, 1);
+  }
+
+  private parkedSight(b: SolidBox) {
+    const p = this.stationary;
+    p.x = b.x; p.z = b.z; p.hx = b.hx; p.hz = b.hz;
+    p.c = Math.cos(b.angle); p.s = -Math.sin(b.angle);
+    this.box = p;
+  }
+
+  /** Reuse the driver's path test for abandoned cars, including the existing braking and overtaking model. */
+  private obstacleGap(i: number, far: number, halfWidth: number) {
+    this.box = this.primary;
+    let gap = this.box.on ? this.look(i, far, halfWidth, this.aim[i]) : 1e9;
+    let closest: SolidBox | undefined;
+    for (const car of this.parked) {
+      const reach = far + car.hx + 9;
+      if (Math.abs(this.y[i]-car.y0)>3 || (this.x[i]-car.x)**2 + (this.z[i]-car.z)**2 > reach*reach) continue;
+      this.parkedSight(car);
+      const other = this.look(i, far, halfWidth, this.aim[i]);
+      if (other < gap) { gap = other; closest = car; }
+    }
+    if (closest) this.parkedSight(closest);
+    else this.box = this.primary;
+    return gap;
   }
 
   /** (gap wanted / gap there)²: the braking half of the driver model. */
@@ -552,8 +580,8 @@ export class Traffic {
       if (gone || Math.abs(this.lat[o]) < 1.1) this.leaving[L] = -1;
       else if (o !== i && s[o] > s[i]) slow = Math.max(slow, this.press(s[o] - TAIL[this.model[o]] - s[i] - nose, speed, this.v[o]));
     }
-    if (this.box.on || this.aim[i] !== 0) {
-      const b = this.box, g = b.on ? this.look(i, 6 + speed * 3.2, size.hw, this.aim[i]) : 1e9;
+    if (this.primary.on || this.parked.length || this.aim[i] !== 0) {
+      const g = this.obstacleGap(i, 6 + speed * 3.2, size.hw), b = this.box;
       if (g < 1e8) {
         blocked = Math.min(blocked, g);
         slow = Math.max(slow, this.press(g, speed, Math.max(0, b.vx * Math.cos(this.yaw[i]) - b.vz * Math.sin(this.yaw[i]))));

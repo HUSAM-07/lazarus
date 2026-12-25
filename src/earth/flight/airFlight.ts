@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from "three";
+import { loadedInertia } from "../../ship/cargoInertia";
 import type { Input } from "../../engine/input";
 import type { Craft } from "../../ship/craft";
 import { Ground } from "../ground";
@@ -81,6 +82,15 @@ const AHEAD = [1, 2, 3.2, 4.8, 6.8, 9];
  * g at speed, by turn rate and vertical speed once the hover jets have the weight.)
  */
 export class AirFlight implements Craft {
+  private cargoKg = 0;
+  readonly momentOfInertia = INERTIA.clone();
+  get payloadKg() { return this.cargoKg; }
+  set payloadKg(kg: number) {
+    if (kg === this.cargoKg) return;
+    this.cargoKg = kg;
+    loadedInertia(kg, this.momentOfInertia);
+  }
+
   readonly position = new Vector3();
   readonly quaternion = new Quaternion();
   readonly velocity = new Vector3();
@@ -480,7 +490,14 @@ export class AirFlight implements Craft {
     c.rudder = side * (1 - wing);
     let rise = 0;
     if (this.pointing) this.point(dt, input, side * wing);
-    else rise = this.stick(dt, input, side * wing);
+    else {
+      // Assisted flight: hold Q/E to fly a coordinated 42° bank. The required yaw rate is g tan(bank)/V.
+      // Actual turning comes from the tilted lift vector; thin air and low-speed hover retain roll jets.
+      const wingborne = smooth(52,85,V * Math.sqrt(t.density/1.225));
+      const bankTurn = -c.roll * wingborne * Math.tan(42/DEG) / Math.max(.6,STICK_G*this.able);
+      if (wingborne > .01) c.roll = 0;
+      rise = this.stick(dt, input, side * wing + bankTurn);
+    }
 
     // ---- speed: hold a key to change it, let go to keep it.
     const push = this.fwdInput > 0 || c.burner, slowing = input.down("KeyS"), stop = input.down("KeyB");
@@ -695,6 +712,7 @@ export class AirFlight implements Craft {
   // ------------------------------------------------------------------ one slice of physics
 
   private step(h: number) {
+    const mass = HULL.mass + this.cargoKg, weight = mass * G, inertia = this.momentOfInertia;
     const c = this.cmd, t = this.tele, v = this.velocity, q = this.quaternion;
     const air = atmosphere(this.position.y, this.air);
     this.inv.copy(q).invert();
@@ -731,7 +749,7 @@ export class AirFlight implements Craft {
 
     // ---- the computer
     const force = this.force.copy(aero);
-    force.y -= WEIGHT;
+    force.y -= weight;
     const grounded = this.down && !this.lifting;
     const equivalent = V * Math.sqrt(air.density / 1.225);
     /** 1: hanging on the jets, 0: on the wings. By true speed for the control law, by air pressure for the weight. */
@@ -772,7 +790,7 @@ export class AirFlight implements Craft {
       const phi = Math.atan2(-this.right.y, this.up.y);
       const vh = Math.max(Math.hypot(v.x, v.z), 8), chi = V > 12 ? bearing(v.x, v.z) : this.state.heading;
       const nose = Math.abs(this.fwd.y) < 0.995 ? bearing(this.fwd.x, this.fwd.z) : this.state.heading;
-      const roll = authZ / INERTIA.z;
+      const roll = authZ / inertia.z;
       // Fast, a degree is a lot of metres a second: close more slowly, or a hair's breadth would mean a 60° bank.
       const close = CLOSE * Math.min(1, 330 / V);
       let across = 0;
@@ -782,7 +800,7 @@ export class AirFlight implements Craft {
         if (Math.abs(e) > 2.7 && this.side) e = this.side * (e * this.side > 0 ? Math.abs(e) : 2 * Math.PI - Math.abs(e));
         else this.side = Math.sign(e);
         // From the lift alone: side force comes and goes with every breath of slip, and following it makes her wag.
-        const now = (((aero.dot(this.up) + this.hover) / M) * (this.up.x * Math.cos(chi) + this.up.z * Math.sin(chi))) / vh;
+        const now = (((aero.dot(this.up) + this.hover) / mass) * (this.up.x * Math.cos(chi) + this.up.z * Math.sin(chi))) / vh;
         // Half of what the turn would still do while she rolls level, plus the lag of the controls.
         const lead = 0.3 + 0.5 * Math.max(Math.abs(phi) / 1.6, 2 * Math.sqrt(Math.abs(phi) / (roll * 0.6)));
         across = vh * close * (e - now * lead);
@@ -797,7 +815,7 @@ export class AirFlight implements Craft {
       const top = ALPHA_MAX + 0.14 * smooth(1, 2.5, mach);
       const perRad = qS * co.slope + this.main;
       const carry = 1 - smooth(85, 115, equivalent);
-      const able = Math.min(G_MAX, (0.93 * (qS * co.slope * (top - co.zero) + this.main * top + HOVER * carry)) / WEIGHT);
+      const able = Math.min(G_MAX, (0.93 * (qS * co.slope * (top - co.zero) + this.main * top + HOVER * carry)) / weight);
       // Both bends at once within that, with her weight taken first.
       let ay = clamp(rise / G, G_MIN - cosG, G_MAX), ax = across / G;
       ax = clamp(ax, -9, 9);
@@ -825,12 +843,12 @@ export class AirFlight implements Craft {
       const lift1 = n * G * (1 - slow) + slow * ((G + clamp(1.6 * (c.climb - v.y), -5, 5.2)) / Math.max(0.6, this.up.y));
 
       // Angle of attack that gives that lift (the inverse of aeroCoeffs' straight part, plus the engine's own lift).
-      let aoa = perRad > 1 ? (lift1 * M * (1 - share) + qS * co.slope * co.zero) / perRad : 0;
+      let aoa = perRad > 1 ? (lift1 * mass * (1 - share) + qS * co.slope * co.zero) / perRad : 0;
       aoa = clamp(aoa, ALPHA_MIN, top);
 
       // The jets make up what the wings don't: nothing above ~110 m/s of air, all of it at a standstill.
       const wing = aero.dot(this.up);
-      hoverWant = clamp((lift1 * M - wing) * carry, 0, HOVER);
+      hoverWant = clamp((lift1 * mass - wing) * carry, 0, HOVER);
 
       // ---- bank and yaw. In the hover the nose goes to the aim, no faster than it can stop again.
       let yawH = 0;
@@ -868,32 +886,32 @@ export class AirFlight implements Craft {
         rate.set(this.contacts.tail === this.contacts.nose ? 0 : this.contacts.tail ? -0.06 : 0.06, w.y * 0.6, w.z * 0.3);
         // The jets bow out over a second, handing the weight to the legs; on two legs they keep half of it until the
         // other two are down, or she would topple the rest of the way.
-        if (this.legsAll() || this.contacts.legs === 0 || this.hover > 0.55 * WEIGHT) this.hover *= Math.exp(-h * 3);
-        if (this.hover < 0.02 * WEIGHT) this.hover = 0;
+        if (this.legsAll() || this.contacts.legs === 0 || this.hover > 0.55 * weight) this.hover *= Math.exp(-h * 3);
+        if (this.hover < 0.02 * weight) this.hover = 0;
         hoverWant = this.hover;
       }
 
       // Rates → torque, by inverting the rigid body and the air's own moments. She is heavy: gentle gains.
       const k = 4.2;
       torque.set(
-        INERTIA.x * clamp((rate.x - w.x) * k, -1.8, 1.8) - this.moment.x,
-        INERTIA.y * clamp((rate.y - w.y) * k, -1.0, 1.0) - this.moment.y,
-        INERTIA.z * clamp((rate.z - w.z) * 6, -4, 4) - this.moment.z,
+        inertia.x * clamp((rate.x - w.x) * k, -1.8, 1.8) - this.moment.x,
+        inertia.y * clamp((rate.y - w.y) * k, -1.0, 1.0) - this.moment.y,
+        inertia.z * clamp((rate.z - w.z) * 6, -4, 4) - this.moment.z,
       );
       // Standing on two legs, the hover jets at the other end hold it up and let it down slowly (the load is
       // measured, so they answer it before it turns her).
       if (grounded && !this.legsAll()) torque.x -= this.contacts.torque.x;
       const pitchMost = grounded && !this.legsAll() ? authX + 0.5 * HOVER * 15 : authX;
-      torque.x = clamp(torque.x + (INERTIA.z - INERTIA.y) * w.y * w.z, -pitchMost, pitchMost);
-      torque.y = clamp(torque.y + (INERTIA.x - INERTIA.z) * w.z * w.x, -authY, authY);
-      torque.z = clamp(torque.z + (INERTIA.y - INERTIA.x) * w.x * w.y, -authZ, authZ);
+      torque.x = clamp(torque.x + (inertia.z - inertia.y) * w.y * w.z, -pitchMost, pitchMost);
+      torque.y = clamp(torque.y + (inertia.x - inertia.z) * w.z * w.x, -authY, authY);
+      torque.z = clamp(torque.z + (inertia.y - inertia.x) * w.x * w.y, -authZ, authZ);
       if (grounded && this.legsAll()) torque.multiplyScalar(0.3);
 
       // ---- along the hull: engines push, brakes and the forward jets hold back
       const along = force.dot(this.fwd) + (this.airbrake * HULL.brakeDrag * qS);
       const fast = clamp((c.speed - V) * 0.55, -c.slow, 7);
       const level = push.dot(this.fwd);
-      const need = M * (fast * (1 - slow) + level * slow) - along;
+      const need = mass * (fast * (1 - slow) + level * slow) - along;
       // Past Mach 0.86 only the afterburner got her there, so only it can keep her there.
       mainWant = clamp(need, 0, this.hot ? BURNER : DRY);
       if (need < 0) {
@@ -902,11 +920,11 @@ export class AirFlight implements Craft {
       }
       if (c.brake && c.speed < V) brakeWant = 1;
       // Sideways in the hover: cancel drift. (Weight leaning over the wing is counted in `force`.)
-      if (slow > 0) sideX = clamp(M * push.dot(this.right) - (force.dot(this.right)), -SIDE, SIDE) * slow;
+      if (slow > 0) sideX = clamp(mass * push.dot(this.right) - (force.dot(this.right)), -SIDE, SIDE) * slow;
       if (grounded) {
         sideX = 0;
         sideZ = 0;
-        mainWant = clamp(M * (c.speed - V * Math.sign(-vb.z || 1)) * 0.6, 0, 0.9 * DRY);
+        mainWant = clamp(mass * (c.speed - V * Math.sign(-vb.z || 1)) * 0.6, 0, 0.9 * DRY);
         brakeWant = Math.max(brakeWant, V > 25 && c.speed === 0 ? 1 : 0);
       }
       if (this.contacts.wet > 1 && !this.lifting) hoverWant = Math.min(hoverWant, this.hover);
@@ -920,7 +938,7 @@ export class AirFlight implements Craft {
     force.addScaledVector(this.fwd, this.main + sideZ).addScaledVector(this.up, this.hover).addScaledVector(this.right, sideX);
 
     // What bends the path, before the ground has its say.
-    this.a.copy(force).multiplyScalar(1 / M);
+    this.a.copy(force).multiplyScalar(1 / mass);
     this.accel.lerp(this.a, 1 - Math.exp(-h / 0.05));
 
     // ---- ground, water, buildings
@@ -940,18 +958,18 @@ export class AirFlight implements Craft {
 
     // ---- integrate: velocity first, then position (semi-implicit: springs don't gain energy)
     const felt = this.t1.copy(force);
-    felt.y += WEIGHT;
+    felt.y += weight;
     // Signed by the seat: negative only when she's really hanging in the straps.
-    const feltG = ((felt.dot(this.up) < -0.3 * felt.length() ? -1 : 1) * felt.length()) / WEIGHT;
+    const feltG = ((felt.dot(this.up) < -0.3 * felt.length() ? -1 : 1) * felt.length()) / weight;
     this.felt += (feltG - this.felt) * (1 - Math.exp(-h / 0.12));
-    v.addScaledVector(force, h / M);
+    v.addScaledVector(force, h / mass);
     this.position.addScaledVector(v, h);
     torque.add(this.moment);
     // Euler's equation: ω̇ = I⁻¹(τ − ω × Iω).
-    const gx = (INERTIA.z - INERTIA.y) * w.y * w.z, gy = (INERTIA.x - INERTIA.z) * w.z * w.x, gz = (INERTIA.y - INERTIA.x) * w.x * w.y;
-    w.x += ((torque.x - gx) / INERTIA.x) * h;
-    w.y += ((torque.y - gy) / INERTIA.y) * h;
-    w.z += ((torque.z - gz) / INERTIA.z) * h;
+    const gx = (inertia.z - inertia.y) * w.y * w.z, gy = (inertia.x - inertia.z) * w.z * w.x, gz = (inertia.y - inertia.x) * w.x * w.y;
+    w.x += ((torque.x - gx) / inertia.x) * h;
+    w.y += ((torque.y - gy) / inertia.y) * h;
+    w.z += ((torque.z - gz) / inertia.z) * h;
     w.clampLength(0, 5);
     const angle = w.length() * h;
     if (angle > 1e-9) {
@@ -1087,7 +1105,7 @@ export class AirFlight implements Craft {
 
     t.surface = this.down || this.asleep ? ct.kind : this.under;
     t.g = this.felt;
-    t.hover = clamp(this.hover / WEIGHT, 0, 1);
+    t.hover = clamp(this.hover / ((HULL.mass + this.cargoKg)*G), 0, 1);
     t.throttle = clamp(this.main / DRY, 0, 1);
     t.set = this.assist || this.autopilot !== "off" ? this.set : -1;
     t.aim = this.pointing && t.set >= 0 ? this.aim : null;

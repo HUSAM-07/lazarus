@@ -1,4 +1,5 @@
 import { Group, type Object3D } from "three";
+import type { CityParking, ParkingStreet } from "../car/parking";
 import type { City } from "../city";
 import { createLights } from "../city/lights";
 import { openMouths, planRibbons } from "../city/roads";
@@ -23,7 +24,7 @@ import { layWalks } from "./walks";
 export type { NearCar, Obstacle } from "./traffic";
 
 /** What fills the streets: traffic, people, and everything that stands on a pavement. */
-export interface Street extends EarthModule {
+export interface Street extends EarthModule, ParkingStreet {
   /** Moving vehicles whose middle is within `r` of a point: how many; fills `out` and reuses what is in it. */
   near(x: number, z: number, r: number, out: NearCar[]): number;
   /** A vehicle was struck: it stops for a while. */
@@ -53,9 +54,13 @@ export function createStreet(city: City, hasPlazas: () => boolean): Street {
     query(x, z, r, out) {
       const n = things?.query(x, z, r, out) ?? 0, m = trees?.close.query(x, z, r, more) ?? 0;
       for (let i = 0; i < m; i++) out[n + i] = more[i];
-      return n + m;
+      const cars = carPark?.query(x, z, r, slots) ?? 0;
+      for (let i = 0; i < cars; i++) out[n + m + i] = slots[i];
+      return n + m + cars;
     },
   };
+  let carPark: CityParking | null = null;
+  const slots: SolidBox[] = [];
   const more: SolidBox[] = [];
   const bonnet = { x: 0, y: 0, z: 0, damage: 0 };
 
@@ -158,7 +163,13 @@ export function createStreet(city: City, hasPlazas: () => boolean): Street {
       bonnet.x = x; bonnet.y = y; bonnet.z = z; bonnet.damage = damage;
     },
     breakProp: id => things?.breakProp(id) ?? false,
-    damageParked: (id, power) => things?.damageParked(id, power) ?? false,
+    get carPark() { return carPark; },
+    set carPark(value) {
+      carPark = value;
+      if (traffic) traffic.parked = value?.moved ?? [];
+    },
+    takeCurb: (x, z, r) => things?.takeCurb(x, z, r),
+    damageParked: (id, power) => id < 0 ? carPark?.damageParked(id, power) ?? false : things?.damageParked(id, power) ?? false,
     resetDamage() {
       bonnet.damage = 0;
       things?.resetDamage();

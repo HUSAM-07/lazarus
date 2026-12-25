@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from "three";
+import { BAY_FLOOR, BAY_Z, loadedInertia } from "../../ship/cargoInertia";
 import { waveHeight } from "../water/waves";
 import { Ground } from "../ground";
 import { EARTH } from "../layout";
@@ -6,10 +7,12 @@ import type { GroundHit, GroundKind, SolidBox, Solids } from "../types";
 import { clamp, HULL } from "./air";
 
 /** Principal moments (kg·m²): pitch, yaw, roll. A 50 × 10 × 50 m box with the mass gathered inboard (×0.6). */
-export const INERTIA = new Vector3(1.5e7, 2.9e7, 1.5e7);
+export const INERTIA = loadedInertia(0, new Vector3());
 
 /** The rigid body the contacts push on. */
 export interface Body {
+  readonly payloadKg?: number;
+  readonly momentOfInertia?: Vector3;
   position: Vector3;
   quaternion: Quaternion;
   velocity: Vector3;
@@ -42,6 +45,7 @@ const HULL_POINTS: readonly { at: Vector3; area: number }[] = [
   { at: new Vector3(0, -2.4, -30), area: 22 },
   { at: new Vector3(-3.5, -4.2, -14), area: 42 },
   { at: new Vector3(3.5, -4.2, -14), area: 42 },
+  { at: new Vector3(0, BAY_FLOOR - .25, BAY_Z), area: 0 }, // ventral lift rail; the surrounding skin supplies buoyancy
   { at: new Vector3(-8, -4.2, 13), area: 52 },
   { at: new Vector3(8, -4.2, 13), area: 52 },
   { at: new Vector3(0, -3, 21), area: 26 },
@@ -58,7 +62,7 @@ const SPHERES: readonly { at: Vector3; r: number }[] = [
   { at: new Vector3(-17, 0, 7), r: 5 },
   { at: new Vector3(17, 0, 7), r: 5 },
 ];
-/** Lowest point of the hull below the ship's origin (m). */
+/** Main hull depth used by the airframe and radar datum (m). The ventral lift rail is a separate contact. */
 export const BELLY = 4.2;
 const RHO_WATER = 1025;
 
@@ -242,7 +246,7 @@ export class Contacts {
       const drag = Math.max(hold, ROLL[hit.kind] * N);
       fz = -drag * clamp(vz / 0.5, -1, 1);
       // Never more than would stop it within this step.
-      const most = (Math.abs(vz) * HULL.mass) / this.n / h;
+      const most = (Math.abs(vz) * (HULL.mass + (body.payloadKg ?? 0))) / this.n / h;
       fz = clamp(fz, -most, most);
     }
     this.f.addScaledVector(this.side, fx).addScaledVector(this.fore, fz);
@@ -256,6 +260,7 @@ export class Contacts {
     const hit = this.ground.at(this.p.x, this.p.z, this.p.y, this.hit);
     if (!Number.isFinite(hit.y)) return;
     if (hit.kind === "water") {
+      if (hp.area === 0) return;
       const surface = hit.y === 0 ? waveHeight(this.p.x, this.p.z, time) : hit.y;
       const depth = surface - this.p.y;
       if (depth <= 0) return;
@@ -315,6 +320,7 @@ export class Contacts {
 
   /** Buildings: impulses, not springs. 30 % bounce, some of the slide lost, and a hit off-centre turns her. */
   private walls(body: Body) {
+    const mass = HULL.mass + (body.payloadKg ?? 0), inertia = body.momentOfInertia ?? INERTIA;
     for (const s of SPHERES) {
       for (let i = 0; i < this.boxCount; i++) {
         const b = this.boxes[i];
@@ -348,12 +354,12 @@ export class Contacts {
         // Impulse at the arm: 1/m_eff = 1/m + (r×n)·I⁻¹(r×n).
         this.inv.copy(body.quaternion).invert();
         const rn = this.t.crossVectors(this.r, this.d.copy(n).applyQuaternion(this.inv));
-        const k = 1 / HULL.mass + (rn.x * rn.x) / INERTIA.x + (rn.y * rn.y) / INERTIA.y + (rn.z * rn.z) / INERTIA.z;
+        const k = 1 / mass + (rn.x * rn.x) / inertia.x + (rn.y * rn.y) / inertia.y + (rn.z * rn.z) / inertia.z;
         const J = (-vn * 1.3) / k;
-        body.velocity.addScaledVector(n, J / HULL.mass);
-        body.angular.x += (rn.x * J) / INERTIA.x;
-        body.angular.y += (rn.y * J) / INERTIA.y;
-        body.angular.z += (rn.z * J) / INERTIA.z;
+        body.velocity.addScaledVector(n, J / mass);
+        body.angular.x += (rn.x * J) / inertia.x;
+        body.angular.y += (rn.y * J) / inertia.y;
+        body.angular.z += (rn.z * J) / inertia.z;
         // Friction along the wall: up to a third of the blow.
         this.f.copy(this.v).addScaledVector(n, -vn);
         const slide = this.f.length();

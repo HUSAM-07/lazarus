@@ -13,6 +13,8 @@ import { CarBody, type Mover, type Traffic } from "./physics";
 import { Roads, TIMES_SQUARE, type CityPlan } from "./roads";
 import { roomFor } from "./room";
 import { CarScreen } from "./screen";
+import { CityParking, type ParkingStreet } from "./parking";
+import { ParkedView } from "./parkedView";
 import { SEAT, SPEC } from "./spec";
 
 export { SEAT, SPEC } from "./spec";
@@ -21,7 +23,8 @@ export type { View } from "./camera";
 /** What the player's car (or the player) is to other drivers: street/ `obstacle`. */
 export interface Hazard { x: number; z: number; r: number; vx?: number; vz?: number; hx?: number; hz?: number; angle?: number }
 /** The street module, as far as the car knows it: `near` gives moving vehicles only; whatever is parked is in the solids. */
-export interface Streets {
+export interface Streets extends Partial<ParkingStreet> {
+  object?: Object3D;
   near(x: number, z: number, r: number, out: Mover[]): number;
   hit(id: number, seconds?: number, speed?: number): void;
   damageParked?(id: number, power: number): void;
@@ -89,6 +92,8 @@ export function createCar(deps: CarDeps) {
   const { renderer, ground, solids, street } = deps;
   const screen = new CarScreen(), model = new CarModel(renderer, solids, screen.texture), hud = new CarHud(deps.hudRoot, deps.sharedMap), hit = Ground.hit();
   const camera = new CarCamera(ground, solids, hit);
+  const parking = new CityParking();
+  const curbViews: ParkedView[] = [];
   let roads = new Roads(null), chart: Chart | null = null, audio: ReturnType<typeof createCarAudio> | null = null;
   // Its own radius of traffic, asked for by the body; and what a bump does to everybody.
   const traffic: Traffic | null = street ? { near: (x, z, r, out) => street.near(x, z, r, out), hit: (id, speed) => (tele.struck++, street.hit(id, 6, speed)) } : null;
@@ -271,8 +276,70 @@ export function createCar(deps: CarDeps) {
     audio.update(s, dt);
   }
 
+  function remember() {
+    const c = parking.cars[parking.active];
+    if (!c) return;
+    c.position.copy(body.position); c.quaternion.copy(body.quaternion);
+    c.damage = body.damage; c.dents.set(body.dents);
+    c.syncBox();
+  }
+
+  function placeAt(x: number, z: number, y: number, dx: number, dz: number, keepDamage = false) {
+    const damage = body.damage, dents = keepDamage ? body.dents.slice() : null;
+    body.place(x, z, y, dx, dz);
+    if (dents) { body.damage = damage; body.dents.set(dents); }
+    aim(); camera.cut(body); since = 1;
+    model.object.position.copy(body.position);
+    model.object.quaternion.copy(body.quaternion);
+    model.pose.dents.set(body.dents);
+    remember();
+  }
+
   return {
     renderer,
+    get vehicleId() { return parking.active; },
+    get fleetCars() { return parking.cars; },
+    get suspended() { return parking.cars[parking.active]?.suspended ?? false; },
+    distanceToSquare(id: number) {
+      const p = parking.cars[id];
+      return p ? Math.hypot(p.x - TIMES_SQUARE.x, p.z - TIMES_SQUARE.z) : Infinity;
+    },
+    nearestCityCar(p: {x: number; z: number}) { return parking.nearest(p); },
+    pickupNear(p: {x: number; y: number; z: number}) { return parking.nearest(p, true, p.y)?.id ?? null; },
+    selectParked(id: number) {
+      const other = parking.cars[id];
+      if (state !== "parked" || !ready || !other) return false;
+      if (id === parking.active) return true;
+      remember();
+      // Mark the new car active before placing the wheels, so its own collider cannot become its roof.
+      parking.active = id;
+      parking.updateObstacles();
+      nose.set(0, 0, -1).applyQuaternion(other.quaternion);
+      body.place(other.x, other.z, other.y + .12, nose.x, nose.z);
+      if (other.suspended) { body.position.copy(other.position); body.quaternion.copy(other.quaternion); }
+      body.damage = other.damage; body.dents.set(other.dents);
+      model.setPaint(other.paint);
+      model.object.position.copy(body.position); model.object.quaternion.copy(body.quaternion);
+      model.object.updateMatrixWorld(true);
+      model.pose.dents.set(body.dents);
+      door = doorTo = helm = signal = dash = 0;
+      lights = false; since = 1;
+      aim(); pose(0); telemetry(0); remember();
+      return true;
+    },
+    syncParkedPose(id: number, position: Vector3, quaternion: Quaternion, suspended: boolean, enclosed = false) {
+      const c = parking.cars[id];
+      if (!c) return;
+      const changed = c.suspended !== suspended;
+      c.suspended = suspended;
+      c.enclosed = suspended && enclosed;
+      c.position.copy(position); c.quaternion.copy(quaternion); c.syncBox();
+      if (changed || !suspended) parking.updateObstacles();
+      if (id !== parking.active) return;
+      body.position.copy(position); body.quaternion.copy(quaternion);
+      model.object.position.copy(position); model.object.quaternion.copy(quaternion);
+      if (!c.enclosed) model.object.updateMatrixWorld(true);
+    },
     object: model.object as Object3D,
     /** For `light.shadowCaster`: a light stand-in that follows the car. */
     caster: model.caster as Object3D,
@@ -324,6 +391,15 @@ export function createCar(deps: CarDeps) {
       await breathe();
       chart = new Chart(roads);
       toHangar();
+      parking.init(street?.takeCurb ? street as ParkingStreet : undefined, { x: body.position.x, y: body.position.y, z: body.position.z, angle: Math.PI });
+      if (street?.object && parking.cars.length > 1) {
+        for (const distant of [false, true]) {
+          const shape = await model.makeParkedShape(breathe, distant);
+          const view = new ParkedView(parking, shape, distant);
+          curbViews.push(view);
+          street.object.add(view.object);
+        }
+      }
       screen.refresh();
       telemetry(1);
       chart.draw(document.createElement("canvas").getContext("2d")!, 0, 0, 64, 400, place, TIMES_SQUARE);
@@ -362,7 +438,10 @@ export function createCar(deps: CarDeps) {
       const was = door, on = state === "driving";
       if (on && input) keys(dt, input);
       // Parked and still, it sleeps.
-      if (on || body.velocity.lengthSq() > 0.002) body.update(dt);
+      if (!this.suspended && (on || body.velocity.lengthSq() > 0.002)) {
+        body.update(dt);
+        remember();
+      }
       aim();
       pose(dt);
       if (was > 0 && door === 0) audio?.door(false);
@@ -377,9 +456,10 @@ export function createCar(deps: CarDeps) {
     /** Other drivers brake for the car, or for the one who left it (`foot`: him, or null while driving). */
     warn(foot: Vector3 | null) {
       if (!street) return;
+      if (this.suspended && !foot) { street.obstacle = null; return; }
       const h = hazard;
       // One hazard at a time: the walker while anything is close to him, else the car, which may be standing in a lane.
-      if (foot && street.near(foot.x, foot.z, 22, movers) > 0) {
+      if (foot && (this.suspended || street.near(foot.x, foot.z, 22, movers) > 0)) {
         (h.x = foot.x), (h.z = foot.z), (h.r = 0.6), (h.vx = h.vz = 0), (h.hx = h.hz = 0.4), (h.angle = 0);
       } else {
         const v = state === "driving" ? body.velocity : still;
@@ -401,6 +481,7 @@ export function createCar(deps: CarDeps) {
     /** Before every frame that is drawn on the Earth, once the camera is placed. `marked`: show the way to it. */
     beforeRender(cam: PerspectiveCamera, dt: number, marked: boolean) {
       if (!ready) return;
+      for (const view of curbViews) view.update(cam);
       const near = tmp.copy(cam.position).sub(body.position).length();
       if (body.damage >= 1) {
         hazards = (hazards + dt) % 0.78;
@@ -408,11 +489,14 @@ export function createCar(deps: CarDeps) {
       }
       if (street?.bonnetSteam) {
         tmp.set(0.16, 0.72, -1.6).applyQuaternion(body.quaternion).add(body.position);
-        street.bonnetSteam(tmp.x, tmp.y, tmp.z, body.damage);
+        street.bonnetSteam(tmp.x, tmp.y, tmp.z, this.suspended ? 0 : body.damage);
       }
-      model.update(cam.position, camera.view === "inside" && state === "driving");
+      const enclosed = parking.cars[parking.active].enclosed;
+      model.caster.visible = !enclosed;
+      if (enclosed) model.object.visible = false;
+      else model.update(cam.position, camera.view === "inside" && state === "driving", this.suspended);
       const h = Math.abs(body.position.x - HANGAR.x) < HANGAR.hx && Math.abs(body.position.z - HANGAR.z) < HANGAR.hz;
-      deps.airport?.carAt(h ? body.position.x : null, body.position.z, Math.atan2(-nose.z, nose.x));
+      deps.airport?.carAt(h && !this.suspended ? body.position.x : null, body.position.z, Math.atan2(-nose.z, nose.x));
       if (near < 5 && dash > 0.02) screen.update(dt, tele, place, chart);
       hud.mark(marked && near > 14 ? body.position : null, cam, near);
     },
@@ -437,18 +521,12 @@ export function createCar(deps: CarDeps) {
         wrecked = body.damageBy(power, shotStart.x, shotStart.z);
       } else wrecked = body.damageBy(power);
       model.pose.dents.set(body.dents);
+      remember();
       return wrecked;
     },
     recover,
     /** Anywhere (tests, restarts): nose along (dx, dz), on what is under height y. */
-    placeAt(x: number, z: number, y: number, dx: number, dz: number) {
-      body.place(x, z, y, dx, dz);
-      aim();
-      camera.cut(body);
-      since = 1;
-      model.object.position.copy(body.position);
-      model.object.quaternion.copy(body.quaternion);
-    },
+    placeAt,
 
     /** Leaving the Earth: engine off, back in the hangar. */
     reset() {
@@ -461,11 +539,15 @@ export function createCar(deps: CarDeps) {
       if (street) street.obstacle = null;
       audio?.stop();
       audio = null;
-      toHangar();
+      parking.reset();
+      model.setPaint(parking.cars[0].paint);
+      toHangar(); remember();
       since = 1;
     },
     dispose() {
       this.reset();
+      if (street?.carPark === parking) street.carPark = null;
+      for (const view of curbViews) view.dispose();
       hud.dispose();
       model.dispose();
       screen.texture.dispose();

@@ -27,6 +27,7 @@ export const WORLD = {
 };
 
 export const SHIP = {
+  mass: 120000, // Lazarus without a vehicle in its freight bay, kg
   radius: 26, // collision sphere (the hull is built at 1.2× scale)
   /** Half-size of the hull's box (wingspan, height, length) in metres: where a hit lands, for spin. */
   halfExtents: new Vector3(25, 7.2, 21.6),

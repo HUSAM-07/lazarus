@@ -24,6 +24,12 @@ Level: `Y` = FIELD.elevation + 0.08 (terrain is within 6 cm of level). `solids.d
   Kerbs, lamps, fence, gate booth (6147, 2092) and green signs stand along all of it. If the city changes either, change `plan.ts`.
 - Ways clear of solids (checked by walking them in a script): pad → walkway → car; middle; car bay → west door; stair → gallery.
   West door 7.6 × 5.4 m. Taxiway signs have no solids: frangible, like real ones.
+## Airline traffic
+
+Three of the aircraft share runway 9L/27R. The narrow-body, wide-body and freighter push back, taxi, take off, fly a circuit, land and return to their stands. The tower holds departures for other traffic and sends an arriving jet around when the player blocks the runway. Each flight updates its landing gear, lights, shadow and collision volumes with the aircraft. Shapes and materials are shared across the fleet. Nearby engines run on the Earth effects bus with distance attenuation, Doppler shift and a muffled cabin mix.
+
+`node scripts/test-airport-traffic.mjs` exercises departure, runway spacing and landing over repeated circuits.
+
 ## Sources
 - Runway paint: FAA AIM 2-3-3 (https://www.faa.gov/Air_traffic/publications/ATpubs/AIM/aim0203.html), AC 150/5340-1: 60 m wide = 16 threshold bars.
 - Flight centre: https://en.wikipedia.org/wiki/TWA_Flight_Center, https://www.smithsonianmag.com/air-space-magazine/engineering-twa-terminal-180962324/ (four shells on four Y piers, 96 m tip to tip).
@@ -37,4 +43,6 @@ Level: `Y` = FIELD.elevation + 0.08 (terrain is within 6 cm of level). `solids.d
 - Not ours: grass grows through the gate road's bend near (6110, 2035). `nature/placement.ts` clears straight lines between the points of
   GATE_ROAD; the road is a smooth curve through them (`GATE_LINE` in `plan.ts` has it).
 - The runway's ends face land on our map, so the approach-light pier into the bay serves the pad, from the south.
-- Beams ignore trusses and flags (the floor's sun patches don't). Hangar 2 and the terminal can't be entered. Traffic stands still.
+- Beams ignore trusses and flags (the floor's sun patches don't). Hangar 2 and the terminal can't be entered. Ground service vehicles remain parked.
+
+The Sable H4 parks inside the hangar beside the landing pad, facing the wide east door. Its parked cabin blocks pedestrians and cars. Its flight instruments are visible at close range. The cabin fittings, registration marks and aircraft drop out at successively longer distances.

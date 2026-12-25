@@ -58,3 +58,15 @@ Taking over: a flying key, or more than 0.05 rad of mouse. The page's key list h
 - One law from hover to cruise (F-35B): https://ntrs.nasa.gov/api/citations/19970041148/downloads/19970041148.pdf and https://www.pprune.org/8485792-post4453.html
 - Act late, do no harm, let the pilot override: https://www.airandspaceforces.com/article/the-science-of-avoidance/ · heading capture: US patents 5023796, 4533999
 - Heating: Sutton and Graves, NASA TR R-376. Atmosphere: ISA. The coefficients are plausible values set by hand, not a real vehicle's.
+
+## Flying around Earth
+
+In Free Flight, O commands a bounded insertion burn near the globe. Gravity follows μ/r² with μ chosen to give 9.81 m/s² at the surface of the 9 km game globe. After insertion, the ship coasts until a thruster or the player changes its velocity. B burns retrograde until periapsis intersects the atmospheric entry region. On atmospheric entry, the game transforms attitude and velocity into the local surface frame.
+
+On the wing in direct assist, Q and E command a bank of up to 42°. Lift turns the flight path and releasing the key levels the wings. Raw mode retains roll-rate control. The pilot can still use vertical thrust to hover.
+
+## Sable H4
+
+The H4 uses a wheel-plane origin and a 6.25 m rotor radius. Four-blade rotor thrust depends on shaft power, rotor speed and density, with ground effect and translational lift. Space/C command climb rate in hover assist and collective in manual mode. Cyclic tilts the rotor thrust vector and the pedals control yaw. The helicopter checks wheel contact, rotor-disc clearance and impact speed independently of the Lazarus. The airport opening accommodates the aircraft on its electric taxi wheels, with a rotor-start interlock inside the hangar.
+
+Run `node scripts/test-helicopter.mjs` for flight envelopes at 24, 60 and 120 Hz. `node scripts/test-helicopter-game.mjs` checks device input, boarding, taxi, flight, both cameras, shutdown and exit in M-11. `node scripts/test-earth-orbit.mjs` checks orbital energy, manual thrust and deorbit.

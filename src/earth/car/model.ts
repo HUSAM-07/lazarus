@@ -12,6 +12,7 @@ import type { Part } from "./bag";
 import { BODY_FRAGMENT, BOXES, CARS, GLASS_FRAGMENT, GROUND_FRAGMENT, MIRROR_GLSL, OUTDOORS_GLSL, VERTEX } from "./paint.glsl";
 import type { Mover } from "./physics";
 import { coatOf } from "../street/vehicles";
+import { parkedShape } from "./parkedShape";
 import { SEAT, SPEC } from "./spec";
 
 /** Where the driver's door turns: on the front edge of its opening. */
@@ -97,10 +98,16 @@ export class CarModel {
       ...earthUniforms, ...indoorUniforms,
       uBoxA: { value: Array.from({ length: BOXES }, () => new Vector4()) }, uBoxB: { value: Array.from({ length: BOXES }, () => new Vector4(1, 0, 0, 0)) }, uBoxes: { value: 0 },
       uCarA: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarB: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarC: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCars: { value: 0 },
-      uDents: { value: this.pose.dents },
+      uDents: { value: this.pose.dents }, uPaint: { value: new Vector3(.027, .08, .106) },
       uOrigin: { value: new Vector3() }, uNose: { value: new Vector2(0, -1) }, uRoad: { value: new Vector3(0.07, 0.07, 0.068) }, uRoadY: { value: 0 }, uSpin: { value: 0 }, uAjar: { value: 0 },
       uSelf: { value: d }, uSelfAt: { value: new Matrix4() }, uLamps: { value: new Vector4() }, uTurn: { value: new Vector4() }, uScreen: { value: screen }, uNoise: { value: grain() }, uFade: { value: 1 },
     };
+  }
+
+  setPaint(rgb: readonly [number, number, number]) { this.shared.uPaint.value.set(...rgb); }
+
+  makeParkedShape(breathe: () => Promise<void>, coarse = false) {
+    return parkedShape(this.parts.map(c => ({ geometry: c.shape.far!, matrix: c.mesh.matrix })), breathe, coarse);
   }
 
   /** Its shadow on itself, and on whoever sits in it: the map (`uSelf`), and the way from the car's frame into it. */
@@ -233,7 +240,8 @@ export class CarModel {
   }
 
   /** Once a frame, after `object` has its place. `cam`: where the camera is; `seated`: it is the driver's eyes. */
-  update(cam: Vector3, seated: boolean) {
+  update(cam: Vector3, seated: boolean, suspended = false) {
+    if (this.meshes.under) this.meshes.under.visible = !suspended;
     const p = this.pose, u = this.shared, o = this.object, c = this.v.copy(cam).sub(o.position), near = c.length();
     c.applyQuaternion(this.q.copy(o.quaternion).invert());
     this.dress(Math.hypot(Math.max(Math.abs(c.x) - SPEC.width / 2, 0), Math.max(Math.abs(c.y - 0.6) - 0.6, 0), Math.max(Math.abs(c.z) - SPEC.length / 2, 0)), seated && Math.hypot(c.x - SEAT.eye.x, c.y - SEAT.eye.y, c.z - SEAT.eye.z) < 0.33);

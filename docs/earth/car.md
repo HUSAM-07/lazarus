@@ -107,10 +107,16 @@ R back on the road · G in and out · mouse looks round. On foot Shift runs at 6
 - Size: grand tourers of this class are 4.6 to 4.7 m long, 1.9 to 2.0 wide, 1.28 to 1.35 high, wheelbase 2.63 to 2.75.
 - Traffic (street/): Treiber's Intelligent Driver Model; it brakes for `street.obstacle`, which the car and the walker set.
 
+## City cars and freight
+
+Sixteen driveable coupes occupy existing curb spaces across the city. The Times Square coupe waits about 17 metres from Café Meridian. The fleet retains paint, position and dents when changing cars. Only the selected vehicle needs wheel and suspension simulation. Nearby inactive coupes share one instanced draw and retain their collision boxes.
+
+The Lazarus has a striped 3.56 × 6.32 m freight platform. To load the coupe, all four tyres must be on it, inside the rails and aligned with the long axis. The player gets out and stands beside the lift to operate the clamps. The ship carries 1,720 kg while the car is secured. The atmospheric and space controllers apply the additional mass and rotational inertia. The loaded car keeps its identity when another car is driven.
+
 ## Known limits
 
 - No plan road reaches the Bronx's east shore or New Jersey: from there the HUD shows no route.
-- `street.obstacle` holds one thing: at the wheel it is the car, on foot the walker, so traffic does not see the car he left.
+- Traffic watches the active vehicle or pedestrian and checks additional parked fleet cars against the same braking and overtaking distances.
 - Cost at 3024 × 1890, 4 samples a pixel, paired frames on the clock (`__car.bench`). Chase camera: 2.2 ms with the driver (1.9 to 2.4,
   control 0.0), 1.2 the car alone (1.1 to 1.3, control 0.0); it was 5.0 and 3.9. From the seat: 3.4 with the driver (3.1 to 4.0, control -0.3), some 2 to 3 the car alone (control -1.1).
   Sculpted instead of plain hands from the seat: 0.4 (-0.2 to 1.1, control -1.1: the noise is as large as the number; measure again on a quiet machine).

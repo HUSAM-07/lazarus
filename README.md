@@ -13,6 +13,29 @@ npm run deploy    # build + deploy to Cloudflare (needs `npx cf auth login` once
 
 Cannons overheat if you hold the trigger too long. Small rocks shatter after a few hits; the huge moon shards are indestructible.
 
+### On Earth
+
+At Idlewild, press **G** to lower the crew ramp and step outside. Watch the runway from the terminal side to see arrivals and departures. Walk to the hangar car, or cycle **U** to a city car on the map once you reach Manhattan. Stand by the driver's door and press **G** to get in. Stop before pressing **G** to get out.
+
+To take a car with you, land on level, clear ground. Stand beside the striped freight lift under the forward hull and press **F** to lower it. Drive straight onto the stripes, brake, get out with **G** and step clear. Press **F** to clamp the wheels and stow the car. After landing, use **F** at the lift again to unload it. The crew ramp remains the way back to the cockpit.
+
+In Times Square, step up to Len at the newsstand, Inez at the flower stall, or one of the walking regulars. Press **F** to talk and use the numbered replies. Mara serves espresso at Café Meridian.
+
+### Fly the Sable H4
+
+The helicopter is inside the hangar beside the Idlewild landing pad. Cycle **U** to the H4 on the map, walk to the right-hand cockpit door and press **G**. Use the **up arrow** to taxi through the wide east door. Stop on the open apron and press **R** to start the turbine. Watch the rotor gauge spin up before lifting off.
+
+| Control | Helicopter action |
+| --- | --- |
+| Space / C | Climb or descend with hover assist, or raise and lower collective in manual mode |
+| W / S, A / D, or mouse | Tilt the rotor forward, back, left or right |
+| Q / E | Turn with the pedals |
+| H | Toggle hover assist |
+| V | Switch between cockpit and chase views |
+| R, then G | Shut down after landing, wait for the rotor to stop, then step out |
+
+In the Lazarus, use **Q/E** to bank through atmospheric turns. In **Free Flight**, approach Earth or climb back out of its atmosphere. When **Circularize Earth orbit** appears, press **O** to perform the insertion burn. The ship then coasts under gravity. **W/S** changes the orbit, **B** starts a deorbit burn, and **O** returns to flight assist. Orbital distances and speeds follow the game's scaled globe.
+
 ### Docking and landing (M-05, M-06): the Ranger
 
 Two missions put you in the **Ranger**, a small arrowhead lander, with **true Newtonian physics**: no drag. Nothing slows you down except your own jets.

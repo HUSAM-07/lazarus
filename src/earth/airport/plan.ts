@@ -44,8 +44,6 @@ export const JETS: readonly Parked[] = [
   ...STANDS.filter((s) => s.airline >= 0).map((s): Parked => ({ kind: s.kind, x: s.x, z: STOP_Z, angle: Math.PI / 2, airline: s.airline })),
   { kind: "freighter", x: 5790, z: 2420, angle: Math.PI / 2, airline: 3 },
   { kind: "freighter", x: 5900, z: 2420, angle: Math.PI / 2, airline: 3 },
-  // Waiting its turn on the taxiway, well east of the pad.
-  { kind: "wide", x: 8240, z: TAXI.z, angle: 0, airline: 1 },
 ];
 
 // ---------------------------------------------------------------- the Lazarus hangar

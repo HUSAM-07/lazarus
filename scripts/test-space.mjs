@@ -1,11 +1,50 @@
 // The space side, end to end in a real browser: Moon landing and moonwalk, asteroid landing, first person, missions start.
 //   node scripts/test-space.mjs [moon] [rock] [missions]      (no names: all of them, one page each)
 import { open, sleep } from "./chrome.mjs";
-const want = process.argv.slice(2), base = "http://localhost:5198/?bench&warp=6&mission=";
+const want = process.argv.slice(2), host = process.env.GAME_URL ?? "http://localhost:5198", base = host + "/?bench&warp=6&mission=";
 let failed = 0;
 const check = (name, ok, info = "") => (console.log(ok ? "PASS" : "FAIL", name, info), ok || failed++);
 const tap = (p, k) => p.ev(`__saad.input.press("${k}"), new Promise(r => setTimeout(() => (__saad.input.release("${k}"), r(1)), 120))`);
 const cases = {
+  async orbit() {
+    const p = await open(host + "/?bench&warp=16&mission=free", { width: 1280, height: 720, maxSeconds: 160 });
+    try {
+      await p.until("window.__saad?.runner.isFreeFlight",40);
+      await p.ev(`(() => {
+        const f=__saad.flight, v=f.velocity.clone().set(40,0,0), centre=f.position.clone().set(-62000,24000,-98000);
+        f.reset(centre.clone().add(f.position.clone().set(0,0,24000)), centre, v);
+      })()`);
+      await p.until('document.body.innerText.includes("Circularize Earth orbit")',12);
+      await tap(p,"KeyO");
+      await p.until('__saad.flight.orbit.phase==="coast"',20);
+      check("Earth orbit: capture with zero idle thrust", await p.ev("__saad.flight.orbit.burn===0 && __saad.flight.speed>160 && !__saad.earthSide?.active"));
+      await p.until(`document.querySelector("#alt-ref").textContent==="Earth" && document.querySelector("#range-ref").textContent==="Moon" && Math.abs(Number(document.querySelector("#alt").textContent.replaceAll(",","")) - (__saad.flight.position.distanceTo(__saad.flight.position.clone().set(-62000,24000,-98000))-9000))<8`,6);
+      check("Earth orbit: primary instrument reads Earth altitude",true);
+      check("Earth orbit: visible globe and flight deck", (await p.shot(`${process.env.TMPDIR??"/tmp/"}lazarus-orbital-coast.png`))>4);
+      await tap(p,"KeyO"); await p.until('!__saad.flight.orbit.active && document.querySelector("#alt-ref").textContent==="Moon"',5);
+      await tap(p,"KeyO"); await p.until('__saad.flight.orbit.phase==="coast"',20);
+      await tap(p,"KeyB");
+      await p.until('__saad.flight.orbit.phase==="coast" && __saad.flight.orbit.periapsis(__saad.flight.position,__saad.flight.velocity)<2600',10);
+      // Advance the several-minute unpowered transfer at the ordinary simulation timestep, then
+      // give staging, the atmosphere transition and the controls back to the main loop.
+      const approach = await p.ev(`(() => {
+        const f=__saad.flight, centre=f.position.clone().set(-62000,24000,-98000), idle=f.velocity.clone().set(0,0,0);
+        let i=0;
+        while(f.position.distanceTo(centre)>11900 && i++<60000) f.orbit.step(f.position,f.velocity,idle,f.thrustAuthority,1/60);
+        return {radius:f.position.distanceTo(centre),speed:f.speed,steps:i};
+      })()`);
+      check("Earth orbit: descending to entry interface", approach.radius<=11901 && approach.steps<60000,JSON.stringify(approach));
+      await p.until('window.__saad.earthSide?.active',90);
+      const speed=await p.ev("__saad.earthSide.air.speed");
+      check("Earth orbit: deorbit enters the atmosphere carrying approach speed", !await p.ev("__saad.flight.orbit.active") && speed>150 && speed<420, speed.toFixed(1)+" m/s");
+      check("Earth orbit: no page errors",!p.errors.length,p.errors.slice(0,2).join(" ").slice(0,350));
+    } catch(e) {
+      console.log("Orbit at failure",await p.ev(`(() => {const s=window.__saad,f=s?.flight,e=s?.earthSide;
+        return {phase:f?.orbit.phase,r:f?.position.distanceTo(f.position.clone().set(-62000,24000,-98000)),speed:f?.speed,built:e?.world.progress,ready:e?.ready,active:e?.active};})()`));
+      check("Earth orbit",false,String(e).slice(0,600));
+    }
+    await p.close();
+  },
   async moon() {
     const p = await open(base + "m7", { width: 1000, height: 640, maxSeconds: 110 });
     try {

@@ -15,7 +15,9 @@ export interface EarthStatus {
   readonly agl: number;
   /** Out of the ship: on foot or at the wheel; and at the wheel. */
   readonly outside: boolean;
-  readonly driving: boolean;
+  readonly drivingHangarCar: boolean;
+  /** A waypoint back to the M11 coupe if the player took another vehicle. */
+  hangarCar(out: Vector3): boolean;
   /** From the car to Times Square (m): as the crow flies, and along the roads. */
   readonly toSquare: number;
   readonly toDrive: number;
@@ -76,11 +78,10 @@ export class StepOut extends EarthStage {
 export class FindCar extends EarthStage {
   readonly objective = "Walk into the hangar and take the car";
   update() {
-    this.done = this.earth.driving;
+    this.done = this.earth.drivingHangarCar;
   }
-  /** The car carries a marker of its own. */
-  waypoint() {
-    return false;
+  waypoint(out: Vector3) {
+    return this.earth.hangarCar(out);
   }
 }
 
@@ -89,13 +90,12 @@ export class DriveToSquare extends EarthStage {
   /** Getting in already says so. */
   readonly quiet = true;
   update() {
-    this.done = this.earth.toSquare < 90;
+    this.done = this.earth.drivingHangarCar && this.earth.toSquare < 90;
   }
   progress() {
     return { value: 0, total: 0, text: `${(this.earth.toDrive / 1609.34).toFixed(1)} mi` };
   }
-  /** The car's own map shows the way. */
-  waypoint() {
-    return false;
+  waypoint(out: Vector3) {
+    return this.earth.hangarCar(out);
   }
 }

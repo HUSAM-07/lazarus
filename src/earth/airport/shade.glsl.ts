@@ -81,7 +81,8 @@ varying float vWeight;
 #ifdef JET
 attribute vec4 aAt;    // x, z, cos, sin
 attribute vec4 aTone;  // tail colour, airline
-attribute vec3 aTone2; // engines and belly
+attribute vec4 aTone2; // engine colour, main gear station
+attribute vec4 aFlight; // altitude above apron, pitch, bank, gear extension
 varying vec3 vL;
 flat varying vec4 vTone;
 flat varying vec3 vTone2;
@@ -94,7 +95,20 @@ void main() {
   #ifdef JET
     vL = p;
     vTone = aTone;
-    vTone2 = aTone2;
+    vTone2 = aTone2.rgb;
+    // Rotate about the main wheels during rotation and flare. Gear folds into the belly.
+    if (aFat.x > 0.5 && aFlight.w < 1.0) p = mix(vec3(-aTone2.w, 4.0, 0.0), p, aFlight.w);
+    if (aFlight.y != 0.0 || aFlight.z != 0.0) {
+      float cp = cos(aFlight.y), sp = sin(aFlight.y), cb = cos(aFlight.z), sb = sin(aFlight.z);
+      mat2 roll = mat2(cb,sb,-sb,cb), pitch = mat2(cp,sp,-sp,cp);
+      p.x += aTone2.w;
+      p.yz = roll * p.yz;
+      p.xy = pitch * p.xy;
+      p.x -= aTone2.w;
+      n.yz = roll * n.yz;
+      n.xy = pitch * n.xy;
+    }
+    p.y += aFlight.x;
     p = vec3(aAt.x + p.x * aAt.z + p.z * aAt.w, p.y + ${f(Y)}, aAt.y - p.x * aAt.w + p.z * aAt.z);
     n = vec3(n.x * aAt.z + n.z * aAt.w, n.y, -n.x * aAt.w + n.z * aAt.z);
   #endif
