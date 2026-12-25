@@ -66,14 +66,15 @@ const COCKPITS: Record<"lazarus" | "ranger" | "lander", Cockpit> = {
   ranger: { eye: new Vector3(0, 2.05, -17.2), look: new Vector3(0, 1.4, -200), fov: 74, near: 0.08, label: "Cockpit" },
 };
 /**
- * A craft flown by pointing (the Lazarus in air): the camera looks along the aim, not along the ship.
- * `yaw` clockwise from north, `pitch` up (rad); `cuts` counts the times it jumped. `sight`: how much of the way is free of buildings, 0..1.
+ * The Lazarus in air: the camera looks along `view`. That is her own nose, so the picture moves only as she does
+ * (or, for a pilot who chose to point and fly, the ring). `yaw` clockwise from north, `pitch` up (rad); `cuts` counts the times it jumped. `sight`: how much of the way is free of buildings, 0..1.
  */
-interface Pointed {
-  readonly aim: { readonly yaw: number; readonly pitch: number; readonly cuts: number };
+interface Airborne {
+  readonly pointing: boolean;
+  readonly view: { readonly yaw: number; readonly pitch: number; readonly cuts: number };
   sight(from: Vector3, to: Vector3, margin?: number): number;
 }
-const pointed = (c: Craft): c is Craft & Pointed => "aim" in c && "sight" in c;
+const airborne = (c: Craft): c is Craft & Airborne => "view" in c && "sight" in c;
 /** Shots from over the ship to look at when a building stands behind her: how much steeper (rad). Any steeper and she and the ring don't both fit the picture. */
 const OVER = [0.25, 0.48, 0.72];
 /** Never closer to her middle than this (m): her tail is 34 m back. */
@@ -131,7 +132,7 @@ export class ChaseCamera {
   private qa = new Quaternion();
   private qb = new Quaternion();
   private probe = new Vector3();
-  // Flying by pointing: where the camera looks (as the aim: clockwise, up), and how it stands behind the ship.
+  // In air: where the camera looks (clockwise from north, up), and how it stands behind the ship.
   private yaw = 0;
   private pitch = 0;
   private cuts = -1;
@@ -140,8 +141,6 @@ export class ChaseCamera {
   private boom = 1;
   private lean = 0;
   private drag = new Vector3();
-  private nodYaw = 0;
-  private nodPitch = 0;
   private calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   constructor(readonly camera: PerspectiveCamera) {}
@@ -277,7 +276,7 @@ export class ChaseCamera {
 
   update(dt: number, ship: Craft) {
     if (this.firstPerson) return this.updateCockpit(dt, ship);
-    if (this.flatGround && pointed(ship) && !this.views[this.view].rigid) return this.updateAir(dt, ship);
+    if (this.flatGround && airborne(ship) && !this.views[this.view].rigid) return this.updateAir(dt, ship);
     if (this.camera.near !== this.farNear) {
       this.camera.near = this.farNear;
       this.camera.updateProjectionMatrix();
@@ -324,13 +323,14 @@ export class ChaseCamera {
   }
 
   /**
-   * In air: the camera looks where the pilot points, with the horizon level, and the ship banks and
-   * climbs in front of it to get there. It stands rigidly behind her (a spring at 1,700 m/s trails by
+   * In air: the camera follows the ship's own heading and pitch, a moment behind, and tips a third of
+   * the way into her bank; the mouse alone never moves it. (Pointing and flying it looks along the ring
+   * instead, horizon level, and the ship turns in front of it to get there.) It stands rigidly behind her (a spring at 1,700 m/s trails by
    * tens of metres and shows every uneven frame); what she does is felt in a few metres of lag, the
    * width of the lens, and a hint of tilt. Slow and low it comes closer and looks down, to land by.
    */
-  private updateAir(dt: number, ship: Craft & Pointed) {
-    const cam = this.camera, v = this.views[this.view], aim = ship.aim, V = ship.speed;
+  private updateAir(dt: number, ship: Craft & Airborne) {
+    const cam = this.camera, v = this.views[this.view], aim = ship.view, V = ship.speed, follow = ship.pointing ? 14 : 8;
     const cut = dt > 0.1 || aim.cuts !== this.cuts;
     this.cuts = aim.cuts;
     const ease = (rate: number) => (cut ? 1 : 1 - Math.exp(-rate * dt));
@@ -343,8 +343,8 @@ export class ChaseCamera {
 
     // ---- where to look. Never faster than a head turns, for when the aim itself jumps.
     const most = cut ? Infinity : 7 * dt;
-    this.yaw = wrap(this.yaw + Math.max(-most, Math.min(most, wrap(aim.yaw - this.yaw) * ease(14))));
-    this.pitch += Math.max(-most, Math.min(most, (aim.pitch - this.pitch) * ease(14)));
+    this.yaw = wrap(this.yaw + Math.max(-most, Math.min(most, wrap(aim.yaw - this.yaw) * ease(follow))));
+    this.pitch += Math.max(-most, Math.min(most, (aim.pitch - this.pitch) * ease(follow)));
     const slow = 1 - smooth(15, 45, V), height = Math.max(0, this.clearance(ship.position));
     this.tilt += (slow * (0.07 + 0.13 * (1 - smooth(90, 220, height))) * smooth(-0.5, -0.1, aim.pitch) * (1 - smooth(0, 0.4, this.over)) - this.tilt) * ease(1.6);
 
@@ -394,10 +394,10 @@ export class ChaseCamera {
     this.raise(p);
     cam.position.copy(p);
 
-    // ---- the picture: along the aim; over a building dipped less than the boom is, so the ring stays in it, and slow and low more, so the ground under her does
+    // ---- the picture: along the view; over a building dipped less than the boom is, so the ring stays in it, and slow and low more, so the ground under her does
     this.lookAt.copy(v.look).sub(v.offset);
     this.probe.set(1, 0, 0).applyQuaternion(ship.quaternion);
-    this.lean += ((this.calm ? 0 : this.probe.y * 0.09) - this.lean) * ease(3);
+    this.lean += ((this.calm ? 0 : this.probe.y * (ship.pointing ? 0.09 : 0.36)) - this.lean) * ease(3);
     const side = Math.atan2(-this.lookAt.x, -this.lookAt.z), rise = Math.atan2(this.lookAt.y, Math.hypot(this.lookAt.x, this.lookAt.z));
     this.qa.setFromAxisAngle(AXIS_Y, this.orbitYaw - this.yaw + side);
     this.qb.setFromAxisAngle(AXIS_X, Math.max(-1.5, Math.min(1.5, this.pitch + rise + this.orbitPitch - this.tilt * 1.5 - this.over * 0.64)));
@@ -442,16 +442,8 @@ export class ChaseCamera {
       this.headYaw *= k;
       this.headPitch *= k;
     }
-    // Flying by pointing, the pilot looks to where he points: up through the canopy in a steep turn.
-    if (this.flatGround && pointed(ship)) {
-      const a = ship.aim, ease = dt > 0.1 ? 1 : 1 - Math.exp(-5 * dt), c = Math.cos(a.pitch);
-      this.probe.set(Math.sin(a.yaw) * c, Math.sin(a.pitch), -Math.cos(a.yaw) * c).applyQuaternion(this.qa.copy(ship.quaternion).invert());
-      const side = Math.atan2(-this.probe.x, -this.probe.z), rise = Math.asin(Math.max(-1, Math.min(1, this.probe.y)));
-      this.nodYaw += ((this.looking ? 0 : Math.max(-1.1, Math.min(1.1, side * 0.75))) - this.nodYaw) * ease;
-      this.nodPitch += ((this.looking ? 0 : Math.max(-0.3, Math.min(0.7, rise * 0.75))) - this.nodPitch) * ease;
-    } else this.nodYaw = this.nodPitch = 0;
     this.looking = false;
-    const yaw = this.headYaw + this.nodYaw, pitch = this.headPitch + this.nodPitch;
+    const yaw = this.headYaw, pitch = this.headPitch;
     cam.position.copy(c.eye).add(this.sway).applyQuaternion(ship.quaternion).add(ship.position);
     this.up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     this.lookAt.copy(c.look).applyQuaternion(ship.quaternion).add(ship.position);

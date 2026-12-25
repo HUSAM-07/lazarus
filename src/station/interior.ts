@@ -60,6 +60,8 @@ interface Door {
 
 /** A shut door keeps you this far from its middle plane (m). */
 const DOOR = 0.06;
+/** A cabin's door is no way in below this (radians). What is behind it then starts here (m from the module's middle): too small for a body, so that no long frame puts him through the door. */
+const AJAR = 1.05, CABIN = 1;
 /** Build time a frame (ms): polite while he flies, more once the hatch is opening and there is nothing to steer. */
 export const BUDGET = { flying: 3, waiting: 14 };
 /** "frame": nothing more until the next one. */
@@ -70,6 +72,8 @@ export class Interior {
   readonly labels = interiorKit().labels;
   readonly atlas = interiorKit().atlas;
   private readonly boxes = airBoxes();
+  /** Cabins with a door shut. */
+  private readonly shut = new Set<AirBox>();
   /** The free air as the hatches stand: a shut one parts its passage in two, up to the door from each side. */
   air: readonly AirBox[] = this.boxes;
   readonly items: Interactable[] = [];
@@ -276,7 +280,30 @@ export class Interior {
     const d = this.doors.get(id);
     if (!d || d.open === open) return;
     d.open = open;
-    this.air = this.boxes.flatMap((b) => (!b.hatch || this.isOpen(b.hatch) ? [b] : this.parted(b)));
+    this.airing();
+  }
+
+  private airing() {
+    this.air = this.boxes.flatMap((b) => (this.shut.has(b) ? [this.behind(b)] : !b.hatch || this.isOpen(b.hatch) ? [b] : this.parted(b)));
+  }
+
+  /** Per frame: a cabin with a door shut keeps out whoever is outside it (never in: `who`, of radius r, can always leave). */
+  cabins(things: Interactions, who: Vector3, r: number) {
+    for (const b of this.boxes) {
+      if (!b.leaves) continue;
+      const shut = b.leaves.some((id) => (things.control(id)?.value ?? Math.PI) < AJAR) && (this.shut.has(b) || this.air.some((a) => a !== b && inside(who, a, r)));
+      if (shut === this.shut.has(b)) continue;
+      shut ? this.shut.add(b) : this.shut.delete(b);
+      this.airing();
+    }
+  }
+
+  /** A cabin with a door shut: what is behind the door, where loose things stay. */
+  private behind(b: AirBox): AirBox {
+    const c: AirBox = { ...b, leaves: undefined, min: b.min.clone(), max: b.max.clone() };
+    if (b.min.x > 0) c.min.x = CABIN;
+    else c.max.x = -CABIN;
+    return c;
   }
 
   /** A passage with its door shut: what is left on each side of it, as part of the module on that side. */

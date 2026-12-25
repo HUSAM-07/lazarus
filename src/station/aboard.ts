@@ -3,7 +3,7 @@ import type { Input } from "../engine/input";
 import { WORLD } from "../config";
 import type { Harbor } from "../world/harbor";
 import type { Interactable } from "./build";
-import { Crew } from "./crew";
+import { Crew, RADIUS } from "./crew";
 import { oldHolds, oldItems, oldRoom } from "./hands/legacy";
 import { Interactions, type Prop } from "./interact";
 import { BUDGET, Interior } from "./interior";
@@ -225,6 +225,7 @@ export class Aboard {
       if (Math.abs(past) > 0.45) this.sides.set(h.id, past < 0 ? -1 : 1);
     }
     if (this.shutting) this.backOut(dt);
+    this.interior.cabins(this.things, crew.position, RADIUS);
     crew.update(dt, input, this.interior, typing);
     if (crew.bump > 0.9 && (this.bumped -= dt) <= 0) {
       this.bumped = 0.4;
@@ -317,7 +318,7 @@ export class Aboard {
     const to = this.tmp.fromArray(h.at).sub(crew.position).multiplyScalar(1.5);
     // (His eyes just under the frame, where his hand is: hands/legacy.ts.)
     if (h.axis !== "y") to.y += (h.half - 0.5) * 1.5;
-    to[h.axis] = (this.sides.get(h.id) ?? 1) * 0.7;
+    to[h.axis] = (this.sides.get(h.id) ?? 1) * 1.1;
     v.addScaledVector(to.sub(v), Math.min(1, dt * 4));
   }
 

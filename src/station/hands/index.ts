@@ -607,7 +607,9 @@ export class Hands {
       const d = to.subVectors(p, st.eye).length();
       if (d > far) return Infinity;
       const cos = d < 1e-3 ? 1 : to.dot(f) / d;
-      return cos < 0.6 ? Infinity : d * (2.4 - 1.4 * cos);
+      // How far it lies beside the line of sight, before how far off it is: of a drawer and the one above it, of a door and its
+      // own latch, the one he looks at, not the one that stands out a centimetre more. (Nor what is right beside his face: hence the 0.6.)
+      return cos < 0.6 ? Infinity : Math.max(d, 0.6) * Math.sqrt(Math.max(0, 1 - cos * cos)) + 0.12 * d;
     };
     for (const c of this.things.controls) {
       if (c.def.kind === "pad" || (c.def.kind === "bolt" && !this.tool(c)) || c.def.hidden?.(c)) continue;
@@ -1173,12 +1175,21 @@ export class Hands {
     return c && c.def.kind !== "latch" ? c.carry(out.fromArray(c.def.grip.at)) : null;
   }
 
+  /** For crew.ts: on his way to something and getting no nearer, or at work on it. */
+  get stuck() {
+    return this.pending ? this.pending.t > 0.12 : this.things.controls.some((c) => c.held);
+  }
+  /** Between the shoulder joints (station frame). */
+  shoulders(out: Vector3) {
+    return out.copy(this.body.shoulder("R", V5)).add(this.body.shoulder("L", V3)).multiplyScalar(0.5);
+  }
+
   /** Per frame, for crew.ts: where to drift for an F that was out of reach. Starts the action on arrival. */
   pull(out: Vector3): boolean {
     const p = this.pending;
     this.approach = null;
     if (!p) return false;
-    const at = p.control ? p.control.carry(V4.fromArray(p.control.def.grip.at)) : p.prop!.position, from = this.body.shoulder("R", V5).add(this.body.shoulder("L", V3)).multiplyScalar(0.5), d = from.distanceTo(at);
+    const at = p.control ? p.control.carry(V4.fromArray(p.control.def.grip.at)) : p.prop!.position, from = this.shoulders(V2), d = from.distanceTo(at);
     // As near as it gets (a shut door holds you off its own frame), but within a straight arm for one hand: that will do.
     // A hatch must always open again: one in the floor is further down than an upright body can reach, so the hand goes as far as it can.
     const arm = p.t > 0.3 ? REACH + (p.control?.def.kind === "latch" && p.control.def.grip.shape === "flat" ? 0.2 : 0) : NEAR;
@@ -1193,7 +1204,7 @@ export class Hands {
     if (d < p.d - 0.02) (p.d = d), (p.t = 0);
     out.subVectors(at, from);
     if (frame) out.y -= UNDER;
-    out.multiplyScalar(Math.min(0.9, 0.25 + (d - NEAR + 0.06) * 1.6) / d);
+    out.multiplyScalar(Math.min(0.9, 0.4 + (d - NEAR + 0.06) * 1.6) / d);
     this.approach = this.go.copy(out);
     return true;
   }

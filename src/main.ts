@@ -1643,6 +1643,8 @@ function boot() {
     collar.update(sim);
     hullChips.update(sim);
     missionTick(dt, active);
+    // The mouse on foot or at the wheel isn't a hand on the ship's stick: she'd start turning as you take off.
+    if (e.walk.driving || e.walk.onFoot) input.stick.x = input.stick.y = 0;
     if (e.walk.driving && mode !== "menu") {
       e.car.cameraPose(camera, sim);
       wasOnFoot = true; // stepping out eases, it doesn't cut

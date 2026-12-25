@@ -109,14 +109,14 @@ const feet = [V3(-3.96, -10.08, -27.6), V3(3.96, -10.08, -27.6), V3(-7.2, -10.08
 const SOLE = 10.08;
 
 class Keys {
-  keys = new Set(); fresh = new Set(); stick = { x: 0, y: 0 }; look = { x: 0, y: 0 };
+  keys = new Set(); fresh = new Set(); stick = { x: 0, y: 0 }; pad = { x: 0, y: 0 }; look = { x: 0, y: 0 };
   down(...c) { return c.some((k) => this.keys.has(k)); }
   usePad() {}
   justPressed(c) { return this.fresh.has(c); }
   set(...c) { for (const k of c) if (!this.keys.has(k)) this.fresh.add(k); this.keys = new Set(c); }
 }
 
-/** A flight: the ship, its keys, and everything it reported. */
+/** A flight: the ship, its keys, and everything it reported. The tests that aim the ring fly by pointing; `byStick` is what the game starts with. */
 function fly(world = NEWYORK, gear = false) {
   const log = { touch: [], crash: null, damage: 0, toasts: [], booms: 0, gear: [] };
   const ship = new AirFlight(new Ground(world.h, world.s), world.s, feet.map((f) => f.clone()), {
@@ -128,6 +128,7 @@ function fly(world = NEWYORK, gear = false) {
     gear: (down) => log.gear.push(down),
   });
   ship.gearDown = gear;
+  ship.pointing = true;
   const keys = new Keys();
   const f = {
     ship, keys, log, t: 0, dt: 1 / 60,
@@ -150,6 +151,9 @@ function fly(world = NEWYORK, gear = false) {
         ship.update(f.dt, keys);
         keys.fresh.clear();
         keys.look = { x: 0, y: 0 };
+        // As Input.endFrame lets the mouse's stick drift back.
+        keys.stick.x *= Math.exp(-f.dt * 0.6);
+        keys.stick.y *= Math.exp(-f.dt * 0.6);
         f.t += f.dt;
         if (each && each(ship.tele, ship, f) === true) return true;
       }
@@ -804,6 +808,227 @@ test("gear and landing here", (T) => {
   const sea = fly(SEA).enter(V3(0, 50, 0), V3(0, 0, 0), 0, 0);
   sea.run(2);
   T.ok(sea.ship.land().includes("Idlewild") && !sea.log.gear.length, "over water: home, gear up");
+});
+
+// ---------------------------------------------------------------- the mouse as the stick (what the game starts with)
+const byStick = (world, gear) => { const f = fly(world, gear); f.ship.pointing = false; return f; };
+const hold = (f, x, y = 0) => ((f.keys.stick.x = x), (f.keys.stick.y = -y));
+test("stick: default", (T) => {
+  const s = new AirFlight(new Ground(SEA.h, SEA.s), SEA.s, feet, { touchdown() {}, crash() {}, damage() {}, toast() {}, boom() {} });
+  T.ok(s.pointing === false && s.assist, "direct control, computer on");
+  const f = byStick(SEA).enter(V3(0, 500, 0), V3(0, 0, -100), 2), modes = [];
+  for (let i = 0; i < 3; i++) { f.keys.set("KeyT"); f.run(f.dt); f.keys.set(); modes.push(`${+f.ship.assist}${+f.ship.pointing}`); }
+  T.ok(modes.join() === "11,00,10", `T goes round: ${modes}`);
+  T.ok(!f.ship.tele.aim, "no ring on the stick");
+});
+test("stick: one flick", (T) => {
+  // The mouse thrown to the rim once and left. The old stick gave 6°, 6° and 4° at 60, 90 and 250 m/s.
+  for (const [v, h, least] of [[0, 200, 30], [30, 300, 15], [60, 300, 15], [90, 500, 20], [160, 1500, 20], [250, 3000, 14]]) {
+    const f = byStick(SEA).enter(V3(0, h, 0), V3(0, 0, -v), 2), now = () => (v < 15 ? wrap(f.ship.tele.heading) : wrap(track(f.ship)));
+    f.run(3);
+    const y = f.ship.position.y;
+    hold(f, 1);
+    let top = 0, dip = 0;
+    f.run(14, (t, s) => { top = Math.max(top, now()); dip = Math.max(dip, Math.abs(s.position.y - y)); });
+    const end = now();
+    f.run(6);
+    T.ok(end > least, `${v}: turns ${end.toFixed(0)}° (at least ${least})`);
+    T.ok(top - end < 1.5 && Math.abs(now() - end) < 0.5 && Math.abs(f.ship.tele.bank) < 0.5, `${v}: then flies straight (${top.toFixed(1)}, ${end.toFixed(1)}, ${now().toFixed(1)}, bank ${f.ship.tele.bank.toFixed(1)}°)`);
+    T.ok(dip < 14, `${v}: height within ${dip.toFixed(1)} m`);
+    T.note(`${v}: ${end.toFixed(0)}°`);
+  }
+});
+test("stick: held and centred", (T) => {
+  // Over for 5 s, then centred at once: how soon it answers, how fast it goes round, how much more it turns.
+  for (const [v, h] of [[0, 200], [30, 300], [60, 300], [90, 500], [160, 1500], [250, 3000]]) for (const k of [0.4, 1]) {
+    const f = byStick(SEA).enter(V3(0, h, 0), V3(0, 0, -v), 2), now = () => (v < 15 ? wrap(f.ship.tele.heading) : wrap(track(f.ship)));
+    f.run(3);
+    let first = null, last = 0, rate = 0, back = 0, flips = 0, side = 0;
+    const t0 = f.t;
+    f.run(5, () => { hold(f, k); const a = now(); rate = (a - last) / f.dt; last = a; if (a > 1) first ??= f.t - t0; });
+    const at = now();
+    hold(f, 0);
+    let top = at;
+    f.run(8, (t) => { top = Math.max(top, now()); const b = Math.abs(t.bank) > 1 ? Math.sign(t.bank) : 0; if (b && side && b !== side) flips++; if (b) side = b; });
+    back = top - now();
+    T.ok(first < 1.6, `${v}/${k}: answers in ${first?.toFixed(1)} s`);
+    T.ok(top - at < Math.max(4, rate * 1.9) && back < 1.5 && flips <= 1, `${v}/${k}: ${rate.toFixed(0)}°/s, ${(top - at).toFixed(0)}° more, ${back.toFixed(1)}° back, ${flips} wobbles`);
+    T.note(`${v}/${k}: ${rate.toFixed(0)}°/s, +${(top - at).toFixed(0)}°`);
+  }
+});
+test("stick: up and down", (T) => {
+  for (const [v, h] of [[60, 1500], [120, 1500], [250, 4000]]) for (const k of [1, -1]) {
+    const f = byStick(SEA).enter(V3(0, h, 0), V3(0, 0, -v), 2);
+    f.keys.set("KeyW"); f.run(2);
+    hold(f, 0, k); f.run(7);
+    const a = f.ship.tele.flightPath;
+    f.run(4);
+    T.ok(a * k > (k > 0 ? 8 : 5) && a * k < 75, `${v}/${k}: ${a.toFixed(0)}°`);
+    T.ok(Math.abs(f.ship.tele.flightPath - a) < 3 || v === 60, `${v}/${k}: stays there (${f.ship.tele.flightPath.toFixed(0)}°)`);
+    T.note(`${v}: ${a.toFixed(0)}°`);
+  }
+  // On the jets it is up and down, and stops when let go.
+  const f = byStick(FLAT).enter(V3(0, 100, 0), V3(0, 0, 0), 0, 0);
+  f.run(1); f.run(3, () => hold(f, 0, 1)); const y = f.ship.position.y; hold(f, 0); f.run(4); const z = f.ship.position.y; f.run(6);
+  T.ok(y > 112 && Math.abs(f.ship.position.y - z) < 1 && f.ship.tele.airspeed < 0.5, `hover: up ${(y - 100).toFixed(0)} m, then still (${(f.ship.position.y - z).toFixed(1)} m)`);
+});
+test("stick: never stalls", (T) => {
+  // Hard over and hard back in every corner, engines idle: inside the limit, and flying again when let go.
+  for (const [x, y] of [[0, 1], [1, 1], [-1, 1], [1, 0], [1, -1]]) for (const v of [60, 90, 200]) {
+    const f = byStick(SEA).enter(V3(0, 3000, 0), V3(0, 0, -v), 3);
+    let worst = 0, stall = 0;
+    f.run(25, (t) => { hold(f, x, y); if (f.t > 1) f.keys.set("KeyS"); if (t.airspeed > 60) worst = Math.max(worst, t.aoa); stall = Math.max(stall, t.stall); });
+    f.keys.set(); hold(f, 0); f.run(8);
+    T.ok(worst < 22 && stall < 0.6, `${v} (${x},${y}): alpha ${worst.toFixed(0)}°, stall ${stall.toFixed(2)}`);
+    T.ok(!f.log.crash && Math.abs(f.ship.tele.bank) < 5, `${v} (${x},${y}): ${f.log.crash}, bank ${f.ship.tele.bank.toFixed(0)}° afterwards`);
+  }
+});
+test("stick: safe near the ground", (T) => {
+  for (const [name, w, p, v] of [["sea", SEA, V3(0, 1500, 0), V3(0, 0, -200)], ["Queens", NEWYORK, V3(5000, 600, 1500), V3(0, 0, 80)]]) {
+    const f = byStick(w).enter(p, v, 2);
+    let low = 1e9;
+    f.run(40, (t) => { hold(f, 0, -1); low = Math.min(low, t.agl); });
+    T.ok(low > 9 && !f.log.crash, `${name}, held down: ${low.toFixed(0)} m, ${f.log.crash}`);
+    T.note(`${name}: lowest ${low.toFixed(0)} m`);
+  }
+  // Down onto the runway on the stick alone, a hand that corrects what it sees; and off again.
+  const { runway } = FIELD, f = byStick(NEWYORK, true).enter(V3(runway.x0 - 1500, FIELD.elevation + SOLE + 95, runway.z + 25), V3(85, -4.5, 0), 4);
+  const done = f.run(90, (t, s) => {
+    if (f.log.touch.length) return f.keys.set("KeyS"), hold(f, 0), t.landed;
+    const want = Math.atan2(runway.z - s.position.z, 700) * D;
+    hold(f, Math.max(-1, Math.min(1, wrap(90 + want - track(s)) / 12)), Math.max(-1, Math.min(1, (-3.4 - t.flightPath) / 8)));
+  });
+  T.ok(done && !f.log.crash && f.log.damage < 1 && Math.abs(f.ship.position.z - runway.z) < 15, `runway: ${f.log.crash}, ${f.log.damage.toFixed(0)} pts, ${(f.ship.position.z - runway.z).toFixed(0)} m off the line`);
+  T.note(`touched at ${f.log.touch[0]?.vs.toFixed(1)} m/s`);
+  const g = byStick(NEWYORK, true).enter(V3(runway.x0 + 100, FIELD.elevation + SOLE, runway.z), V3(0, 0, 0), 0, -Math.PI / 2);
+  g.run(2); g.keys.set("KeyW");
+  const up = g.run(40, (t) => { if (t.airspeed > 80 && t.agl < 15) hold(g, 0, 0.6); return t.agl > 25; });
+  T.ok(up && !g.log.crash && g.ship.position.x < runway.x1, `takes off (x ${g.ship.position.x.toFixed(0)}, ${g.log.crash})`);
+  // Shoved against a wall for a second or two, the guard lets go.
+  const wall = { h: field(() => 5), s: solids([{ x: 0, z: -1500, hx: 400, hz: 20, angle: 0, y0: 0, y1: 600 }]) }, q = byStick(wall).enter(V3(0, 100, 0), V3(0, 0, -100), 2);
+  q.run(20, () => { hold(q, q.ship.tele.dodge ? -q.ship.tele.dodge : 0); return q.log.toasts.includes("Guard off") || !!q.log.crash; });
+  T.ok(q.log.toasts.includes("Guard off"), "guard lets go when held against");
+});
+// Blind hands weaving between the towers. Nothing can promise all of these: the ring, swung as widely, gets 97 in 100 through; without the guard it is 45 in 100 (60 m/s) and 22 (90).
+for (const v of [60, 90])
+  test(`stick: Manhattan, low, ${v}`, (T) => {
+    let clean = 0, runs = 0;
+    const lost = [];
+    for (const y of [70, 110, 160, 230]) for (const [s0, e0, head] of [[-300, -240, 29], [6200, 420, 209], [3400, -1300, 119], [2500, 1300, 299], [-200, 60, 40]]) for (const [a, w] of [[0.35, 2.5], [0.7, 4]]) {
+      const p = fromGrid(s0, e0), h = head / D, f = byStick(NEWYORK).enter(V3(p.x, y, p.z), V3(Math.sin(h) * v, 0, -Math.cos(h) * v), 2);
+      f.run(35, () => { hold(f, a * Math.sin(f.t / w)); return !!f.log.crash; });
+      runs++;
+      if (!f.log.crash && f.log.damage === 0) clean++;
+      else lost.push(`${y} m, ${head}°, ${a}: ${f.log.crash ?? f.log.damage.toFixed(0) + " pts"} at ${f.t.toFixed(0)} s`);
+    }
+    T.ok(clean / runs >= 0.95, lost.join("; "));
+    T.note(`${clean} of ${runs} flights untouched`);
+  });
+/** The camera behind a ship flown by stick, watched every frame. */
+function watch(f, { first = false, calm = false } = {}) {
+  const cam = new PerspectiveCamera(62, 16 / 9, 1, 1e6), chase = new ChaseCamera(cam), ground = new Ground(f.world.h, f.world.s), hit = Ground.hit(), d = V3(0, 0, 0);
+  chase.flatGround = (q) => ground.at(q.x, q.z, q.y, hit).y;
+  chase.firstPerson = first;
+  chase.calm = calm;
+  return { cam, chase, step(dt = 1 / 60) {
+    chase.update(dt, f.ship);
+    d.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    return { yaw: Math.atan2(d.x, -d.z) * D, pitch: Math.asin(d.y) * D, tilt: Math.asin(V3(1, 0, 0).applyQuaternion(cam.quaternion).y) * D };
+  } };
+}
+test("stick: view fixed to the ship", (T) => {
+  // Mouse only, the ship held still: nothing in the picture may move. Both views.
+  for (const first of [false, true]) {
+    const f = byStick(SEA).enter(V3(0, 800, 0), V3(0, 0, -120), 2);
+    f.world = SEA; f.run(3);
+    const c = watch(f, { first });
+    for (let i = 0; i < 200; i++) c.step();
+    const q = c.cam.quaternion.clone(), p = c.cam.position.clone();
+    for (let i = 0; i < 30; i++) (f.keys.stick.x = Math.sin(i)), (f.keys.stick.y = Math.cos(i)), (f.keys.look = { x: 0.2, y: 0.1 }), c.step();
+    T.ok(q.angleTo(c.cam.quaternion) < 1e-4 && p.distanceTo(c.cam.position) < 0.02, `mouse alone moves the ${first ? "cockpit" : "chase"} view ${(q.angleTo(c.cam.quaternion) * D).toFixed(3)}°, ${p.distanceTo(c.cam.position).toFixed(3)} m`);
+  }
+  // Flying hard: the view stays with the nose, never ahead of it, and steps smoothly.
+  for (const v of [0, 25, 60, 120, 250]) {
+    const f = byStick(SEA).enter(V3(0, 2500, 0), V3(0, 0, -v), 2);
+    f.world = SEA; f.run(3);
+    const c = watch(f), in1 = watch(f, { first: true });
+    let base = null, off = 0, ahead = 0, tilt = 0, jerk = 0, was = null, w = 0, seat = 0;
+    f.run(50, (t, s) => {
+      hold(f, Math.sign(Math.sin(f.t / 3)) * Math.min(1, f.t / 6), 0.5 * Math.sin(f.t / 5));
+      const a = c.step(), b = in1.step(), spin = -s.angular.y;
+      base ??= a.pitch - t.pitch;
+      if (f.t < 5) return;
+      const e = wrap(a.yaw - t.heading);
+      off = Math.max(off, Math.abs(e));
+      if (Math.abs(t.bank) < 20 && Math.abs(spin) > 0.05) ahead = Math.max(ahead, e * Math.sign(spin));
+      tilt = Math.max(tilt, Math.abs(a.tilt));
+      if (was !== null) { const k = wrap(a.yaw - was) / f.dt; if (f.t > 5.1) jerk = Math.max(jerk, Math.abs(k - w) / f.dt); w = k; }
+      was = a.yaw;
+      seat = Math.max(seat, Math.abs(in1.cam.quaternion.angleTo(s.quaternion)) * D);
+    });
+    T.ok(off < 14 && ahead < 3, `${v}: view ${off.toFixed(1)}° from the nose, ${ahead.toFixed(1)}° ahead of it`);
+    T.ok(seat < 4, `${v}: cockpit view ${seat.toFixed(1)}° off the ship`);
+    T.ok(tilt < 24, `${v}: tilts ${tilt.toFixed(0)}°`);
+    T.note(`${v}: within ${off.toFixed(1)}°, tilt ${tilt.toFixed(0)}°, ${jerk.toFixed(0)}°/s²`);
+  }
+  // Alt looks round and comes back; reduced motion doesn't tilt.
+  const f = byStick(SEA).enter(V3(0, 800, 0), V3(0, 0, -120), 2);
+  f.world = SEA; f.run(3);
+  for (const first of [false, true]) {
+    const c = watch(f, { first });
+    for (let i = 0; i < 200; i++) c.step();
+    const a = c.step();
+    for (let i = 0; i < 30; i++) c.chase.lookAround(0.03, 0), c.step();
+    const b = c.step(), swung = Math.abs(wrap(b.yaw - a.yaw));
+    for (let i = 0; i < 120; i++) c.step();
+    const z = Math.abs(wrap(c.step().yaw - a.yaw));
+    T.ok(swung > 30 && z < 1, `${first ? "cockpit" : "chase"}: Alt swings ${swung.toFixed(0)}°, back to ${z.toFixed(2)}°`);
+  }
+  const g = byStick(SEA).enter(V3(0, 2500, 0), V3(0, 0, -120), 2), c = watch(((g.world = SEA), g), { calm: true });
+  let tilt = 0;
+  g.run(12, () => { hold(g, 1); tilt = Math.max(tilt, Math.abs(c.step().tilt)); });
+  T.ok(tilt < 0.5, `reduced motion: tilt ${tilt.toFixed(1)}°`);
+});
+test("stick: camera in the city", (T) => {
+  const d = V3(0, 0, 0), box = [];
+  for (const v of [25, 60, 90, 160]) {
+    let blind = 0, buried = 0, frames = 0, lost = 0, spin = 0, near = 1e9;
+    for (const [s0, e0, head] of [[-300, -240, 29], [6200, 420, 209], [3400, -1300, 119], [2500, 1300, 299]]) {
+      const p = fromGrid(s0, e0), h = head / D, f = byStick(NEWYORK).enter(V3(p.x, 120, p.z), V3(Math.sin(h) * v, 0, -Math.cos(h) * v), 2), q0 = new Quaternion();
+      f.world = NEWYORK;
+      const c = watch(f), cam = c.cam;
+      f.run(50, (t, s) => {
+        hold(f, 0.6 * Math.sin(f.t / 3), 0.2 * Math.sin(f.t / 2));
+        c.step();
+        const at = cam.position;
+        frames++;
+        if (s.sight(s.position, at, 0) < 1) blind++;
+        for (let i = 0, n = NEWYORK.s.query(at.x, at.z, 0.5, box); i < n; i++) if (at.y < box[i].y1 && at.y > box[i].y0) { const b = box[i], k = Math.cos(b.angle), g = Math.sin(b.angle), x = at.x - b.x, z = at.z - b.z; if (Math.abs(x * k - z * g) < b.hx && Math.abs(x * g + z * k) < b.hz) buried++; }
+        if (at.y < cityHeight(at.x, at.z) + 1) buried++;
+        near = Math.min(near, at.distanceTo(s.position));
+        cam.updateMatrixWorld();
+        d.copy(s.position).project(cam);
+        if (d.z > 1 || Math.max(Math.abs(d.x), Math.abs(d.y)) > 1) lost++;
+        if (f.t > 0.5) spin = Math.max(spin, q0.angleTo(cam.quaternion) * D * 60);
+        q0.copy(cam.quaternion);
+        return !!f.log.crash;
+      });
+      if (v < 160) T.ok(!f.log.crash, `${v}, ${head}°: ${f.log.crash}`); // that fast between towers nothing is promised (nor was it with the ring)
+    }
+    T.ok(blind / frames < 0.002 && buried === 0 && lost / frames < 0.01, `${v}: hidden ${blind}, buried ${buried}, ship lost ${lost} of ${frames}`);
+    T.ok(spin < 120, `${v}: turns ${spin.toFixed(0)}°/s`);
+    T.note(`${v}: hidden ${blind}, lost ${lost} of ${frames}, ${spin.toFixed(0)}°/s, nearest ${near.toFixed(0)} m`);
+  }
+});
+test("stick: any frame rate", (T) => {
+  const ends = [20, 30, 60, 144].map((fps) => {
+    const f = byStick(SEA); f.dt = 1 / fps;
+    f.enter(V3(0, 1000, 0), V3(0, 0, -120), 3);
+    f.run(3, () => hold(f, 0.7)); hold(f, 0); f.run(4); f.run(2, () => hold(f, -1, 0.4)); hold(f, 0); f.run(8);
+    return { fps, hd: track(f.ship), path: f.ship.tele.flightPath };
+  });
+  for (const e of ends) T.ok(Math.abs(wrap(e.hd - ends[2].hd)) < 5 && Math.abs(e.path - ends[2].path) < 2, `${e.fps}: ${e.hd.toFixed(1)}° / ${e.path.toFixed(1)}°`);
+  T.note(ends.map((e) => `${e.fps}: ${e.hd.toFixed(1)}°`).join(", "));
 });
 
 test("edge of the world", (T) => {

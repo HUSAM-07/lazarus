@@ -246,7 +246,7 @@ def workstation(g):
     # laptops, where the old ones hung
     for id, i, page, tag, turn in (("cup:laptop:7", 5, "rws3", "RWS 1", 10), ("cup:laptop:8", 3, "eps", "RWS 2", -10)):
         n = out(i)
-        at = Vector((CX, RIM + 0.015, 0)) + n * 0.90
+        at = Vector((CX, RIM + 0.015, 0)) + n * 0.76  # near enough to reach the edge of an open lid
         M = basis(at, n.cross(Vector((0, 1, 0))), n + Vector((0, -0.18, 0))) @ euler(0, 0, turn)
         g.add(gear.laptop(id, page, tag, "RWS laptop"), M=M)
         g.add(plate(0.34, 0.24, 0.01, 0.012, "alu-bead", 0.002), M=M @ place(0, 0, -0.012))

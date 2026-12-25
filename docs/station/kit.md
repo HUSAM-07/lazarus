@@ -142,7 +142,9 @@ Nothing to do for any of this in a module's Python, but fewer screws, cables and
   all shadows turn to soot.
 - Occlusion is in the lightmap already. Do not multiply a second one on top.
 - What lies inside another solid gets no light: an open door's cushions pressed into the wall's came out as black blotches. Leave a gap.
-- `--no-bake` writes the same two files, unlit. Not while others look at the module.
+- `--no-bake` writes the same two files, unlit. Not while others look at the module: `--out <folder>` writes them elsewhere.
+- A turned face that closes at the axis must not be unrolled like a tube's side: the freezer doors got a dark spoke per facet round the
+  middle. `lathe` gives such a face a chart of its own.
 - `stationFrame(root, camera)` must run every frame. With a stale eye panels go missing, near things turn coarse and lose their print.
 - Lightmap space is what runs out. Pass `res=0.3` for backs, posts and anything nobody looks at; parts under 45 mm share one value.
 - A cable must end in something. Ends in the air are the first thing one sees.

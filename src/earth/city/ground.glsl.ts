@@ -259,7 +259,7 @@ void main() {
   else if (kind < 6.5) {
     vec2 id = floor(q / vec2(7.6, 11.0));
     float r = h12(id);
-    col = r < 0.45 ? slabs(q, vec2(px), vec2(1.9), vec3(0.2, 0.19, 0.175), 0.02) : r < 0.75 ? asphalt(p, px, 0.9) : grass(p, px) * 0.8;
+    col = r < 0.45 ? slabs(q, vec2(px), vec2(1.9), vec3(0.2, 0.19, 0.175), 0.02) : asphalt(p, px, 0.9); // no lawns: a yard may show in front of a shop
     col = mix(col, vec3(0.16, 0.155, 0.13), smoothstep(1.0, 4.0, px));
   } else if (kind < 7.5) {
     // Bays either side of an aisle.
@@ -268,9 +268,15 @@ void main() {
     col = paint(col, p, px, pulse(q.x / 2.7, 0.0, 0.04, px / 2.7) * line(abs(aisle), 6.0, 2.4, px), vec3(0.5, 0.49, 0.45));
   } else if (kind < 8.5) { col = asphalt(p, px, 0.95); rough = 0.62; }
   else {
-    // Tulips in spring, begonias in summer, whatever the block paid for.
-    float bed = fnoise(p * 1.7, px * 1.7), row = h12(floor(p * 5.0));
-    col = mix(vec3(0.035, 0.06, 0.02), mix(vec3(0.42, 0.05, 0.06), vec3(0.5, 0.33, 0.06), step(0.5, h11(floor(vRoad.y / 17.0)))), step(0.55, bed) * mix(0.35, step(0.5, row), 1.0 - smoothstep(0.1, 0.3, px)));
+    // Tulips in spring, begonias in summer, whatever the block paid for: round heads 11 cm apart over leaves, thinning out in patches.
+    float patch1 = smoothstep(0.38, 0.62, fnoise(p * 1.7, px * 1.7));
+    vec2 g = p * 9.0, id = floor(g);
+    vec3 r = h32(id), bloom = mix(vec3(0.42, 0.05, 0.06), vec3(0.5, 0.33, 0.06), step(0.5, h11(floor(vRoad.y / 17.0))));
+    float d = length(fract(g) - 0.35 - 0.3 * r.xy), w = px * 9.0, seen = 1.0 - smoothstep(0.25, 0.9, w);
+    float head = smoothstep(0.34 + w, 0.34 - w, d) * step(r.z, 0.25 + 0.6 * patch1);
+    vec3 leaf = vec3(0.035, 0.06, 0.02) * (0.6 + 0.8 * fnoise(p * 16.0, px * 16.0));
+    // Far off a head is less than a pixel: the share of the bed they cover.
+    col = mix(leaf, bloom * (0.75 + 0.5 * r.x) * mix(1.0, 1.0 - 0.9 * d, seen), mix(0.36 * (0.25 + 0.6 * patch1), head, seen));
     col = mix(vec3(0.33, 0.32, 0.3), col, step(abs(vRoad.x), 0.94));
   }
   #endif

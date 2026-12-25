@@ -53,6 +53,9 @@ the physics and what fingers close on, so keep it tight. Patch materials with `w
 conserves what it should, and the real `Hands` on a stand-in trunk goes hand over hand along a rail and catches it
 when the keys are let go. `node scripts/hands-shots.mjs <dir> [scenes] [--big] [--cost]` photographs every action
 from the eyes (`--cost`: the same frames with the body drawn and not).
+`node scripts/station-doors.mjs [part of an id…] [--all]` (no browser, a minute and a half): F on every door, drawer and lid from
+twelve places, open and shut again. `node scripts/station-hatches.mjs` (no browser, 20 s): F on every hatch from both sides
+and three distances, with the seconds until the door moves.
 
 ## The first-person hands
 
@@ -117,7 +120,9 @@ with the camera in the Cupola (carried, then raised to the eye).
 - **Pages and screens** (tablet, cue book, meters, food pouches) are held by the edge: fingers behind, the thumb laid at a
   place of its own on the margin (`GripDef.thumb`).
 - **Bending** (`Crew.stoop`, `Hands.reaching`): upright, his shoulders stop 67 cm above the deck and an arm reaches 65. While
-  he works something low his eyes come down by up to 26 cm.
+  he works something low his eyes come down by up to 26 cm. If the arm still falls short he leans head and shoulders level
+  towards it, up to 40 cm (`Crew.leanTo`), and never into a solid or out of the free air.
+- **Which one F means** (`Hands.look`): how far beside the line of sight a thing lies counts first, how far off it is little.
 - **Doors that swing out of reach** are let go and finish by themselves (`adrift`).
 - **Writing** (`hands/script.ts`): joined-up words along the pad's lines, begun where he left off.
 
@@ -140,6 +145,10 @@ with the camera in the Cupola (carried, then raised to the eye).
   its skin, its pad's middle up to 2 mm off (it is at the end of its reach); round a knob the fingers stand side
   by side and touch with the side of the pad (middle within 5 mm).
 - Tendons and veins do not rise with the grip; there is no forearm hair; a crank is turned from the wrist.
-- **15 of the 368 doors and drawers can't be worked from anywhere** (7 in Zvezda, 5 in Zarya, the lids in the crew quarters,
-  one in the airlock) and three only from some places. Most open but can't be shut again. Counted without a browser.
+- All 370 doors, drawers and lids open and shut (`station-doors.mjs`); three only from some places (`fgb:p253`, `sm:p244`, `sm:p415`).
+  The hardest seven in the real game: `test-station.mjs --lids`.
+- **Cabins.** Harmony's two side booths can be entered while both door leaves stand open (`leaves` in `layout.ts`,
+  `Interior.cabins`). Shut from inside, they let him out: he passes through the shut doors. The booths in the deck and overhead can't be entered.
+- **Hatches** start to shut 1.4 to 3.5 s after F, the one to the Cupola from above up to 4.7 s: the way out of the hatchway is longer.
+  The door itself takes 2.4 s.
 - Screens (PCS, RPCM) open at the touch and are then worked with the mouse as before: no fingers on those keys.

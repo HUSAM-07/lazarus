@@ -201,9 +201,9 @@ def flange():
 
 
 def control(g):
-    """The panel by the forward hatch, port side."""
+    """The panel by the forward hatch, port side. Its cupboard opens to 90 degrees: further, and the end wall keeps him from the door's edge."""
     M = wall("L", bay(7))
-    ru.layout(g, M, P - 0.035, 1.88, [(1, [(0.5, LIN), (0.8, PEACH), (0.58, "door:ru-linen:ПЕРЕНОСНЫЕ ПРИБОРЫ")]), (0.55, [(0.62, LIN), (0.68, PEACH), (0.58, "vent:ru-linen")])], 170, 77, cell="fgb")
+    ru.layout(g, M, P - 0.035, 1.88, [(1, [(0.5, LIN), (0.8, PEACH), (0.58, "door:ru-linen:ПЕРЕНОСНЫЕ ПРИБОРЫ:90")]), (0.55, [(0.62, LIN), (0.68, PEACH), (0.58, "vent:ru-linen")])], 170, 77, cell="fgb")
     q = g_at(g, M)
     z = 0.012
     q.add(ru.switches(0.42, 0.26, 41, "ru-blue", "ПУЛЬТ ФГБ · ПИТАНИЕ", 9, 3, ["fgb:p:0", "fgb:p:1", "fgb:p:2"], names=["ПИТАН 1", "ПИТАН 2", "ОБОГР"]), -0.36, 0.2, z)

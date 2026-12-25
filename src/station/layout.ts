@@ -335,9 +335,11 @@ export interface AirBox {
   cell: CellId;
   /** Passage through a hatch: only open while the hatch is. */
   hatch?: string;
+  /** A cabin: open while neither of these doors is shut. */
+  leaves?: readonly string[];
 }
 
-/** Every box of free air, cells and hatch passages (station-local). */
+/** Every box of free air, cells, cabins and hatch passages (station-local). */
 export function airBoxes(): AirBox[] {
   const out: AirBox[] = [];
   for (const c of CELLS)
@@ -354,6 +356,12 @@ export function airBoxes(): AirBox[] {
         const at = (u: number, x: number, y: number) => (r.axis === "z" ? new Vector3(x, y, u) : new Vector3(u, y, x));
         out.push({ min: at(r.a1 - 0.6, lo("s0", "w"), lo("t0", "h")), max: at(r.a1 + 0.6, hi("s0", "w"), hi("t0", "h")), cell: c.id });
       }
+  // (Far enough into the module that a body of 26 cm all round is in both at once on its way through.)
+  // Harmony's two cabins in the side walls: through the doorway (scripts/station/kit/node.py, quarters) and up to the sleeping bag.
+  for (const [side, s] of [["L", -1], ["R", 1]] as const) {
+    const x = [0.4 * s, 1.5 * s].sort((a, b) => a - b);
+    out.push({ min: new Vector3(x[0], -0.65, 14.9325), max: new Vector3(x[1], 0.45, 15.4925), cell: "nod2", leaves: [`nod2:cq${side}:doorL`, `nod2:cq${side}:doorR`] });
+  }
   const cu = CUPOLA;
   // Two steps, because the walls slope in towards the round window at the bottom.
   for (const [half, y0, y1] of [[0.78, -2.35, -1.75], [0.5, -2.8, -1.75]])

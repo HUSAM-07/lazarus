@@ -610,7 +610,12 @@ def quarters(id, name, seed=0, doors=(140, 140), screen=None, code=""):
     # blue rails along two shoulders: everybody passes here hand over hand
     for s in (-1, 1):
         g.add(handrail(0.546), s * (CW / 2 - 0.035), 0.1, 0.062, M=place(s * (CW / 2 - 0.058), 0.05, 0.078, ry=s * 51) @ euler(0, 0, 90))
-    g.solid(CW - 0.1, CH - 0.1, OUT, 0, 0, 0)
+    # Round the doorway, not across it: one can float in (src/station/layout.ts, cabins).
+    w, h, top, low = CW - 0.1, CH - 0.1, DY + DH / 2, DY - DH / 2
+    for s in (-1, 1):
+        g.solid((w - DW) / 2, h, OUT, s * (w + DW) / 4, 0, 0)
+    g.solid(w, h / 2 - top, OUT, 0, (h / 2 + top) / 2, 0)
+    g.solid(w, h / 2 + low, OUT, 0, (low - h / 2) / 2, 0)
     return g
 
 

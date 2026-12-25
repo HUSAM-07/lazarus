@@ -49,7 +49,7 @@ export interface AirTelemetry {
   surface: GroundKind;
   /** Label of the active flight mode: Entry, Arrival, Flight, Avoiding, Hover, Taxi, Landed, Afloat, Raw, Approach, Hold, Turning back. */
   assist: string;
-  /** Where the pilot points (rad: bearing, elevation); null in raw mode. */
+  /** Point and fly: where the pilot points (rad: bearing, elevation). Null when the mouse is a stick. */
   aim: { yaw: number; pitch: number } | null;
   /** Speed being kept (m/s), -1 in raw mode. */
   set: number;

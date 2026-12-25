@@ -16,7 +16,7 @@ import "./airHud.css";
  *    can't be read anyway.
  *
  * Give it the camera and the ladder, nose and velocity marks are conformal:
- * the horizon line lies on the real horizon, the wide ring is where the pilot
+ * the horizon line lies on the real horizon, the wide ring (only when pointing and flying) is where the pilot
  * points, the ship goes where the small round mark sits, and when that is
  * inside the ring she is flying there: the ring draws in to say so. Without it they are drawn about the middle of the screen from the
  * telemetry's own angles.

@@ -21,13 +21,15 @@ import type { Interior } from "./interior";
  * Everything here is in station-local metres (the interior's frame).
  */
 
-const RADIUS = 0.26;
+export const RADIUS = 0.26;
 /** Head and shoulders against bags, racks and open doors: closer than to a wall, they give a little. */
 const REACH_IN = 0.18;
 const SPEED = 1.6;
 const SPRINT = 2.6;
 /** His eyes above his middle, and how far they come down when he bends to the deck (m). */
 const EYES = 0.42, STOOP = 0.26;
+/** How far head and shoulders lean over to something the rest of him can't get nearer to (m), how near they want to be, and the room a head needs. */
+const LEAN = 0.4, CLOSE = 0.44, HEAD = 0.1;
 const ACCEL = 2.4;
 /** Hand-over-hand braking when you let go of the keys (1/s). */
 const CATCH = 1.6;
@@ -45,6 +47,8 @@ export class Crew {
   readonly hands: Hands;
   /** How far he has bent down to something low (m). */
   private stoop = 0;
+  /** Which way he leans over, and how far (m; level). */
+  private lean = new Vector3();
   private m = new Matrix4();
   private fwd = new Vector3();
   private right = new Vector3();
@@ -140,6 +144,10 @@ export class Crew {
     // A cupboard in the deck is further down than an upright body reaches: he bends to it while he works it.
     const low = this.hands.reaching(this.tmp), bend = low ? Math.max(0, Math.min(STOOP, p.y + EYES - low.y - 0.42)) : 0;
     this.stoop += (bend - this.stoop) * (1 - Math.exp(-5 * dt));
+    // Something beside or behind what holds his body off (a suit, a bag, a door's own frame): he leans over to it.
+    this.want.set(0, 0, 0);
+    if (low && (this.hands.stuck || this.lean.lengthSq() > 1e-4)) this.leanTo(low, interior, this.want);
+    this.lean.lerp(this.want, 1 - Math.exp(-5 * dt));
     this.eye(st.eye);
     st.yaw = this.yaw;
     st.pitch = this.pitch;
@@ -157,22 +165,49 @@ export class Crew {
     if (v.lengthSq() < 0.04) return;
     for (const b of interior.air) {
       // A shut door is as far as F can take you: straight to its frame then, not to its middle.
-      if (!b.hatch || (v !== this.velocity && !interior.isOpen(b.hatch))) continue;
+      if (!b.leaves && (!b.hatch || (v !== this.velocity && !interior.isOpen(b.hatch)))) continue;
+      // A cabin's doorway is just wide enough: only for whoever goes straight at it, not for all who pass.
+      if (b.leaves && Math.abs(v.x) < 0.8 * v.length()) continue;
       const c = this.tmp2.addVectors(b.min, b.max).multiplyScalar(0.5);
       const size = this.tmp.subVectors(b.max, b.min);
-      const ax = size.x > size.y && size.x > size.z ? "x" : size.y > size.z ? "y" : "z";
-      const d = c[ax] - this.position[ax], wide = v === this.velocity ? 1.1 : 0.55;
+      const ax = b.leaves ? "x" : size.x > size.y && size.x > size.z ? "x" : size.y > size.z ? "y" : "z";
+      const d = c[ax] - this.position[ax], wide = b.leaves ? 0.35 : v === this.velocity ? 1.1 : 0.55;
       if ((["x", "y", "z"] as const).some((o) => o !== ax && Math.abs(c[o] - this.position[o]) > wide)) continue;
       if (Math.abs(d) > size[ax] / 2 + 1.2 || Math.sign(d) !== Math.sign(v[ax]) || Math.abs(v[ax]) < 0.15) continue;
       for (const o of ["x", "y", "z"] as const) {
         if (o === ax) continue;
+        // In a cabin there is room up and down, and next to none sideways: what pulls him sideways must not pin him to the jamb.
+        if (b.leaves && o === "y" && this.position.y > b.min.y + RADIUS && this.position.y < b.max.y - RADIUS) continue;
+        if (b.leaves) this.velocity[o] = 0;
         this.position[o] += (c[o] - this.position[o]) * Math.min(1, dt * 3.5);
       }
     }
   }
 
   eye(out: Vector3) {
-    return out.copy(this.position).addScaledVector(this.up, EYES - this.stoop);
+    return out.copy(this.position).add(this.lean).addScaledVector(this.up, EYES - this.stoop);
+  }
+
+  /** How he must lean for his shoulders to get near enough to `to`: as far as there is room for his head and chest on the way. */
+  private leanTo(to: Vector3, interior: Interior, out: Vector3) {
+    const at = this.tmp2, p = this.position, room = (k: number, down: number) => {
+      at.set(p.x + out.x * k, p.y + EYES - this.stoop - down, p.z + out.z * k);
+      return { free: interior.free(at, HEAD), deep: interior.depth(at, HEAD) };
+    };
+    // Where the shoulders are without it.
+    out.copy(this.hands.shoulders(at)).sub(this.lean).sub(to).negate();
+    const far = out.length(), level = Math.hypot(out.x, out.z), need = Math.min(LEAN, far - CLOSE);
+    if (need <= 0 || level < 1e-3) return void out.set(0, 0, 0);
+    out.setY(0).multiplyScalar(need / level);
+    let k = 1;
+    for (const down of [0, 0.35]) {
+      const from = room(0, down);
+      for (let i = 1; i <= 6 && i / 6 <= k; i++) {
+        const r = room(i / 6, down);
+        if ((from.free && !r.free) || r.deep > from.deep + 1e-6) k = (i - 1) / 6;
+      }
+    }
+    out.multiplyScalar(k);
   }
 
   /** World camera from the station frame `toWorld`: first person between his eyes, third person behind (kept inside). */

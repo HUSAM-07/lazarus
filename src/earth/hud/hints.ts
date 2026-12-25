@@ -7,6 +7,7 @@ import type { AirTelemetry } from "../flight/types";
  */
 type Hint = readonly [id: string, key: string, text: string, codes: string];
 const POINT: Hint = ["point", "Mouse", "Point, she flies there", ""];
+const STEER: Hint = ["steer", "Mouse", "Steer", ""];
 const SPEED: Hint = ["speed", "W S", "Faster \u00b7 slower", "KeyW KeyS"];
 const TURN: Hint = ["turn", "A D", "Turn", "KeyA KeyD"];
 const BURN: Hint = ["burn", "Shift", "Afterburner", "ShiftLeft ShiftRight"];
@@ -19,11 +20,15 @@ const LOOK: Hint = ["look", "Alt", "Look around", "AltLeft AltRight"];
 const OFF: Hint = ["off", "Space", "Hold to lift off", "Space"];
 const OUT: Hint = ["out", "G", "Step outside", "KeyG"];
 const TAKE: Hint = ["take", "Mouse", "Take over", ""];
-const FAST = [POINT, SPEED, TURN, STOP, LAND, BURN, LOOK];
-const SLOW = [POINT, SPEED, RISE, HERE, SLIDE, LOOK];
+const MODE: Hint = ["mode", "T", "Point and fly instead", "KeyT"];
+const FAST = [STEER, SPEED, TURN, STOP, LAND, BURN, LOOK, MODE];
+const SLOW = [STEER, SPEED, RISE, HERE, SLIDE, LOOK, MODE];
+/** The same while pointing and flying. */
+const pointing = (set: readonly Hint[]) => [POINT, ...set.slice(1, -1)];
+const FAST_POINT = pointing(FAST), SLOW_POINT = pointing(SLOW);
 const DOWN = [OFF, OUT];
 const HELD = [TAKE];
-const ALL = [...FAST, ...SLOW, ...DOWN, ...HELD];
+const ALL = [POINT, ...FAST, ...SLOW, ...DOWN, ...HELD];
 /** Uses until a key counts as known, and how far the mouse has to go for one (px). */
 const KNOWN = 3, TRAVEL = 900;
 const STORE = "lazarus.air.keys";
@@ -60,7 +65,7 @@ export function createHints(root: HTMLElement) {
     /** At the text's own rate (12 Hz) is plenty. */
     update(t: AirTelemetry, on: boolean, dt: number) {
       live = on;
-      set = t.landed || t.afloat ? DOWN : t.assist === "Approach" || t.assist === "Hold" ? HELD : t.set < 0 ? [] : t.airspeed < 30 ? SLOW : FAST;
+      set = t.landed || t.afloat ? DOWN : t.assist === "Approach" || t.assist === "Hold" ? HELD : t.set < 0 ? [] : t.airspeed < 30 ? (t.aim ? SLOW_POINT : SLOW) : t.aim ? FAST_POINT : FAST;
       if ((wait -= dt) > 0) return;
       let s = "", n = 0;
       if (on) for (const h of set) if ((used[h[0]] ?? 0) < KNOWN && n < 4) (n += 1), (s += `<span><kbd>${h[1].replace(" ", "</kbd><kbd>")}</kbd>${h[2]}</span>`);

@@ -123,7 +123,7 @@ def en(title):
     return f"{EN[name]} {no}".strip()
 
 
-def cupboard(id, w, h, mat="ru-peach", n=None, title="", seed=0, load="packs", soft=False):
+def cupboard(id, w, h, mat="ru-peach", n=None, title="", seed=0, load="packs", soft=False, swing=110):
     """A hinged panel with something behind it."""
     g = Group("cupboard")
     w, h = round(w, 3), round(h, 3)
@@ -146,7 +146,7 @@ def cupboard(id, w, h, mat="ru-peach", n=None, title="", seed=0, load="packs", s
     q.add(grip(), w - 0.034, -0.075 if h > 0.26 else 0.0, c.z) if h > 0.26 else None
     if title:
         q.label(title, w * 0.42, -h * 0.12 if h > 0.26 else -h * 0.2, c.z + 0.0006, h=0.0085, color=INK)
-    g.control(id, "door", q, -w / 2, 0, 0, axis=(0, -1, 0), range=(0, 110), detents=[0, 110], shape="pinch", at=(w - 0.034, -0.075 if h > 0.26 else 0, c.z + 0.012), out=(0, 0, 1),
+    g.control(id, "door", q, -w / 2, 0, 0, axis=(0, -1, 0), range=(0, swing), detents=[0, swing], shape="pinch", at=(w - 0.034, -0.075 if h > 0.26 else 0, c.z + 0.012), out=(0, 0, 1),
               along=(0, 1, 0), radius=0.007, label=en(title) if title else f"Panel {n}")
     for y in (-h * 0.32, h * 0.32):
         g.add(_hinge(), -w / 2, y, c.z - 0.002)
@@ -206,7 +206,7 @@ def vent(w, h, mat="ru-peach", n=None):
 # ---------------------------------------------------------------- walls
 def layout(g, M, L, H, cols, base=400, seed=0, cell="sm", y0=0.0, gap=0.009, back="ru-linen-dark"):
     """A wall as columns of panels. cols: [(share of the length, [(share of the height, what), …] from the top)]. what: a material name (a
-    closeout in it), 'door:MAT:TITLE', 'vent:MAT', 'radiator', a function (w, h, n, seed) → Group, or None (left open)."""
+    closeout in it), 'door:MAT:TITLE' or 'door:MAT:TITLE:SWING' (degrees), 'vent:MAT', 'radiator', a function (w, h, n, seed) → Group, or None (left open)."""
     tw = sum(c[0] for c in cols)
     x, n = -L / 2, base
     holes = []  # in the sheet behind it all, where a cupboard goes back through it
@@ -222,8 +222,8 @@ def layout(g, M, L, H, cols, base=400, seed=0, cell="sm", y0=0.0, gap=0.009, bac
             elif callable(what):
                 k = what(a, b, n, sd)
             elif what.startswith("door"):
-                _, m, t = what.split(":")
-                k = cupboard(f"{cell}:p{n}", a, b, m, n, t, sd, soft=m in ("ru-linen", "ru-tan"))
+                _, m, t, *s = what.split(":")
+                k = cupboard(f"{cell}:p{n}", a, b, m, n, t, sd, soft=m in ("ru-linen", "ru-tan"), swing=int(s[0]) if s else 110)
                 holes.append((round(a, 3), round(b, 3), 0, 1, round(x + w / 2, 3), round(y - h / 2, 3)))
             elif what.startswith("vent"):
                 k = vent(a, b, what.split(":")[1], n)

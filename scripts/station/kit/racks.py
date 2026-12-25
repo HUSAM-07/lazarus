@@ -197,8 +197,9 @@ DOORS = {
 }
 
 
-def stowage(id, code, seed=0, variant="a"):
-    """Resupply stowage rack: hard doors of several sizes, dished paddle latches, contents cards, Velcro everywhere."""
+def stowage(id, code, seed=0, variant="a", low=()):
+    """Resupply stowage rack: hard doors of several sizes, dished paddle latches, contents cards, Velcro everywhere.
+    low: the doors (by number) opened by their lower paddle, where something stands in front of the upper one."""
     R = rng(seed * 13 + 1)
     g = frame(code)
     rows = DOORS.get(variant, DOORS["a"])
@@ -230,7 +231,7 @@ def stowage(id, code, seed=0, variant="a"):
                 stick(d, R, (pw * 0.2, pw * 0.8), (-ph * 0.42, ph * 0.38), 0.006, h=0.05 if R.random() < 0.3 else 0.025, turns=(0, 0, 90))
             if R.random() < 0.3:
                 d.add(tape(0.09, 0.024, R.choice(("kapton", "tape-grey"))), pw * 0.9, ph / 2 - 0.004, 0.006, rz=90)
-            g.control(f"{id}:door{n}", "door", d, x - pw / 2, y - h / 2, -0.004, axis=(0, -1, 0), range=(0, 100), detents=[0, 100], shape="pinch", at=(pw - 0.045, ph * 0.32 if ph > 0.3 else 0, 0.012), out=(0, 0, 1), along=(1, 0, 0), radius=0.01,
+            g.control(f"{id}:door{n}", "door", d, x - pw / 2, y - h / 2, -0.004, axis=(0, -1, 0), range=(0, 100), detents=[0, 100], shape="pinch", at=(pw - 0.045, (-0.32 if n in low else 0.32) * ph if ph > 0.3 else 0, 0.012), out=(0, 0, 1), along=(1, 0, 0), radius=0.01,
                       label=t.replace(" · ", " ").capitalize() + " door")
             for s in (-0.3, 0.3):
                 g.add(hinge(0.05), x - pw / 2 - 0.001, y - h / 2 + s * ph, 0.002, rz=90)
@@ -467,8 +468,8 @@ def bed(mat="nomex"):
 @part
 def _dewar(mat="white-clean"):
     """A freezer's round door: stepped rim, dished middle."""
-    g = lathe([(0.205, 0), (0.205, 0.022), (0.198, 0.03), (0.188, 0.031), (0.183, 0.026), (0.17, 0.026), (0.165, 0.034), (0.15, 0.04), (0.06, 0.044), (0, 0.045)], mat, 44)
-    return g.add(lathe([(0.214, 0), (0.214, 0.006), (0.206, 0.0065)], "steel", 44))
+    g = lathe([(0.205, 0), (0.205, 0.022), (0.198, 0.03), (0.188, 0.031), (0.183, 0.026), (0.17, 0.026), (0.165, 0.034), (0.15, 0.04), (0.06, 0.044), (0, 0.045)], mat, 72)
+    return g.add(lathe([(0.214, 0), (0.214, 0.006), (0.206, 0.0065)], "steel", 72))
 
 
 def freezer(id, code, seed=0):
@@ -500,8 +501,9 @@ def freezer(id, code, seed=0):
         d.add(_dewar(), 0.2, 0, 0)
         d.add(_freezer_bar(), 0.2, 0, 0.045)
         d.label(f"DEWAR {i + 1}", 0.2, 0.1, 0.0432, h=0.0145)
-        d.label(("−80 °C", "−80 °C", "−26 °C", "+4 °C")[i], 0.2, 0.074, 0.0436, h=0.0095)
-        part_label(d, 0.2, -0.1, 0.0432, (f"S/N 00{i + 1}", "MAX OPEN 60 s"), 0.0032)
+        # Clear of the handle, which stands in front of all that lies between y -0.09 and 0.09.
+        d.label(("−80 °C", "−80 °C", "−26 °C", "+4 °C")[i], 0.2, 0.122, 0.0424, h=0.0095)
+        part_label(d, 0.2, -0.134, 0.0422, (f"S/N 00{i + 1}", "MAX OPEN 60 s"), 0.0032)
         d.handhold((0.2, -0.055, 0.092), (0.2, 0.055, 0.092), 0.011)
         q.add(plate(0.04, 0.12, 0.02, 0.006, "alu-cast", 0.002), x - 0.215, y, 0.004)
         q.add(plate(0.37, 0.37, 0.001, 0.18, "foil", 0), x, y, -0.002)

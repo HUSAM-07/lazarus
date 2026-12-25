@@ -62,7 +62,7 @@ def suits(g):
         g.label("SCU " + "12"[seed], 0, 0, h=0.012, style="plate", M=S @ place(-n * 0.46, -0.455, 0.0006))
     for i, side in enumerate("DO"):
         w = (L - racks.W) / 2
-        g.add(racks.rack(("stowage", "avionics")[i], f"airlk:{side}1", f"A/L1{side}1", 31 + i, variant="a"), M=on(side, MID(0)))
+        g.add(racks.rack(("stowage", "avionics")[i], f"airlk:{side}1", f"A/L1{side}1", 31 + i, variant="a", **({} if i else {"low": (1, 2)})), M=on(side, MID(0)))  # (a suit stands over the first two doors)
         for s in (-1, 1):
             g.add(node.closeout(round(w - 0.006, 4), 1.60, i * 2 + s, (0.5, 0.5), "white", False), M=on(side, MID(0) + s * (L / 2 - w / 2)))
 

@@ -1,4 +1,4 @@
-// node scripts/station/build.mjs <cell…> [--draft] [--no-bake] [--size 2048] [--samples 256]
+// node scripts/station/build.mjs <cell…> [--draft] [--no-bake] [--size 2048] [--samples 256] [--out <folder>]
 // Runs the module's Python in a headless Blender; writes public/station/<cell>.bin and <cell>.webp. See docs/station/kit.md.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

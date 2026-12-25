@@ -210,12 +210,15 @@ float ePerson(vec3 wp) {
 }
 
 // 0..1: how much of the sun reaches wp (terrain, buildings, clouds, the ship, a person).
-float eSun(vec3 wp) {
-  float l = eLand(wp);
+float eSunPast(vec3 wp, float clear) {
+  float l = eLand(wp + eSunDir * clear);
   if (l > 0.0) l *= eClouds(wp) * eShip(wp);
   if (eWalker.w > 0.0) l *= ePerson(wp);
   return l;
 }
+float eSun(vec3 wp) { return eSunPast(wp, 0.0); }
+// A tall wall stands on an edge of the baked map and would shade itself in long spikes: look from 6 m clear of it.
+float eSunWall(vec3 wp) { return eSunPast(wp, 6.0); }
 
 // Radiance of the sky in a direction as seen from the ground, no sun disc: reflections, water.
 vec3 eSky(vec3 dir) { return eSkyTable(dir, 0.0, 0.0); }

@@ -292,16 +292,30 @@ def lathe(profile, mat, seg=24, a0=0.0, a1=2 * math.pi):
         for k in range(1, len(idx) - 1):
             q = n2[r[k - 1]] * L[r[k - 1]] + n2[r[k]] * L[r[k]]
             nn[k] = q / np.linalg.norm(q)
-        flat = abs(n2[r[0]][1]) > 0.72 and abs(n2[r[-1]][1]) > 0.72
-        V = np.stack([np.outer(ca, pts[:, 0]), np.outer(sa, pts[:, 0]), np.tile(pts[:, 1], (seg + 1, 1))], 2)
-        N = np.stack([np.outer(ca, nn[:, 0]), np.outer(sa, nn[:, 0]), np.tile(nn[:, 1], (seg + 1, 1))], 2)
-        if flat:
-            UV = V[:, :, :2]
-        else:
-            h = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
-            R = pts[:, 0].max()
-            UV = np.stack([np.repeat(((a - a0) * R)[:, None], len(idx), 1), np.tile(h, (seg + 1, 1))], 2)
-        g.grid(V, N, UV, mat)
+        level = [abs(n2[i][1]) > 0.72 for i in r]
+        # Unrolled like a tube's side, a face that closes at the axis has a point as wide as its rim there: half of every facet's
+        # light would be missing, dark spokes round the middle. So such a face is a chart of its own, laid out as seen from above.
+        lo, hi = 0, len(r)
+        if not (level[0] and level[-1]):
+            if pts[-1, 0] < 1e-9:
+                while level[hi - 1]:
+                    hi -= 1
+            if pts[0, 0] < 1e-9:
+                while level[lo]:
+                    lo += 1
+        for i, j, top in ((0, lo, True), (lo, hi, level[0] and level[-1]), (hi, len(r), True)):
+            if i == j:
+                continue
+            p, q = pts[i:j + 1], nn[i:j + 1]
+            V = np.stack([np.outer(ca, p[:, 0]), np.outer(sa, p[:, 0]), np.tile(p[:, 1], (seg + 1, 1))], 2)
+            N = np.stack([np.outer(ca, q[:, 0]), np.outer(sa, q[:, 0]), np.tile(q[:, 1], (seg + 1, 1))], 2)
+            if top:
+                UV = V[:, :, :2]
+            else:
+                h = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+                R = p[:, 0].max()
+                UV = np.stack([np.repeat(((a - a0) * R)[:, None], len(p), 1), np.tile(h, (seg + 1, 1))], 2)
+            g.grid(V, N, UV, mat)
     return g
 
 

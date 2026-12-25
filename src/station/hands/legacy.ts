@@ -51,7 +51,7 @@ export function oldItems(things: Interactions, interior: Interior, act: (it: Int
     let best = Infinity;
     // The middle line of the nearest box of this cell.
     for (const b of interior.air) {
-      if (b.hatch || b.cell !== it.cell) continue;
+      if (b.hatch || b.leaves || b.cell !== it.cell) continue;
       const size = out.subVectors(b.max, b.min), ax = size.x > size.z ? (size.x > size.y ? "x" : "y") : size.z > size.y ? "z" : "y";
       const m = new Vector3().addVectors(b.min, b.max).multiplyScalar(0.5);
       m[ax] = Math.max(b.min[ax], Math.min(b.max[ax], it.at[ax]));

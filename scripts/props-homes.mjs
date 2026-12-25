@@ -137,7 +137,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { airBoxes } = await import("../src/station/layout.ts");
   const boxes = airBoxes(), homes = {}, maps = new Map(), used = new Map();
   for (const [id, [cell, dir, near, up, kind, w, h]] of Object.entries(WANT)) {
-    const box = boxes.filter((b) => b.cell === cell && !b.hatch), m = maps.get(cell) ?? loadModule(cell);
+    const box = boxes.filter((b) => b.cell === cell && !b.hatch && !b.leaves), m = maps.get(cell) ?? loadModule(cell);
     maps.set(cell, m);
     const lo = box.reduce((a, b) => a.map((v, i) => Math.min(v, b.min.getComponent(i))), [9e9, 9e9, 9e9]), hi = box.reduce((a, b) => a.map((v, i) => Math.max(v, b.max.getComponent(i))), [-9e9, -9e9, -9e9]);
     if (process.argv.includes("--air")) { console.log(id, cell, lo.map((v) => v.toFixed(2)), hi.map((v) => v.toFixed(2)), box.length); continue; }

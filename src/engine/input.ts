@@ -31,6 +31,8 @@ export class Input {
    * buttons then act as the keys they stand for, and the left stick moves
    * `look` like a mouse. Nobody asks: nothing here does anything.
    */
+  /** Its left stick as a stick, each axis in [-1, 1], centred when there is none. */
+  readonly pad = { x: 0, y: 0 };
   private padWanted = false;
   private padKeys = new Set<string>();
 
@@ -126,6 +128,9 @@ export class Input {
   private readPad(dt: number) {
     const pad = this.padWanted ? navigator.getGamepads?.().find((p) => p?.connected && p.mapping === "standard") : null;
     this.padWanted = false;
+    const dead = (v: number) => (Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88);
+    this.pad.x = pad ? dead(pad.axes[0]) : 0;
+    this.pad.y = pad ? dead(pad.axes[1]) * (this.invertY ? -1 : 1) : 0;
     if (pad) {
       const free = Math.hypot(pad.axes[2], pad.axes[3]) > 0.2;
       // Fine near the centre, 100°/s at the rim.
@@ -148,7 +153,7 @@ export class Input {
   endFrame(dt: number) {
     this.pressed.clear();
     this.look.x = this.look.y = 0;
-    if (this.padWanted || this.padKeys.size) this.readPad(dt);
+    if (this.padWanted || this.padKeys.size || this.pad.x || this.pad.y) this.readPad(dt);
     // Gently re-centre the stick so the ship doesn't keep turning forever
     // once you stop moving the mouse... but slowly enough to hold a turn.
     const decay = Math.exp(-dt * 0.6);

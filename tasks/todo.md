@@ -532,3 +532,14 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [ ] Left: those 15 doors; streaks and covered lettering on Destiny's freezer (needs lab and jpm baked again); stretched
       facets and rubbed edges not looked at.
 - [x] Tests, commit, deploy, live check, clean up.
+
+# Fix now, 25 December
+
+- [x] Earth flight: the stick steers her directly and both views stay on her nose. Point and fly is still there on T.
+- [x] New York survey, 48 places. Fixed: false shadow spikes on towers, blocky flower beds on Park Avenue, lawns in front of shops.
+- [x] Seven doors nobody could use: Harmony's side cabins can be entered, the Cupola's laptops stand 14 cm further in, two airlock
+      lockers have their handle on the lower paddle, Zarya's cupboard opens to 90 degrees. 370 of 370 (`station-doors.mjs`).
+- [x] Freezer doors and labels; lab, jpm, nod2, cup, airlk, fgb baked again.
+- [ ] Cupola hatch from above slow to start; coarse facets listed in `local.md`.
+- [x] Idlewild to Times Square five times: all arrived; knocks 6, 1, 1, 1, 0.
+- [x] Earth frame rate on a quiet Mac: 52 to 58 fps at 3024 x 1890, old and new alike.

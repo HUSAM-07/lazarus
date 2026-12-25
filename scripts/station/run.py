@@ -23,6 +23,7 @@ ap.add_argument("--draft", action="store_true")
 ap.add_argument("--no-bake", action="store_true", help="flat light: only to look at shapes")
 ap.add_argument("--size", type=int)
 ap.add_argument("--samples", type=int)
+ap.add_argument("--out", default=os.path.join(ROOT, "public/station"), help="another folder: to look at a build without touching the game's")
 a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:])
 mod = importlib.import_module(a.cell)
 size = a.size or (1024 if a.draft else getattr(mod, "SIZE", 2048))
@@ -116,7 +117,7 @@ else:
 if worn:
     page = page * wear.marks(flat, size)
 
-out = os.path.join(ROOT, "public/station")
+out = os.path.abspath(a.out)
 os.makedirs(out, exist_ok=True)
 # A grey page, square-root coded so the dark corners keep their steps.
 # Right beside a lamp a wall gets many times the usual light: cut there, it would show as a flat patch with a hard edge.

@@ -258,7 +258,7 @@ vec3 facade(vec3 wp, vec3 n, vec3 v) {
   vec2 at = vP.xy, size = vDim.xy;
   float skin = vSt.x, seed = vSt.z, litShare = vSt.w, base = vCell.z, canyon = vCell.w, up = base + at.y, face = vFace.x, unit = vFace.y, flags = vFace.z, rim = vFace.w;
   vec3 tint = vTint.rgb;
-  float sun = dot(n, eSunDir) > -0.2 ? eSun(wp) : 0.0; // half of all walls never see it
+  float sun = dot(n, eSunDir) > -0.2 ? eSunWall(wp) : 0.0; // half of all walls never see it
   // Sky lost to the street: darkest at the foot of a canyon, open at the roofline.
   float ao = mix(1.0, mix(0.42, 1.0, smoothstep(0.0, max(canyon, 6.0), up + 2.0)), 0.85) * mix(0.75, 1.0, smoothstep(0.0, 5.0, up));
   vec2 px = vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))) + 1e-5;

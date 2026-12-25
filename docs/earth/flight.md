@@ -5,26 +5,37 @@
 ## What made it hard, and what replaced it
 Measured with the old laws: a full flick of the mouse at 60, 90 and 250 m/s turned her 6°, 6° and 4°, because the stick sprang back. A simple scripted
 corrector never settled on a 90° turn in 60 s. The mouse asked for rates, not places; the lever changed meaning at 30 %; only terrain was avoided; the
-camera rolled with the ship. Now **the mouse moves a ring on the sky and she flies there** (War Thunder's instructor, MouseFlight): true angles, no drift, no decay.
+camera rolled with the ship. v1.1 answered with **point and fly**: the mouse moves a ring on the sky and she flies there (War Thunder's instructor, MouseFlight).
+The user found the view swinging ahead of the ship unpleasant, so since 25 December **the mouse is the stick, as in space, and the view stays with the ship**; T has the ring.
+
+**How the stick keeps the ring's manners.** The flight laws follow a direction (`aim`). `AirFlight.stick` gives them the one so far ahead of her that they turn her at exactly
+the rate the stick asks (`rate × (1/gain + lead)`), so the stall limits, guard, flare and height lock are the same code. Turn she still owes while rolling in adds up, so a flick
+turns her as far as it says. Centred, she holds the heading she would roll out on, and level if within 2.6° of it. On the jets, up and down on the stick is ±9 m/s.
 
 | Key | At speed | Slow (blended between 18 and 40 m/s) |
 |---|---|---|
-| Mouse, arrows | Where to go | Which way to face |
+| Mouse, arrows | Turn, climb, dive: how far over is how fast | Turn on the spot, up and down |
 | W S | Faster, slower; let go to keep that speed | Forward, back |
 | A D | Turn | Slide sideways, 9 m/s |
 | Space C | Up, down | Up, down; C flares by itself to 0.8 m/s |
 | Shift · B · P | Afterburner · stop and hover · land for me | P: on the spot, if she hovers low over clear ground or a roof |
-| Q E · T · L · Alt | Roll · raw stick · gear (comes and goes by itself) · look around | |
+| Q E · T · L · Alt | Roll · next steering: stick, point and fly, raw · gear (comes and goes by itself) · look around, back when let go | |
 
-Gamepad: left stick aims, triggers are speed, right stick is A D and Space C; it stands in for the keys, and only here.
+Gamepad: left stick steers (or moves the ring), triggers are speed, right stick is A D and Space C; it stands in for the keys, and only here.
 ## Numbers
+- Stick, one flick to the rim and left there (it drifts back in 3 s): 35° hovering, 20° at 30 m/s, 48° at 60 and 90, 41° at 160, 26° at 250; then straight, within 0.5°.
+  Held over: 31°/s hovering, 17 to 22°/s from 30 to 160 m/s, 11°/s at 250. Diving is gentler (she may push only −0.8 g): a flick is 23° at 60 m/s, 7° at 250.
+- Stick, view: never more than 4.5° from her nose, nor moved at all by the mouse alone. In the game, the same swipe swung the old view 20° ahead of her (cockpit 40°), now 3° (0°).
+- Stick, guard: 157 of 160 blind weaving flights between the test's towers untouched (ring 155). Held right at the rim against it for 2.5 s, it lets go.
+
+With the ring:
 - 90° and settled within 2°: 3.9 s hovering, 9 s at 30 to 160 m/s, 11.6 s at 250, 22 s at 600. Overshoot 0.2° at most; height within 7 m.
 - Gain 1.7 rad/s per rad, × 330/V above that speed, on the error left after what she will still turn while rolling level. 6 g, bank to 98° in a diving turn.
 - Guard: ten times a second it flies the next 6.5 s of the pilot's aim over a 72 × 72 grid of roofs, with her real roll rate, and takes the smallest detour. 30 m to a
   wall (24 on a way already chosen), 23 over a roof. Shove the ring 30° back at the wall and it lets go for 4 s. 60 of 60 low flights over the test's Manhattan untouched.
 - Entry: subsonic aimed at 19 km before the Narrows. It was 15 km, right for Halden's shore but not for a line that ends on a bridge: Mach 1 came at 6.4 to 7.0 km.
   The profile was wrong, not the test; now 8.0 to 8.6 km, 2.5 to 3.6 g, below 1 km after 128 to 143 s, for 1,500 to 1,900 m/s. Then the Narrows at 500 m, Liberty 1.1 km to the left, and right to Idlewild.
-- Camera: looks along the ring, horizon level, 8 % of her bank as tilt (0 with reduced motion), lens 58° slow, 66° at 260 m/s, 79° at Mach 4.
+- Camera: along her nose, tipping a third of the way into her bank (with the ring: along the ring, 8 % of the bank; none with reduced motion), lens 58° slow, 66° at 260 m/s, 79° at Mach 4.
   A wall behind her: it goes over the roof first, then closer, and it checks 0.45 s ahead. Hidden 2 frames in 44,000 (test `camera`). In space it is number for number the old one.
 
 - In the finished world: hands off from 30 km to the middle of the pad in 303 s, Narrows at 501 m, touching at 0.8 m/s. 57 of 57 low flights over the real Manhattan untouched

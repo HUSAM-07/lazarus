@@ -1,7 +1,7 @@
-Point and fly: the mouse moves `aim`, the computer brings her onto it. What it feels like, the numbers and the sources are in `docs/earth/flight.md`.
+The mouse is the stick (`AirFlight.stick`), or with T it moves a ring (`point`); either way it sets `aim`, and the computer brings her onto it. What it feels like, the numbers and the sources are in `docs/earth/flight.md`.
 
 - `airFlight.ts` the body, the forces, the fly-by-wire law, and what the pilot's hands turn into
-- `aim.ts` where the pilot points (true angles; nothing decays)
+- `aim.ts` the direction she is asked to fly (true angles; nothing decays)
 - `guard.ts` keeps her out of towers and bridges; `bridges.ts` tells it where the cables are
 - `guidance.ts` the way in from space (`Arrival`, `ENTRY`) and the landing autopilot (`Pilot`)
 - `contacts.ts` gear, hull, water; `air.ts` atmosphere and aerodynamics

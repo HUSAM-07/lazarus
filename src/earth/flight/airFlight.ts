@@ -51,6 +51,9 @@ const CLOSE = 1.7;
 const LEVEL = 0.014;
 /** Under this speed (m/s) letting go of W stops her: small moves over a pad are press-and-release. */
 const NUDGE = 5;
+/** The stick's share of what she can pull (the rest is kept for holding her up), and the fastest it swings the nose in the hover (rad/s). */
+const STICK_G = 0.95;
+const SWING = 0.55;
 
 /** Skin: J/m²K of the leading edge (sets how fast it follows the heating), and where it starts to come apart (K). */
 const SKIN_HEAT = 2500;
@@ -60,6 +63,8 @@ const SIGMA = 5.670374e-8 * 0.85;
 /** Beyond this from the city she is turned back (m). */
 const EDGE = 110000;
 const STEP = 1 / 120;
+/** The stick stops this far short of straight up and down (rad): past that the nose has no heading for the view to follow. */
+const STEEP = 1.2;
 /** How far ahead the ground is looked at (s). */
 const AHEAD = [1, 2, 3.2, 4.8, 6.8, 9];
 
@@ -93,12 +98,16 @@ export class AirFlight implements Craft {
     pitch: 0, bank: 0, heading: 0, flightPath: 0, throttle: 0, thrust: 0, airbrake: 0, gear: 0, landed: false, afloat: false, surface: "ground", assist: "Flight",
     aim: null, set: 0, dodge: 0, touch: null,
   };
-  /** Where the pilot points. The camera looks along it, the ship flies onto it. */
+  /** Where she is asked to go: set by the stick, by the pilot's pointing, or by the autopilot. The ship flies onto it. */
   readonly aim = new Aim();
+  /** What the chase camera looks along (rad, as the aim): her own nose, or the ring when pointing and flying. `cuts` counts jumps. */
+  readonly view = { yaw: 0, pitch: 0, cuts: 0 };
   gearDown = false;
   autopilot: "off" | "approach" | "hover" = "off";
-  /** Fly-by-wire on (T toggles). Off: the mouse is a stick that moves the surfaces and jets, and that's all. */
+  /** Fly-by-wire on. Off: the mouse is a stick that moves the surfaces and jets, and that's all. T goes round: stick, point and fly, raw. */
   assist = true;
+  /** Point and fly: the mouse moves a ring on the sky and she flies there. Off (the default): the mouse is the stick, as in space. */
+  pointing = false;
   /** The clock the sea is drawn with (EarthFrame.time), so she floats on the waves you see. Runs on its own if nobody sets it. */
   time = 0;
   /** How far below the model's sole each foot has to reach to stand on the ground (m): for the gear model's `reach`. */
@@ -135,6 +144,10 @@ export class AirFlight implements Craft {
   private side = 0;
   /** Load factor she could pull right now (g). */
   private able = 1;
+  /** Turning now, sideways and up (rad/s), and for how long that carries on after the stick is centred (s). */
+  private bend = { across: 0, up: 0, lead: 0.3 };
+  /** The stick was off centre last frame. */
+  private steering = { x: false, y: false };
   /** The gear was put down by the computer, or she took off with it: it may come up by itself. */
   private gearOurs = false;
   private gearWas = false;
@@ -232,7 +245,8 @@ export class AirFlight implements Craft {
     this.wasFast = v > this.air.sound;
     this.assist = true;
     this.lever = this.main = this.hover = this.airbrake = this.pulling = this.side = 0;
-    this.pushing = this.stopping = this.hot = false;
+    this.pushing = this.stopping = this.hot = this.steering.x = this.steering.y = false;
+    this.bend.across = this.bend.up = 0;
     this.set = this.entry ? CRUISE : v < NUDGE ? 0 : v;
     this.tele.gear = this.gearDown ? 1 : 0;
     this.tele.skin = this.entry ? 1000 : this.air.temperature;
@@ -264,10 +278,15 @@ export class AirFlight implements Craft {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     if (input.justPressed("KeyT")) {
-      this.assist = !this.assist;
+      const raw = this.assist && this.pointing;
+      this.pointing = this.assist && !this.pointing;
+      this.assist = !raw;
+      this.steering.x = this.steering.y = false;
       if (this.assist) this.aim.set(this.course(), clamp(this.tele.flightPath, -30, 30) / DEG), (this.set = this.tele.airspeed), (this.level = null);
       else this.lever = clamp(this.main / DRY, 0, 1);
-      this.events.toast(this.assist ? "Point and fly" : "Raw controls", this.assist ? "She goes where you point" : "The mouse is the stick, W and S the throttle: she can stall · T goes back");
+      if (raw) this.events.toast("Raw controls", "No computer, W and S are the throttle: she can stall · T for normal flying");
+      else if (this.pointing) this.events.toast("Point and fly", "The view follows the mouse, she flies there · T for raw controls");
+      else this.events.toast("Direct control", "The mouse is the stick, the view stays with the ship");
     }
     const gear = this.gearDown || (this.autopilot === "approach" && this.pilot.phase !== "transit") ? 1 : 0;
     this.tele.gear += clamp(gear - this.tele.gear, -dt / 3.2, dt / 3.2);
@@ -313,6 +332,10 @@ export class AirFlight implements Craft {
     this.state.mach = t.mach;
     this.state.agl = t.agl;
     this.state.below = below;
+    const ring = this.pointing && this.assist;
+    this.view.yaw = ring ? this.aim.yaw : this.state.heading;
+    this.view.pitch = ring ? this.aim.pitch : t.pitch / DEG;
+    this.view.cuts = this.aim.cuts;
   }
 
   /** Bearing she is going, or pointing when that means nothing. */
@@ -335,7 +358,7 @@ export class AirFlight implements Craft {
     this.fwdInput = w - Math.max(s, stop);
     this.strafeInput = side;
     this.liftInput = up - dn;
-    if (this.assist || this.autopilot !== "off") this.point(dt, input, side);
+    if (this.assist || this.autopilot !== "off") this.fly(dt, input, side);
     else {
       // ---- raw: the mouse is a stick that springs back, W and S a thrust lever.
       const dz = (a: number) => (Math.abs(a) < 0.05 ? 0 : (a - Math.sign(a) * 0.05) / 0.95);
@@ -371,7 +394,7 @@ export class AirFlight implements Craft {
 
     // ---- on the ground: what counts as wanting to leave it
     this.liftKey = up ? this.liftKey + dt : 0;
-    const pulled = this.assist ? aim.pitch > 0.06 && V > 72 && !!(w || shift) : c.pull > 0.15 && V > 50;
+    const pulled = this.assist ? (this.pointing ? aim.pitch > 0.06 : c.pull > 0.15) && V > 72 && !!(w || shift) : c.pull > 0.15 && V > 50;
     const wantsUp = this.liftKey > (t.landed ? 0.35 : 0) || pulled || (this.autopilot !== "off" && c.climb > 1);
     if (wantsUp) this.lifting = true;
     else if (!this.down || dn) this.lifting = false;
@@ -379,26 +402,82 @@ export class AirFlight implements Craft {
     if (this.crashed) clearCommand(c);
   }
 
+  /** The mouse moves the ring. A and D sweep it round just as fast as a steep turn follows it. */
+  private point(dt: number, input: Input, turn: number) {
+    const aim = this.aim, V = this.tele.airspeed, x0 = aim.yaw, y0 = aim.pitch;
+    const moved = aim.hand(dt, input, !input.freeLook);
+    if (moved && this.lookout.insist(wrap(aim.yaw - x0), aim.pitch - y0)) this.events.toast("Guard off", "Your aim, your way · back in 4 s");
+    if (turn && !this.down) {
+      const rate = Math.min(0.5, (G * 1.7) / Math.max(V, 20));
+      if (wrap(aim.yaw - this.course()) * Math.sign(turn) < rate * 2.4 + 0.1) aim.set(aim.yaw + turn * rate * 1.25 * dt, aim.pitch);
+      aim.idle = 0;
+    }
+  }
+
   /**
-   * Point and fly: the hand moves the aim, the keys the speed and the height,
+   * The mouse is the stick, as in space: how far it is over is how fast she
+   * turns, centred she holds what she has. The laws in `step` follow a
+   * direction, so she is given the one that far ahead of her that makes them
+   * turn her at just that rate; stall limits, guard and flare stay as they are.
+   * Returns the climb asked for on the jets (m/s), where there is no path to bend.
+   */
+  private stick(dt: number, input: Input, turn: number): number {
+    const c = this.cmd, aim = this.aim, v = this.velocity, V = this.tele.airspeed, bend = this.bend, was = this.steering;
+    // Finer near the middle, all of it at the rim.
+    const shape = (a: number) => {
+      const s = clamp(Math.abs(a) < 0.05 ? 0 : (a - Math.sign(a) * 0.05) / 0.95, -1, 1);
+      return s * (0.8 + 0.2 * Math.abs(s));
+    };
+    const key = (k: string) => (input.down(k) ? 1 : 0);
+    const x = clamp(shape(input.stick.x + input.pad.x) + key("ArrowRight") - key("ArrowLeft") + turn, -1, 1);
+    const y = clamp(-shape(input.stick.y + input.pad.y) + key("ArrowUp") - key("ArrowDown"), -1, 1);
+    const slow = 1 - smooth(18, 40, V), pull = STICK_G * this.able, close = CLOSE * Math.min(1, 330 / Math.max(V, 1));
+    c.pull = y;
+    aim.idle = x || y ? 0 : aim.idle + dt;
+    // Only the stick right at the rim, for two or three seconds, overrules the guard: a hard turn near towers isn't a wish to hit one.
+    if ((x || y) && this.lookout.insist(x * 0.68 * dt, y * 0.68 * dt)) this.events.toast("Guard off", "Your stick, your way · back in 4 s");
+
+    // `ahead` of her is the lead that makes the rate the stick wants. While she is still rolling into it the turn she owes adds
+    // up, as far ahead as a full stick would be (`most`): a flick then turns her as far as it says, however heavy she is.
+    const owed = (was: number, ahead: number, most: number, step: number) => (step > 0 ? Math.max(ahead, Math.min(was + step, most)) : Math.min(ahead, Math.max(was + step, -most)));
+    let yaw = aim.yaw, pitch = aim.pitch;
+    if (x || was.x) {
+      // On the wings from the way she goes, on the jets from the way she faces. Let go: where she'd come to rest by herself.
+      const nose = this.state.heading, course = V > 12 ? bearing(v.x, v.z) : nose, spin = -this.angular.y;
+      const full = Math.min(SWING, (G * Math.max(0.6, pull)) / Math.max(V, 20)), swing = x * SWING, lead = 1 / close + bend.lead;
+      const far = course + (x ? owed(wrap(aim.yaw - course), x * full * lead, full * lead, x * full * dt) : bend.across * bend.lead);
+      const near = nose + (x ? Math.sign(swing) * Math.max(Math.abs(swing) / 1.5, (swing * swing) / 0.6) : (Math.sign(spin) * spin * spin) / 0.6);
+      yaw = far + wrap(near - far) * slow;
+    }
+    if (this.down) pitch = 0;
+    else if (y || was.y) {
+      const gamma = V > 1 ? Math.asin(clamp(v.y / V, -1, 1)) : 0;
+      const full = (G * (y > 0 ? clamp(pull - 1, 0.6, 4) : 1.7)) / Math.max(V, 30), lead = 1 / close + 0.35;
+      pitch = clamp(gamma + (y ? owed(aim.pitch - gamma, y * full * lead, full * lead, y * full * dt) : bend.up * 0.35), -STEEP, STEEP);
+      // Let go within a few degrees of level is level.
+      if (!y && Math.abs(pitch) < 0.045) pitch = 0;
+    }
+    // On the jets there is no path to keep: speeding up again starts out level.
+    aim.set(yaw, pitch * Math.exp(-3 * slow * dt));
+    was.x = x !== 0;
+    was.y = y !== 0;
+    return y * slow * 9;
+  }
+
+  /**
+   * The hand (stick or ring) says which way, the keys the speed and the height,
    * and this turns them into a bearing, a vertical speed and a speed for the
    * laws in `step`, bent where that would end in the ground or a tower.
    */
-  private point(dt: number, input: Input, side: number) {
+  private fly(dt: number, input: Input, side: number) {
     const c = this.cmd, t = this.tele, v = this.velocity, V = t.airspeed, aim = this.aim;
     const up = this.liftInput > 0, dn = this.liftInput < 0;
-    const x0 = aim.yaw, y0 = aim.pitch;
-    const moved = aim.hand(dt, input, !input.freeLook);
-    if (moved && this.lookout.insist(wrap(aim.yaw - x0), aim.pitch - y0)) this.events.toast("Guard off", "Your aim, your way · back in 4 s");
-
-    // ---- A and D: slide sideways in the hover; at speed they sweep the aim round just as fast as a steep turn follows it.
+    // ---- A and D: slide sideways in the hover, turn at speed.
     const wing = smooth(22, 42, V);
     c.rudder = side * (1 - wing);
-    if (side && wing > 0 && !this.down) {
-      const rate = Math.min(0.5, (G * 1.7) / Math.max(V, 20));
-      if (wrap(aim.yaw - this.course()) * side < rate * 2.4 + 0.1) aim.set(aim.yaw + side * wing * rate * 1.25 * dt, aim.pitch);
-      aim.idle = 0;
-    }
+    let rise = 0;
+    if (this.pointing) this.point(dt, input, side * wing);
+    else rise = this.stick(dt, input, side * wing);
 
     // ---- speed: hold a key to change it, let go to keep it.
     const push = this.fwdInput > 0 || c.burner, slowing = input.down("KeyS"), stop = input.down("KeyB");
@@ -492,11 +571,12 @@ export class AirFlight implements Craft {
 
     // ---- height
     let climb = V * Math.sin(path);
-    if (Math.abs(path) < LEVEL && !up && !dn) {
+    if (Math.abs(path) < LEVEL && !up && !dn && !rise) {
       if (this.level === null && Math.abs(v.y) < 3 + V * 0.01) this.level = this.position.y + v.y * 0.6;
       climb = this.level === null ? 0 : clamp((this.level - this.position.y) * 0.5, -4 - V * 0.02, 4 + V * 0.02);
     } else this.level = null;
     const brisk = smooth(40, 70, V);
+    climb += rise;
     if (up) climb = Math.max(0, climb) + Math.min(40, 10 + 0.12 * V);
     // Down on the jets: the lower, the slower, 0.8 m/s at the ground, whatever is under her.
     if (dn) climb = -clamp(0.14 * t.agl + 0.5, 0.8, 14 + 0.1 * V) + brisk * Math.min(0, climb);
@@ -713,8 +793,11 @@ export class AirFlight implements Craft {
         // Half of what the turn would still do while she rolls level, plus the lag of the controls.
         const lead = 0.3 + 0.5 * Math.max(Math.abs(phi) / 1.6, 2 * Math.sqrt(Math.abs(phi) / (roll * 0.6)));
         across = vh * close * (e - now * lead);
+        this.bend.across = now;
+        this.bend.lead = lead;
       }
       const gammaNow = (this.accel.y * cosG - (this.accel.x * Math.sin(chi) - this.accel.z * Math.cos(chi)) * Math.sin(gamma)) / Math.max(V, 20);
+      this.bend.up = clamp(gammaNow, -0.5, 0.5);
       const rise = Math.max(V, 20) * close * (Math.asin(clamp(c.climb / Math.max(V, 1), -0.985, 0.985)) - gamma - clamp(gammaNow, -0.5, 0.5) * 0.35);
 
       // ---- what she can carry here: wings to the edge of the stall, plus the hover jets where they reach
@@ -1014,7 +1097,7 @@ export class AirFlight implements Craft {
     t.hover = clamp(this.hover / WEIGHT, 0, 1);
     t.throttle = clamp(this.main / DRY, 0, 1);
     t.set = this.assist || this.autopilot !== "off" ? this.set : -1;
-    t.aim = t.set < 0 ? null : this.aim;
+    t.aim = this.pointing && t.set >= 0 ? this.aim : null;
     t.dodge = this.lookout.active && this.autopilot === "off" ? Math.sign(this.lookout.yaw) || 1 : 0;
     this.touchSpot();
     t.thrust = clamp(this.main / BURNER, 0, 1);
