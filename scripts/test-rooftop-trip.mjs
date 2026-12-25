@@ -92,6 +92,7 @@ try {
   assert.equal(landing.phase,"landed",JSON.stringify(landing));assert.equal(landing.feet,3);assert.equal(landing.damage,0);
   assert.ok(landing.offset<1 && Math.abs(landing.height-landing.deck)<.30 && landing.lastSink<2.6);
   assert.ok(landing.peakSpeed>60 && landing.routeLength>6500 && landing.surface==="roof");
+  assert.equal(await page.ev("e.map.span"),192,"final approach map shows 96 metres across");
   await until("f.velocity.lengthSq()<.14");await tap("KeyR");await until("f.safeExit");
   assert.ok(samples?.cruise,'captured an airborne frame benchmark');
   samples.rooftop=await page.ev("__bench(45)");

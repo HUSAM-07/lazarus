@@ -39,6 +39,7 @@ export function approachCue(f: HelicopterFlight, roof: Vector3, cruise: number) 
   if (distance < HELIPAD.radius && clearance>=-1) {
     const align=wrap(heading(HELIPAD.heading)-heading(f.heading));
     if (speed>1.8) return "Over the H · release cyclic to settle lateral drift";
+    if (distance>2.5) return `Pad centre ${distance.toFixed(1)} m away · centre the map arrow inside the H before descent`;
     if (Math.abs(align)>12) return `Over the H · ${align>0?"E right":"Q left"} to align with the deck arrow`;
     return `Over the H · ${Math.round(clearance)} m above deck · C lower collective`;
   }

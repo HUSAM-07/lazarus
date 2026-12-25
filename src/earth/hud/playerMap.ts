@@ -1,4 +1,5 @@
 import { HELICOPTER_SITE } from "../helicopter/site";
+import { HELIPAD } from "../square/rooftop";
 import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
@@ -92,7 +93,10 @@ export class PlayerMap {
     g.setTransform(2, 0, 0, 2, 0, 0);
     g.clearRect(0, 0, size, size);
     let cx = p.x, cz = p.z, metres = view === "walking" ? 260 : view === "driving" ? 850 : 1600;
-    if (view === "flight" && (altitude > 240 || Math.hypot(p.x - 1500, p.z - 1200) > 9500)) {
+    // Use fixed zoom steps so the street tile can be reused while lining up the wheels.
+    const final = !!roof && flyingHelicopter && this.target === roofIndex && distance < 180;
+    if (final) metres = distance < 35 ? 96 : distance < 80 ? 180 : 420;
+    if (!final && view === "flight" && (altitude > 240 || Math.hypot(p.x - 1500, p.z - 1200) > 9500)) {
       const overview = Math.max(Math.abs(p.x - 1500), Math.abs(p.z - 1200)) > 8900;
       const m = overview ? (this.approach ??= drawAreaMap(0, 14000, 190000, false)) : (this.regional ??= drawAreaMap(1500, 1200, 19000, true));
       cx = m.x; cz = m.z; metres = m.span;
@@ -131,6 +135,14 @@ export class PlayerMap {
       g.fillStyle = i === this.target ? "#f0bb73" : "#b5cacc";
       if (i === roofIndex) {
         g.fillStyle = "#113d3d"; g.strokeStyle = i===this.target ? "#ffce78" : "#8ee8c7";
+        if (final && distance<35) {
+          g.save(); g.translate(mx,my); g.rotate(HELIPAD.heading);
+          const r=HELIPAD.radius*scale;
+          g.fillStyle="rgba(21,55,55,.65)"; g.lineWidth=1.6;
+          g.beginPath(); g.arc(0,0,r,0,2*Math.PI); g.fill(); g.stroke();
+          g.beginPath(); g.moveTo(-3,-r+5); g.lineTo(0,-r+1); g.lineTo(3,-r+5); g.stroke();
+          g.fillStyle="#fff"; g.fillText("H",0,.3); g.restore(); continue;
+        }
         g.lineWidth = 1.6; g.fillRect(mx-6,my-6,12,12); g.strokeRect(mx-6,my-6,12,12);
         g.fillStyle="#fff"; g.fillText("H",mx,my+.3); continue;
       }

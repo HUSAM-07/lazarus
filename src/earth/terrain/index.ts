@@ -99,11 +99,8 @@ export function createTerrain(): Terrain {
       }
       detail.done();
       const t = maps(), baker = new Baker(ctx.renderer, ctx.breathe);
-      let land: Landscape | null = null;
-      void bones.then((l) => (land = l), () => {});
-      // Waiting is not working: keep handing frames over until the worker is done.
-      while (!land) await Promise.race([bones, new Promise((r) => setTimeout(r, 4))]).then(ctx.breathe);
-      (parkTexture.image.data as Uint8Array).set((land as Landscape).park.map);
+      const land = await bones;
+      (parkTexture.image.data as Uint8Array).set(land.park.map);
       parkTexture.needsUpdate = true;
       ctx.renderer.initTexture(parkTexture);
       await ctx.breathe();

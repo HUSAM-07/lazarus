@@ -122,3 +122,5 @@ Apple M4, Chrome with Metal, 1440 × 900. The flight regression runs from the ma
 | Seventh Avenue lift exit | 17.3 ms | 20.8 ms |
 
 The route survey runs once as the city loads. The helicopter drops cockpit and exterior detail with distance, the six passengers share instanced geometry, and the lift updates its moving colliders only during a trip. A physical Windows frame-time measurement is still open.
+
+A cold production run spent 275 s in terrain preparation. The loader now awaits the terrain worker directly and gives precomputed terrain and car downloads a 20 s deadline, including the response body. When a test server sent headers and then stopped sending data, both production workers generated usable geometry within 25 s of starting on the M4. That test exercised the fallback for a stalled transfer.

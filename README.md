@@ -25,7 +25,7 @@ In Times Square, step up to Len at the newsstand, Inez at the flower stall, or o
 
 Choose **Times Square rooftop flight** on the main menu to start in the cockpit at Idlewild. In M‑11, you can also walk to the right cockpit door and press **G**. Hold **↑** to roll through the east hangar door. Stop on the open apron, press **R** and let the rotor spin up.
 
-Follow the amber line on the map to the square **H**. Climb above the apron to the indicated cruise altitude (MSL). The display gives bearing, distance and a braking cue as you approach Manhattan. Bring horizontal drift nearly to zero over the rooftop H, line up with the deck arrow, and descend. The AGL readout measures clearance directly below the wheels.
+Follow the amber line on the map to the square **H**. Climb above the apron to the indicated cruise altitude (MSL). The display gives bearing, distance and a braking cue as you approach Manhattan. The map zooms in on final and shows the pad at scale for the last 35 m. Bring horizontal drift nearly to zero over the rooftop H, line up with the deck arrow, and descend. The AGL readout measures clearance directly below the wheels.
 
 | Control | Helicopter action |
 | --- | --- |

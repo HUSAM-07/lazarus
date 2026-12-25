@@ -66,7 +66,9 @@ function each(n: number, stride: number, row: number, f: (i: number, k: number, 
 
 /** Fetch and unpack. */
 export async function loadPack(url: string) {
-  const r = await fetch(url);
+  // The terrain and car workers can generate their own geometry if a download stalls.
+  // The deadline also applies while reading the response body after headers arrive.
+  const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   let raw = new Uint8Array(await r.arrayBuffer());
   // Some servers unpack a gzipped file on the way, some don't.
