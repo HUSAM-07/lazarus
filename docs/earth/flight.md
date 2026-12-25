@@ -22,6 +22,12 @@ turns her as far as it says. Centred, she holds the heading she would roll out o
 | Q E · T · L · Alt | Roll · next steering: stick, point and fly, raw · gear (comes and goes by itself) · look around, back when let go | |
 
 Gamepad: left stick steers (or moves the ring), triggers are speed, right stick is A D and Space C; it stands in for the keys, and only here.
+## On the water
+
+After splashdown, G deploys the side recovery ladder. Swim with WASD and use Shift for a faster stroke. Return to the ladder and press G to board. From shore, the pilot wades until buoyancy lifts their feet and walks again when the bed rises. The swimmer follows the sea swell, pushes out short-lived ripples and makes different sounds for entry and strokes. The unattended ship stays moored during the swim.
+
+On high quality, the waterline reflection combines ripples, reflected sky, landscape and nearby city rooflines. The skyline lookup is built in slices from the current city geometry and reused as the swimmer moves. It uses the tower silhouettes and facade colours. Individual window interiors and the swimmer's body are outside its scope.
+
 ## Numbers
 - Stick, one flick to the rim and left there (it drifts back in 3 s): 35° hovering, 20° at 30 m/s, 48° at 60 and 90, 41° at 160, 26° at 250; then straight, within 0.5°.
   Held over: 31°/s hovering, 17 to 22°/s from 30 to 160 m/s, 11°/s at 250. Diving is gentler (she may push only −0.8 g): a flick is 23° at 60 m/s, 7° at 250.

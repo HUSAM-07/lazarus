@@ -381,7 +381,8 @@ function rack(): Shape {
 export function kinds(parked: Kind["draw"]): Kind[] {
   // Drawn together: poles close by, and small plain things. In a shared mesh each works through the vertices of all, so whatever
   // has more than 130 triangles, or is seen by the hundred, has its own.
-  const one = (name: string, shape: Shape, to: number, most: number, solid?: Kind["solid"]): Kind => ({ name, levels: [{ shape, to, most, group: shape.idx.length > 390 ? name : "plain" }], solid });
+  const fragile = new Set(["post", "sign", "hydrant", "bin", "mailbox", "newsboxes", "newsstand", "cart", "shelter", "bench", "kiosk", "tables", "planter", "rack", "yield"]);
+  const one = (name: string, shape: Shape, to: number, most: number, solid?: Kind["solid"]): Kind => ({ name, fragile: fragile.has(name), levels: [{ shape, to, most, group: shape.idx.length > 390 ? name : "plain" }], solid });
   const two = (name: string, make: (fine: boolean) => Shape, a: number, na: number, b: number, nb: number, solid?: Kind["solid"]): Kind => {
     const pole = name !== "subway";
     return { name, levels: [{ shape: make(true), to: a, most: na, group: pole ? "poles-near" : name }, { shape: make(false), to: b, most: nb, group: `${name}-far` }], solid };
@@ -393,7 +394,7 @@ export function kinds(parked: Kind["draw"]): Kind[] {
     one("newsstand", newsstand(), 260, 16, [1.95, 0.9, 2.8]), one("cart", cart(), 220, 30, [0.95, 0.45, 1.2]), two("subway", subway, 60, 8, 220, 20, [3.1, 0.95, 1.1]),
     one("shelter", shelter(), 240, 24, [2.3, 0.65, 2.6]), one("stack", stack(), 420, 16, [0.4, 0.4, 3]), one("bench", bench(), 140, 160, [0.95, 0.3, 0.88]), one("kiosk", kiosk(), 260, 40, [0.45, 0.14, 2.9]),
     one("shed", shed(), 380, 120), one("flag", flag(), 320, 60), one("tables", tables(), 120, 120, [0.4, 0.4, 0.74]), one("planter", planter(), 160, 80, [0.6, 0.6, 0.66]), one("rack", rack(), 90, 50, [0.8, 0.2, 0.9]),
-    { name: "parked", levels: [], solid: [2.4, 0.93, 1.5], draw: parked, range: 760 },
+    { name: "parked", parked: true, levels: [], solid: [2.4, 0.93, 1.5], draw: parked, range: 760 },
     one("yield", giveWay(), 160, 40, [0.05, 0.05, 2.8]),
   ];
 }

@@ -41,6 +41,7 @@ export class Fleet {
   private far: Crowd;
   /** Those that need holes: bicycles, and whoever is dissolving. Shaders that discard are slower for everybody. */
   private sieve: Crowd;
+  steam?: Crowd;
   private material: ShaderMaterial;
   private farMaterial: ShaderMaterial;
   private sieveMaterial: ShaderMaterial;
@@ -104,7 +105,7 @@ export class Fleet {
     return this.all.map((c) => c.mesh);
   }
   private get all() {
-    return [...this.near.flat(), this.far, this.sieve, ...this.close, ...this.panes];
+    return [...this.near.flat(), this.far, this.sieve, ...this.close, ...this.panes, ...(this.steam ? [this.steam] : [])];
   }
   set sheet(t: DataTexture) {
     this.material.uniforms.uPrint.value = t;
@@ -118,15 +119,30 @@ export class Fleet {
     for (const c of this.all) c.hold();
     this.shownParked = this.shown;
   }
+  vent(x: number, y: number, z: number, seed: number, damage: number) {
+    const steam = this.steam;
+    if (!steam) return;
+    const o = steam.next();
+    if (o < 0) return;
+    const a = steam.data;
+    a[o] = x; a[o + 1] = y; a[o + 2] = z;
+    a[o + 4] = seed; a[o + 5] = (damage - 0.65) * 1.8;
+  }
+
   /** One vehicle this frame. lamps: Traffic.lamps, +8 parked and dark; seen: 1, less while it dissolves; d: distance, already divided by the zoom. */
-  push(model: number, d: number, x: number, y: number, z: number, yaw: number, pitch: number, odo: number, seed: number, cab: number, lamps: number, seen = 1) {
+  push(model: number, d: number, x: number, y: number, z: number, yaw: number, pitch: number, odo: number, seed: number, cab: number, lamps: number, seen = 1, damage = 0) {
+    if (damage > 0.65 && d < 100 && model !== Model.Bike) {
+      const g = SIZE[model], nose = g.len * 0.32;
+      this.vent(x + Math.cos(yaw) * nose, y + g.h * 0.48 + pitch * nose, z - Math.sin(yaw) * nose, seed, damage);
+    }
+    const flags = lamps + Math.round(damage * 15) * 512;
     if (this.detailed && d < this.reach && model < CLOSE.length && seen >= 1) {
       const f = Math.round(15 * Math.min(1, (this.reach - d) / MELT)), c = this.close[model], o = f > 0 ? c.next() : -1;
       if (o >= 0) {
         this.shown++;
-        this.put(c.data, o, model, x, y, z, yaw, pitch, odo, seed, cab, lamps, f);
+        this.put(c.data, o, model, x, y, z, yaw, pitch, odo, seed, cab, flags, f);
         const p = this.panes[model], q = p.next();
-        if (q >= 0) this.put(p.data, q, model, x, y, z, yaw, pitch, odo, seed, cab, lamps, f);
+        if (q >= 0) this.put(p.data, q, model, x, y, z, yaw, pitch, odo, seed, cab, flags, f);
         if (f >= 15) return;
         // The plainer one fills the pixels this one leaves.
         seen = 1 - f / 15;
@@ -136,7 +152,7 @@ export class Fleet {
     // A full level hands its overflow to the next, plainer one.
     for (; o < 0 && lod < 3; lod++) (c = lod < 2 ? this.near[lod][model] : this.far), (o = c.next());
     if (o < 0) return;
-    this.put(c.data, o, model, x, y, z, yaw, pitch, odo, seed, cab, lamps, Math.round((1 - seen) * 15));
+    this.put(c.data, o, model, x, y, z, yaw, pitch, odo, seed, cab, flags, Math.round((1 - seen) * 15));
   }
   private put(a: Float32Array, o: number, model: number, x: number, y: number, z: number, yaw: number, pitch: number, odo: number, seed: number, cab: number, lamps: number, gone: number) {
     (a[o] = x), (a[o + 1] = y), (a[o + 2] = z), (a[o + 3] = yaw);
@@ -199,7 +215,7 @@ void main() {
 #endif
   if (kind == 6.0 && cab < 0.5) p = vec3(0.0, 0.5, 0.0);
   vec3 nn = normal;
-  vMore = vec3(aSet.y / (model > 3.5 && model < 4.5 ? 0.49 : model > 2.5 && model < 3.5 ? 0.46 : 0.35), cab, floor(aSet.w / 32.0) / 15.0);
+  vMore = vec3(aSet.y / (model > 3.5 && model < 4.5 ? 0.49 : model > 2.5 && model < 3.5 ? 0.46 : 0.35), cab, mod(floor(aSet.w / 32.0), 16.0) / 15.0);
 #ifdef CLOSE
   // Nobody sits in a parked car.
   if ((kind == 7.0 || kind == 8.0 || kind == 14.0) && more - cab * 16.0 > 7.5) p = vec3(0.0, 0.5, 0.0);
@@ -212,6 +228,16 @@ void main() {
     nn.xy = turn * nn.xy;
   }
 #endif
+  // Window masks, seams and lamps travel with the skin as it folds.
+  vP = p;
+  float damage = floor(aSet.w / 512.0) / 15.0;
+  float fold = 0.0;
+  if (damage > 0.0) {
+    vec3 size = SIZES[int(model)];
+    fold = damage * smoothstep(0.43, 1.0, p.x / size.x);
+    p.x -= fold * min(0.85, size.x * 0.29);
+    p.y += fold * (0.14 + 0.06 * p.z / size.z + 0.09 * (1.0 - min(1.0, abs(p.z) / size.z))) - damage * 0.12 * clamp(p.y / size.y, 0.0, 1.0);
+  }
   float c = cos(aPos.w), s = sin(aPos.w), cp = inversesqrt(1.0 + aSet.x * aSet.x), sp = aSet.x * cp;
   vec3 dir = vec3(c * cp, sp, -s * cp), up = vec3(-c * sp, cp, s * sp), right = vec3(s, 0.0, c);
   vWp = aPos.xyz + dir * p.x + up * p.y + right * p.z;
@@ -221,7 +247,6 @@ void main() {
   vY = up;
   vZ = right;
 #endif
-  vP = p;
   vUv = aUv;
   vHow = vec4(kind, model, seed, more - cab * 16.0);
   bool white = model > 1.5 && model < 4.0 && fract(seed * 7.7) < 0.75;
@@ -229,6 +254,7 @@ void main() {
 #ifdef FAR
   if (model > 3.5 && model < 4.5) vBody = vec3(0.32, 0.35, 0.42);
 #endif
+  vBody *= 1.0 - damage * 0.25 - 0.47 * fold;
   air(vWp);
   gl_Position = cityClip(vWp);
 }
@@ -365,7 +391,7 @@ void main() {
       glow = head * vec3(3.4, 3.15, 2.7) * (lens * smoothstep(0.75, 0.0, br) * 1.1 + 0.1 * cup + 0.55 * strip);
       glow += tail * (vec3(0.75, 0.018, 0.01) * hoop + (brake > 0.5 ? vec3(1.9, 0.026, 0.012) * deep * (0.25 + 0.9 * cell) + vec3(0.25, 0.006, 0.003) : vec3(0.05, 0.001, 0.001)));
     }
-    float turn = blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
+    float turn = blink > 2.5 ? 1.0 : blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
     glow = mix(glow, vec3(3.2, 1.0, 0.03) * on * (0.4 + 0.6 * cell), clamp(head * step(H.w - 0.12, az) + tail * step(T.w - 0.12, az), 0.0, 1.0) * turn);
     a *= 1.0 - 0.94 * dark;
     // Road dirt: a film that thins out upwards, thrown further up behind the wheels.
@@ -437,7 +463,7 @@ void main() {
     a = mix(a, vec3(0.02, 0.04, 0.12), (front * within(p.y, H.x - 0.155, H.x - 0.105, w) + back * within(p.y, T.x - 0.175, T.x - 0.12, w)) * within(p.z, -0.12, 0.12, w) * step(0.35, fract(p.z * 28.0)) * smoothstep(0.02, 0.008, w));
     coat = 1.0 - 0.85 * dull * (1.0 - head) - 0.6 * grille;
     if (!parked) glow = head * vec3(3.8, 3.5, 3.0) * (cup + 0.7 * strip + 0.12) + tail * tailGlow(az, p.y, T, brake);
-    float turn = blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
+    float turn = blink > 2.5 ? 1.0 : blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
     glow = mix(glow, vec3(4.0, 1.4, 0.05) * on, clamp(head * step(H.w - 0.2, az) + tail * step(T.w - 0.16, az), 0.0, 1.0) * turn);
   }
 #endif
@@ -533,7 +559,7 @@ void main() {
       vec3 l = lamp(q) * tail, tint = row < 0.5 ? vec3(0.2, 0.004, 0.004) : row < 1.5 ? vec3(0.24, 0.07, 0.004) : vec3(0.3);
       a = mix(a, vec3(0.012) + 0.4 * l.y + tint * l.x * (0.55 + 0.45 * smoothstep(0.3, 0.6, fract(q.x * 5.0)) * smoothstep(0.3, 0.6, fract(q.y * 5.0))), tail);
       if (!parked) {
-        float turn = blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
+        float turn = blink > 2.5 ? 1.0 : blink > 1.5 ? step(0.0, p.z) : blink > 0.5 ? step(p.z, 0.0) : 0.0;
         glow = l.x * (0.2 + l.z) * (row < 0.5 ? vec3(1.9, 0.026, 0.012) * (brake > 0.5 ? 1.0 : 0.2) : row < 1.5 ? vec3(3.2, 1.0, 0.03) * on * turn : vec3(0.0));
       }
 #else

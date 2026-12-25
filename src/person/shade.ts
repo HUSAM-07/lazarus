@@ -24,6 +24,7 @@ import {
 import { withHangarLight } from "../earth/airport/indoor";
 import { withEarthLight } from "../earth/light";
 import { BONE_INDEX, HEAD_AT } from "./rig";
+import { faceAtlas, FACE_GLSL } from "./faceAtlas";
 import { SHADOW_GLSL } from "./shadow";
 
 /**
@@ -225,7 +226,7 @@ vec3 pBump(vec3 n, vec3 vp, float h) {
 // ------------------------------------------------------------------ skin
 export interface Look { skin: Color; blood: number; hair: Color; stubble: number; freckles: number; iris: Color }
 export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
-  const t = sharedTextures(), uniforms: Uniforms = { ...u, pNoise: { value: t.noise }, pScatter: { value: t.scatter }, uSkin: { value: look.skin }, uHair: { value: look.hair }, uTone: { value: new Vector3(look.blood, look.stubble, look.freckles) } };
+  const t = sharedTextures(), uniforms: Uniforms = { ...u, ...faceAtlas(), pNoise: { value: t.noise }, pScatter: { value: t.scatter }, uSkin: { value: look.skin }, uHair: { value: look.hair }, uTone: { value: new Vector3(look.blood, look.stubble, look.freckles) } };
   const m = new MeshStandardMaterial({ roughness: 0.5 });
   return join(m, `skin${earth ? "e" : ""}`, earth, {
     uniforms,
@@ -233,6 +234,7 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
     vBegin: "vA = aA; vB = aB; vO = aO; vRest = position;",
     fPars: /* glsl */ `
       uniform highp sampler3D pNoise;
+      ${FACE_GLSL}
       uniform sampler2D pScatter;
       uniform vec3 uSkin; uniform vec3 uHair; uniform vec3 uTone;
       varying vec4 vA; varying vec4 vB; varying float vO; varying vec3 vRest;
@@ -306,6 +308,15 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       c = mix(c, lipC, lip * 0.82);
       c = mix(c, uSkin * vec3(0.98, 0.77, 0.74), pink);
       c = mix(c, uSkin * vec3(1.12, 1.02, 1.02) + 0.02, nail * 0.75);
+      // Register the original portrait to the sculpt in millimetres. Leave the moving lids and lips to their geometry.
+      if (uFacesReady > 0.5 && isHead > 0.5 && mm.z < HEAD_Z - 18.0 && pPx < 6.0) {
+        vec2 uv = vec2(0.506 - mm.x * 0.00675, 0.273 - hy * 0.00665);
+        float face = smoothstep(18.0, 50.0, HEAD_Z - mm.z) * (1.0 - smoothstep(53.0, 73.0, hx))
+                   * smoothstep(-110.0, -92.0, hy) * (1.0 - smoothstep(31.0, 46.0, hy));
+        float eye = 1.0 - smoothstep(0.72, 1.2, length(vec2((hx - 31.5) / 23.0, hy / 13.0)));
+        float mouth = 1.0 - smoothstep(0.7, 1.18, length(vec2(mm.x / 33.0, (hy + 72.0) / 13.0)));
+        c = mix(c, portrait(1.0, uv), 0.70 * face * (1.0 - max(eye, mouth)) * (1.0 - scalp) * (1.0 - smoothstep(2.0, 6.0, pPx)));
+      }
       diffuseColor.rgb = c;
       // MSAA samples a triangle's edge from outside it: interpolated values may overshoot, and pow() of a negative is NaN.
       pOcc = clamp(vO, 0.0, 1.0); pOcc = mix(pOcc, 0.30 + 0.70 * pOcc, lip); pThin = clamp(vB.y, 0.0, 1.0); pCurve = clamp(vB.z, 0.0, 1.0);`,

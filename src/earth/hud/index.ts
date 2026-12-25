@@ -1,7 +1,6 @@
 import type { PerspectiveCamera, Vector3 } from "three";
 import type { AirTelemetry } from "../flight/types";
 import { FIELD } from "../layout";
-import { drawAreaMap, type AreaMap } from "./areaMap";
 import { createHints } from "./hints";
 import "./airHud.css";
 
@@ -109,7 +108,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       <div class="air-glitch air-g2" style="display:grid;gap:calc(var(--u) * 13)">${gauge("thr", "Thrust")}${gauge("hull", "Hull")}
       <div class="air-states">${state("gear", "Gear")}${state("brake", "Brake")}${state("hover", "Hover")}${state("auto", "Auto")}</div></div>
     </div>
-    <div class="air-map air-group"><span class="air-label">Idlewild Field</span><span class="air-num" data-k="toField"></span><div class="air-you" data-k="you"></div></div>
     <div class="air-land" data-k="land">
       <div class="air-cue air-l" data-k="cueSink"><div class="air-label">Descent</div><div class="air-num"><span data-k="sink"></span><small>m/s</small></div></div>
       <svg viewBox="-58 -58 116 116" fill="none" stroke="#f3f7f9"><circle r="50" stroke-opacity=".55"/><circle r="17" stroke-opacity=".5" stroke-dasharray="2 4"/><path d="M0-57V-44M0 57V44M-57 0H-44M57 0H44" stroke-opacity=".9"/><path d="M-4 0H4M0-4V4" stroke-opacity=".7"/></svg>
@@ -191,7 +189,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     $("ringIn").innerHTML = lineSvg(80 * u, [0, 90, 180, 270].map((a) => `<path transform="rotate(${a})" stroke="#a9d8ff" stroke-width="1.5" d="M${k(5.5)} ${k(-25.4)}A${k(26)} ${k(26)} 0 0 1 ${k(25.4)} ${k(-5.5)}"/>`).join("") + `<circle r="1.4" fill="#a9d8ff"/>`);
     $("nose").innerHTML = lineSvg(60 * u, `<path stroke="#f3f7f9" stroke-opacity=".6" d="M${k(-24)} 0H${k(-9)}L0 ${k(7)}L${k(9)} 0H${k(24)}"/>`);
     $("fpm").innerHTML = lineSvg(60 * u, `<g stroke="#a9d8ff" stroke-width="1.6"><circle r="${k(7)}"/><path d="M${k(-21)} 0H${k(-7)}M${k(7)} 0H${k(21)}M0 ${k(-7)}V${k(-14)}"/></g>`);
-    $("you").innerHTML = `<svg width="${k(16)}" height="${k(16)}" viewBox="-8 -8 16 16" style="left:${k(-8)}px;top:${k(-8)}px"><path d="M0-7 5 6 0 3-5 6Z" fill="#fff"/></svg>`;
     last.clear();
   };
   layout();
@@ -215,16 +212,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     };
   };
   const speedTape = tape("spdStrip"), altTape = tape("altStrip");
-
-  // --- Maps (drawn when the font is in): the country, then the area once you're over it
-  let maps: { near: AreaMap; far: AreaMap } | null = null;
-  void document.fonts.load('400 25px "PP Frama Text"').catch(() => {}).then(() => {
-    maps = { far: drawAreaMap(0, 14000, 190000, false), near: drawAreaMap(1500, 1200, 19000, true) };
-    const box = hud.querySelector(".air-map")!;
-    box.prepend(maps.far.canvas, maps.near.canvas);
-    last.delete("map");
-  });
-  let zoomed = false;
 
   // --- Titles. Web Animations, not CSS: the page's reduced-motion rule cuts CSS animations to nothing,
   // and a title nobody can read is worse than a still one. Reduced motion here = fades only.
@@ -407,19 +394,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     flag(f, "air-near", Math.abs(to) < 9);
   };
 
-  const mapMarker = (x: AirHudExtra) => {
-    if (!maps) return;
-    const n = maps.near, off = Math.max(Math.abs(x.x - n.x), Math.abs(x.z - n.z));
-    if (zoomed ? off > n.span * 0.52 : off < n.span * 0.47) zoomed = !zoomed;
-    if (changed("map", zoomed ? "near" : "far")) {
-      maps.near.canvas.style.opacity = zoomed ? "1" : "0";
-      maps.far.canvas.style.opacity = zoomed ? "0" : "1";
-    }
-    const m = zoomed ? n : maps.far, k = 196 * u;
-    const px = clamp((x.x - m.x) / m.span + 0.5, 0.03, 0.97) * k, pz = clamp((x.z - m.z) / m.span + 0.5, 0.03, 0.97) * k;
-    move("you", `translate3d(${px.toFixed(1)}px,${pz.toFixed(1)}px,0) rotate(${x.heading.toFixed(1)}deg)`);
-  };
-
   const landing = (t: AirTelemetry, x: AirHudExtra) => {
     const near = !t.landed && !t.afloat && t.agl < 160 && (t.gear > 0.4 || t.hover > 0.3);
     flag($("land"), "air-on", near);
@@ -469,7 +443,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     text("mode", auto ? `Autopilot \u00b7 ${auto}` : t.landed ? "Landed" : t.afloat ? "Afloat" : t.assist);
     const far = x.toField < 10000 ? `${(x.toField / 1000).toFixed(1)} km` : `${Math.round(x.toField / 1000)} km`;
     text("fieldText", `Field ${far}`);
-    text("toField", far);
     text("thr", `${Math.round(t.throttle * 100)}`);
     text("hull", `${Math.max(0, Math.round(x.hull))}`);
     flag($("mode"), "air-caution", t.dodge !== 0 || t.assist === "Avoiding");
@@ -526,7 +499,6 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       if (sinceText >= TEXT_EVERY) sinceText = 0;
       symbols(t, x);
       heading(x);
-      mapMarker(x);
       speedTape(Math.max(0, t.airspeed), t.airspeed > 700 ? 100 : t.airspeed > 90 ? 20 : 10);
       // The speed she is holding, on the tape; at its end when that's further off.
       const step = t.airspeed > 700 ? 100 : t.airspeed > 90 ? 20 : 10, off = clamp((t.airspeed - t.set) / step, -3, 3);

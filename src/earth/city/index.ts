@@ -4,7 +4,8 @@ import {
 } from "three";
 import { mulberry32 } from "../../engine/noise";
 import { earthUniforms } from "../light";
-import type { EarthCtx, EarthFrame, EarthModule, HeightField, Solids } from "../types";
+import type { EarthCtx, EarthFrame, EarthModule, HeightField, SolidBox, Solids } from "../types";
+import { BuildingDamage } from "./damage";
 import { createBoats } from "./boats";
 import { BOX_LOD, boxGeometry, roundGeometry } from "./boxes";
 import { Kit, planBuildings, type KitItem, type Part, type Plan } from "./buildings";
@@ -33,6 +34,12 @@ import { planStreets } from "./streets";
  */
 export interface City extends EarthModule {
   readonly solids: Solids;
+  strike(box: SolidBox): boolean;
+  readonly damageRevision: number;
+  roofHeight(id: number): number;
+  advanceDamage(dt: number): void;
+  resetDamage(): void;
+  onPower?: (id: number, on: boolean) => void;
   /** Low-poly stand-ins for everything that stands up (not culled, not LOD-ed), for the shadow bake. */
   shadowCasters(): Object3D[];
   /** The plan, for traffic, tests and maps. Null until built. */
@@ -56,7 +63,7 @@ const KIT_CELL = 380;
 /** How far each kit is drawn (m). Water tanks make the skyline; the rest is for the street. */
 const KIT_RANGE: Record<Kit, number> = { [Kit.Tank]: 2600, [Kit.Escape]: 370, [Kit.Stoop]: 420, [Kit.Awning]: 420, [Kit.Shed]: 700 };
 /** Grounded part: heights in the world. */
-type Placed = Part & { foot: number; canyon: number };
+type Placed = Part & { foot: number; canyon: number; building: number };
 
 interface Chunk {
   x: number;
@@ -79,6 +86,9 @@ interface Chunk {
 export function createCity(): City {
   const object = new Group();
   const solids = new SolidGrid();
+  const damage = new BuildingDamage();
+  const neighbours: SolidBox[] = [];
+  let revision = 0;
   const chunks: Chunk[] = [];
   const sorted: { mesh: Mesh; late: number }[] = [];
   const kits: { x: number; z: number; range: number; mesh: Mesh; tanks: boolean }[] = [];
@@ -150,7 +160,7 @@ export function createCity(): City {
       const k = 1 + (p.taper - 1) * ((i + 0.5) / n), shy = p.round > Math.min(p.hx, p.hz) * 0.6 ? 0.92 : 1;
       for (let j = 0; j < cuts; j++) {
         const v = p.hz * k * ((2 * j + 1) / cuts - 1), u = p.shear * v;
-        solids.add({ x: p.x + u * c + v * s, z: p.z - u * s + v * c, hx: p.hx * k * shy, hz: (p.hz * k * shy) / cuts, angle: p.angle, y0: i ? y0 + ((y1 - y0) * i) / n : y0 - (p.y0 === 0 ? 2 : 0), y1: y0 + ((y1 - y0) * (i + 1)) / n });
+        solids.add({ building: p.building, x: p.x + u * c + v * s, z: p.z - u * s + v * c, hx: p.hx * k * shy, hz: (p.hz * k * shy) / cuts, angle: p.angle, y0: i ? y0 + ((y1 - y0) * i) / n : y0 - (p.y0 === 0 ? 2 : 0), y1: y0 + ((y1 - y0) * (i + 1)) / n });
       }
     }
   };
@@ -165,7 +175,9 @@ export function createCity(): City {
       (cell[o] = p.bay), (cell[o + 1] = p.floor), (cell[o + 2] = p.y0), (cell[o + 3] = p.canyon);
       (tint[o] = p.tint[0]), (tint[o + 1] = p.tint[1]), (tint[o + 2] = p.tint[2]), (tint[o + 3] = p.flags + p.base * 64);
     });
-    return instanced(base, { aPos: pos, aSize: size, aStyle: style, aCell: cell, aTint: tint }, n);
+    const geometry = instanced(base, { aPos: pos, aSize: size, aStyle: style, aCell: cell, aTint: tint }, n);
+    damage.register(geometry, Int32Array.from(list, p => p.building));
+    return geometry;
   };
 
   async function init(ctx: EarthCtx) {
@@ -201,7 +213,7 @@ export function createCity(): City {
       if (i % 100 === 0) await breathe();
       const b = plan.buildings[i], foot = (feet[i] = footing(h, b.plan));
       for (const p of b.parts) {
-        const q: Placed = Object.assign(p, { foot, canyon: b.canyon });
+        const q: Placed = Object.assign(p, { foot, canyon: b.canyon, building: i });
         if (!q.detail) tall.push(q);
         if (q.round > 0) rounds.push(q);
         else file(q.detail ? details : i < town ? mains : houses, q);
@@ -267,9 +279,10 @@ export function createCity(): City {
           tint.set([...k.tint, plan!.buildings[k.building].canyon], m * 4);
           if (kind !== Kit.Stoop) return;
           const c = Math.cos(k.angle), s = Math.sin(k.angle);
-          for (const [d, top] of [[k.sz, 0.55], [k.sz * 0.5, 1.2]]) solids.add({ x: k.x + (s * d) / 2, z: k.z + (c * d) / 2, hx: k.sx / 2, hz: d / 2, angle: k.angle, y0: y - 1, y1: y + top });
+          for (const [d, top] of [[k.sz, 0.55], [k.sz * 0.5, 1.2]]) solids.add({ building: k.building, x: k.x + (s * d) / 2, z: k.z + (c * d) / 2, hx: k.sx / 2, hz: d / 2, angle: k.angle, y0: y - 1, y1: y + top });
         });
         const g = instanced(base, { aPos: pos, aSize: dim, aTint: tint }, n);
+        damage.register(g, Int32Array.from(list, k => k.building));
         g.boundingSphere = sphere(list, 0, kind === Kit.Tank ? 160 : 60, 20);
         const mesh = show(g, kind === Kit.Escape ? lattice : solidKit, "kit", kind === Kit.Escape ? 8 : 1);
         kits.push({ x: (i + 0.5) * size, z: (j + 0.5) * size, range: KIT_RANGE[kind] + size / 2, mesh, tanks: kind === Kit.Tank });
@@ -283,7 +296,21 @@ export function createCity(): City {
     s.solids.forEach((b) => solids.add(b));
     await solids.buildSlowly(breathe);
     await breathe();
-    object.add(createBoats(uPx), createLights(lights, uPx));
+    const beacons = createLights(lights, uPx), glow = beacons.geometry.getAttribute("aGlow");
+    const lamps = new Map<number, number[]>();
+    plan.beacons.forEach((light, i) => {
+      const list = lamps.get(light.building);
+      if (list) list.push(i);
+      else lamps.set(light.building, [i]);
+    });
+    damage.onPower = (id, on) => {
+      for (const i of lamps.get(id) ?? []) {
+        glow.setW(i, on ? lights[i].size : 0);
+        glow.needsUpdate = true;
+      }
+      city.onPower?.(id, on);
+    };
+    object.add(createBoats(uPx), beacons);
     await breathe();
 
     // What the shadow bake draws from above.
@@ -351,7 +378,7 @@ export function createCity(): City {
     }
   }
 
-  return {
+  const city: City = {
     name: "city",
     object,
     get plan() {
@@ -361,6 +388,20 @@ export function createCity(): City {
     update,
     shadowCasters: () => casters,
     solids,
+    get damageRevision() { return revision; },
+    roofHeight(id) {
+      const building = plan!.buildings[id];
+      return (building.parts[0] as Placed).foot + damage.height(id, building.height);
+    },
+    strike(box) {
+      if (box.building === undefined || !plan) return false;
+      const b = plan.buildings[box.building], lot = b.plan;
+      const n = solids.query(lot.x, lot.z, Math.hypot(lot.hx, lot.hz) + 32, neighbours);
+      revision++;
+      return damage.strike(box.building, (b.parts[0] as Placed).foot, b.height, neighbours, n);
+    },
+    advanceDamage: dt => damage.update(dt),
+    resetDamage() { damage.reset(); revision++; },
     dispose() {
       for (const t of trash) t.dispose();
       object.traverse((o) => {
@@ -369,4 +410,5 @@ export function createCity(): City {
       casters = [];
     },
   };
+  return city;
 }

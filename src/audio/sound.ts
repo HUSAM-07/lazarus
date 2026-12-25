@@ -28,6 +28,7 @@ export interface SoundFrame {
   /** Flying, controllable and alive. */
   active: boolean;
   vehicle: "lazarus" | "ranger";
+  listener?: "cockpit" | "station" | "outside";
   throttle: number;
   boosting: boolean;
   /** Lazarus strafe/lift input magnitude (0..1). */
@@ -161,7 +162,8 @@ export class Sound {
     if (p.mode !== f.mode) mix.muffle(!flying);
 
     // Engines.
-    const engineOn = flying && f.hull > 0;
+    const cabin = !f.listener || f.listener === "cockpit";
+    const engineOn = cabin && flying && f.hull > 0;
     this.lazarus!.update(engineOn && f.vehicle === "lazarus", f.throttle, f.boosting && f.active, f.manoeuvre);
     // The Ranger's voice is its RCS: the Lazarus borrows the jets in landing mode, not the engine.
     const ownEngine = f.vehicle === "ranger";
@@ -208,7 +210,7 @@ export class Sound {
     if (flying && f.hull < 30) intensity = Math.max(intensity, 0.85);
     this.score!.target = intensity;
     this.score!.update(f.dt);
-    this.ambience!.update(f.dt, flying, flying ? stress : 0);
+    this.ambience!.update(f.dt, flying, flying && cabin ? stress : 0, f.listener);
     this.dust!.gain.setTargetAtTime(dust * 0.25, t, 0.15);
 
     // Low propellant: a caution chime every 8 s.
@@ -337,6 +339,20 @@ export class Sound {
   // In vacuum nothing reaches you through the air: every sound on the
   // surface is conducted through your boots and suit (low, dull, close), or
   // comes over the radio.
+
+  private hardwareAt = -1;
+  /** Close mechanical sounds in the pressurized station. Continuous travel shares a short contact budget. */
+  hardware(kind: import("../station/interact").ControlKind | "impact", strength: number) {
+    const m = this.mix;
+    if (!m || this.t < this.hardwareAt) return;
+    const t = this.t;
+    const slides = kind === "drawer" || kind === "door" || kind === "lever";
+    this.hardwareAt = t + (slides ? .14 : .055);
+    const heavy = slides || kind === "latch" || kind === "breaker" || kind === "impact";
+    thump(m.ctx, m.sfx, t, heavy ? 225 : 810, heavy ? 72 : 340, heavy ? .10 : .027, strength * (heavy ? .15 : .055));
+    burst(m.ctx, m.sfx, t, { color: "pink", freq: slides ? 850 : 2450, freqEnd: slides ? 430 : 1200,
+      peak: strength * (slides ? .11 : .08), attack: slides ? .02 : .002, decay: slides ? .15 : .032 });
+  }
 
   /** A boot landing: felt through the suit more than heard. */
   footstep(strength: number) {

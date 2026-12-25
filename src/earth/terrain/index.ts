@@ -79,6 +79,7 @@ export function createTerrain(): Terrain {
       return { ...this.heightUniforms, tInnerSlope: { value: maps().innerSlope.texture }, tInnerMask: { value: maps().innerMask.texture }, tDetail: { value: detail?.target.texture ?? null }, tGrain: { value: detail?.noise.texture ?? null }, tPark: { value: parkTexture } };
     },
     heightAt: (x, z) => (ready ? field.height(x, z) : planHeight(x, z)),
+    dryRadius: (x, z) => patches?.dryRadius(x, z) ?? 0,
     normalAt: (x, z, out: Vector3) => (ready ? field.normal(x, z, out) : out.set(0, 1, 0)),
     forestAt: (x, z) => (ready ? field.forestAt(x, z) : 0),
     async init(ctx: EarthCtx) {

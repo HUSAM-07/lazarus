@@ -7,6 +7,7 @@ import { Ground } from "./ground";
 import { createLandmarks } from "./landmarks";
 import { createLight } from "./light";
 import { createNature } from "./nature";
+import { TimesSquare } from "./square";
 import { SolidHub } from "./solids";
 import { createStreet } from "./street";
 import { createTerrain } from "./terrain";
@@ -24,11 +25,12 @@ export class EarthWorld {
   readonly city = createCity();
   readonly light = createLight();
   readonly clouds = createClouds();
-  readonly water = createWater();
+  readonly water = createWater(this.city);
   readonly nature = createNature();
   readonly landmarks = createLandmarks();
   readonly airport = createAirport();
-  readonly street = createStreet(this.city);
+  readonly square = new TimesSquare();
+  readonly street = createStreet(this.city, () => !this.skip.has("square"));
   /** Everything you can hit or stand on. */
   readonly solids = new SolidHub();
   readonly ground = new Ground(this.terrain, this.solids);
@@ -39,7 +41,7 @@ export class EarthWorld {
   hurry = false;
   /** Build time per module (ms), and its longest unbroken slice: hitches show up here. */
   readonly timings: Record<string, { total: number; longest: number }> = {};
-  private modules: EarthModule[] = [this.light, this.terrain, this.city, this.landmarks, this.airport, this.street, this.water, this.nature, this.clouds];
+  private modules: EarthModule[] = [this.light, this.terrain, this.city, this.landmarks, this.airport, this.square, this.street, this.water, this.nature, this.clouds];
 
   constructor(
     private renderer: WebGLRenderer,

@@ -117,7 +117,7 @@
 .air-rows > div { position: relative; height: calc(var(--u) * 16); contain: strict; }
 .air-rows .air-label { position: absolute; left: 0; top: calc(var(--u) * 4); font-size: calc(var(--u) * 9.5); }
 .air-speed .air-rows .air-label, .air-alt .air-rows .air-label { right: auto; left: 0; }
-.air-rows .air-num, .air-gauge .air-num, .air-map .air-num { font-weight: 400; font-size: calc(var(--u) * 15); letter-spacing: 0.01em; }
+.air-rows .air-num, .air-gauge .air-num { font-weight: 400; font-size: calc(var(--u) * 15); letter-spacing: 0.01em; }
 .air-rows .air-num { position: absolute; right: 0; top: calc(var(--u) * 0.5); }
 .air-vs { position: absolute; left: calc(var(--u) * 64); top: 50%; width: calc(var(--u) * 2); height: calc(var(--u) * 100); transform-origin: 50% 0; background: var(--air-ice); box-shadow: 0 0 calc(var(--u) * 3) rgba(5, 12, 22, 0.6); will-change: transform; }
 .air-set { position: absolute; left: 0; top: 50%; width: 0; height: 0; opacity: 0; will-change: transform; transition: opacity 0.3s; }
@@ -145,12 +145,6 @@
 .air-state .air-bar i { background: var(--air-ice); }
 
 /* ------------------------------------------------------------------ map, bottom right */
-.air-map { position: absolute; right: calc(var(--u) * 26); bottom: calc(var(--u) * 26); width: calc(var(--u) * 196); height: calc(var(--u) * 222); contain: layout style; }
-.air-map canvas { position: absolute; left: 0; bottom: 0; width: calc(var(--u) * 196); height: calc(var(--u) * 196); transition: opacity 0.5s var(--air-ease); }
-.air-map .air-label { position: absolute; top: 0; left: 0; }
-.air-map .air-num { position: absolute; top: calc(var(--u) * -3); right: 0; }
-.air-you { position: absolute; left: 0; top: calc(var(--u) * 26); width: 0; height: 0; will-change: transform; }
-.air-you svg { position: absolute; overflow: visible; filter: drop-shadow(0 0 2px rgba(5, 12, 22, 0.9)); }
 
 /* ------------------------------------------------------------------ landing cue, bottom centre: the numbers stand clear of the hull */
 .air-land { position: absolute; left: 50%; bottom: calc(var(--u) * 26); width: calc(var(--u) * 810); height: calc(var(--u) * 116); margin-left: calc(var(--u) * -405); opacity: 0; transition: opacity 0.3s var(--air-ease); contain: layout style; }
@@ -206,7 +200,7 @@
 .air-loss .air-sub { letter-spacing: 0.42em; margin-right: -0.42em; font-size: calc(var(--u) * 15); }
 .air-loss .air-num { font-size: calc(var(--u) * 26); margin-top: calc(var(--u) * 8); color: var(--air-ice); letter-spacing: 0.04em; }
 .air-hud.air-black:not(.air-titled) .air-loss { opacity: 1; }
-.air-hud.air-black .air-attitude, .air-hud.air-black .air-bankbox, .air-hud.air-black .air-mark, .air-hud.air-black .air-map { opacity: 0.12; }
+.air-hud.air-black .air-attitude, .air-hud.air-black .air-bankbox, .air-hud.air-black .air-mark { opacity: 0.12; }
 .air-hud.air-black .air-glitch { animation: air-tear 0.9s steps(1) infinite; }
 .air-hud.air-black .air-glitch.air-g2 { animation-duration: 1.3s; animation-delay: -0.4s; }
 .air-hud.air-black .air-glitch.air-g3 { animation-duration: 0.7s; animation-delay: -0.2s; }
@@ -226,7 +220,7 @@
 
 /* ------------------------------------------------------------------ on the flight deck
    The panel in front of you shows systems, map and landing data: keep to what belongs on the glass. */
-#hud.cockpit :is(.air-ground, [data-k="padText"], .air-sys, .air-map, .air-land, .air-tape, .air-rows, .air-vs, .air-tick) { display: none; }
+#hud.cockpit :is(.air-ground, [data-k="padText"], .air-sys, .air-land, .air-tape, .air-rows, .air-vs, .air-tick) { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .air-hud.air-black .air-glitch { animation: none !important; opacity: 0.35; }

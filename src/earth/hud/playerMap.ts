@@ -1,0 +1,105 @@
+import { save } from "../../game/save";
+import type { Car } from "../car";
+import { FIELD, type P2 } from "../layout";
+import { drawAreaMap, type AreaMap } from "./areaMap";
+
+const size = 176;
+const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
+const letters = ["C", "P", "L", "F"];
+type View = "walking" | "driving" | "flight";
+const available = (id: number, view: View) => id === 1 ? view !== "driving" : id === 2 ? view !== "flight" : id === 3 ? view === "flight" : true;
+
+export class PlayerMap {
+  private root = document.createElement("aside");
+  private canvas = document.createElement("canvas");
+  private label = document.createElement("span");
+  private local = document.createElement("canvas");
+  private regional?: AreaMap;
+  private approach?: AreaMap;
+  private tx = Infinity;
+  private tz = Infinity;
+  private span = 0;
+  private since = 1;
+  private target = 0;
+
+  constructor(host: HTMLElement) {
+    this.root.className = "player-map";
+    this.root.hidden = true;
+    this.root.setAttribute("aria-label", "Earth navigation");
+    this.canvas.width = this.canvas.height = size * 2;
+    this.local.width = this.local.height = 512;
+    const key = document.createElement("kbd");
+    key.textContent = "U";
+    key.title = "Next destination";
+    this.root.append(this.canvas, this.label, key);
+    host.append(this.root);
+  }
+
+  next(view: View) {
+    do { this.target = (this.target + 1) % destinations.length; }
+    while (!available(this.target, view));
+    this.since = 1;
+  }
+
+  hide() { this.root.hidden = true; this.since = 1; }
+
+  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean) {
+    if (!save.settings.earthMap) { this.hide(); return; }
+    this.root.hidden = false;
+
+    if ((this.since += dt) < 0.12) return;
+    this.since = 0;
+    this.root.style.opacity = String(save.settings.mapOpacity);
+    if (!available(this.target, view)) this.target = 0;
+    const places = [cafe, car.position, ship, FIELD.pad], goal = places[this.target];
+    const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
+    const name = this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : destinations[this.target];
+    this.label.textContent = name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
+    const g = this.canvas.getContext("2d")!;
+    g.setTransform(2, 0, 0, 2, 0, 0);
+    g.clearRect(0, 0, size, size);
+    let cx = p.x, cz = p.z, metres = view === "walking" ? 260 : view === "driving" ? 850 : 1600;
+    if (view === "flight" && (altitude > 240 || Math.hypot(p.x - 1500, p.z - 1200) > 9500)) {
+      const overview = Math.max(Math.abs(p.x - 1500), Math.abs(p.z - 1200)) > 8900;
+      const m = overview ? (this.approach ??= drawAreaMap(0, 14000, 190000, false)) : (this.regional ??= drawAreaMap(1500, 1200, 19000, true));
+      cx = m.x; cz = m.z; metres = m.span;
+      g.drawImage(m.canvas, 0, 0, size, size);
+    } else {
+      const tileSpan = metres * 2;
+      if (tileSpan !== this.span || Math.max(Math.abs(p.x - this.tx), Math.abs(p.z - this.tz)) > metres * 0.48) {
+        this.tx = p.x; this.tz = p.z; this.span = tileSpan;
+        car.roads.paint(this.local.getContext("2d")!, this.tx, this.tz, tileSpan);
+      }
+      const k = this.local.width / tileSpan;
+      g.drawImage(this.local, (p.x - this.tx + metres / 2) * k, (p.z - this.tz + metres / 2) * k, metres * k, metres * k, 0, 0, size, size);
+    }
+    const scale = size / metres, mid = size / 2;
+    const x = (at: P2) => mid + (at.x - cx) * scale, y = (at: P2) => mid + (at.z - cz) * scale;
+    if (view === "driving" && this.target === 0 && car.route.length >= 4) {
+      g.strokeStyle = "#90caff"; g.lineWidth = 2.7; g.lineJoin = "round";
+      g.beginPath(); g.moveTo(x(p), y(p));
+      for (let i = 2; i < car.route.length; i += 2) g.lineTo(mid + (car.route[i] - cx) * scale, mid + (car.route[i+1] - cz) * scale);
+      g.stroke();
+    }
+    g.font = "bold 10px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (let n = 1; n <= places.length; n++) {
+      const i = (this.target + n) % places.length;
+      if (!available(i, view)) continue;
+      let dx = x(places[i]) - mid, dy = y(places[i]) - mid;
+      const rim = (mid - 9) / Math.max(1, Math.abs(dx), Math.abs(dy));
+      if (rim < 1 && i !== this.target) continue;
+      dx *= Math.min(1, rim); dy *= Math.min(1, rim);
+      const mx = mid + dx, my = mid + dy;
+      g.fillStyle = i === this.target ? "#f0bb73" : "#b5cacc";
+      g.beginPath(); g.arc(mx, my, 7, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#14242b"; g.fillText(i === 0 && !cafeOpen ? "T" : letters[i], mx, my + .3);
+    }
+    g.save();
+    g.translate(Math.min(size-5, Math.max(5, x(p))), Math.min(size-5, Math.max(5, y(p))));
+    g.rotate(heading);
+    g.beginPath(); g.moveTo(0,-6); g.lineTo(4.4,4.4); g.lineTo(0,2.2); g.lineTo(-4.4,4.4); g.closePath();
+    g.strokeStyle = "#152a31"; g.lineWidth = 2.4; g.stroke(); g.fillStyle = "#fff"; g.fill();
+    g.restore();
+    g.fillStyle = "#132329"; g.fillRect(4,4,16,15); g.fillStyle = "#fff"; g.fillText("N",12,11);
+  }
+}

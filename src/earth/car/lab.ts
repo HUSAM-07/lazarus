@@ -23,7 +23,7 @@ renderer.setPixelRatio(Number(q.get("ratio") ?? 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = SRGBColorSpace;
 renderer.toneMapping = NoToneMapping;
-const camera = new PerspectiveCamera(50, innerWidth / innerHeight, 0.4, 400000), all = ["light", "terrain", "city", "landmarks", "airport", "street", "water", "nature", "clouds"], only = (q.get("only") ?? "light,terrain,airport").split(",");
+const camera = new PerspectiveCamera(50, innerWidth / innerHeight, 0.4, 400000), all = ["light", "terrain", "city", "landmarks", "airport", "square", "street", "water", "nature", "clouds"], only = (q.get("only") ?? "light,terrain,airport").split(",");
 const quality = q.get("q") === "low" ? "low" : "high", world = new EarthWorld(renderer, camera, quality, new Set(all.filter((n) => !only.includes(n))));
 const composer = createPostFX(renderer, world.scene, camera, new Mesh(new SphereGeometry(1), new MeshBasicMaterial()));
 composer.setGrade("earth");

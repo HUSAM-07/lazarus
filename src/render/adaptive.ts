@@ -13,8 +13,7 @@
  * two bad seconds in a row, steps back up only after several clean seconds,
  * and if a step up is immediately undone it waits twice as long next time.
  *
- * Space only: the Earth always draws at the ceiling, by choice, even when that
- * costs frames (main.ts doesn't feed it samples there).
+ * Earth uses the ceiling by default. Players can enable the same controller there in Settings.
  */
 export class AdaptiveResolution {
   ratio: number;
@@ -39,9 +38,10 @@ export class AdaptiveResolution {
   }
 
   /** A new ceiling (window resized, quality changed): start from it again. */
-  setMax(max: number) {
+  setMax(max: number, min = Math.max(1, max * .7), slowMs = 22) {
     this.max = max;
-    this.min = Math.max(1, max * 0.7);
+    this.min = Math.min(max, min);
+    this.slowMs = slowMs;
     this.badWindows = this.goodWindows = 0;
     this.upgradeWait = 4;
     this.sinceUpgrade = Infinity;

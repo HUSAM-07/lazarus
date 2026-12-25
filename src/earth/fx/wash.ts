@@ -16,6 +16,7 @@ const DUST: PuffSpec = { life: 2.2, size0: 4, size1: 26, alpha: 0.2, drag: 1.5, 
 const SPRAY: PuffSpec = { life: 1.1, size0: 2, size1: 11, alpha: 0.34, drag: 1.9, shade: 0.98 };
 const SMOKE: PuffSpec = { life: 1.6, size0: 3, size1: 16, alpha: 0.075, drag: 1.3, shade: 0.9 };
 const TYRE: PuffSpec = { life: 1.5, size0: 1.1, size1: 9, alpha: 0.42, drag: 2.2, shade: 0.93 };
+const SMALL_SPLASH: PuffSpec = { life: .85, size0: .34, size1: 2.2, alpha: .68, drag: 2.6, shade: .98 };
 const CROWN: PuffSpec = { life: 2.0, size0: 1.3, size1: 10, alpha: 0.42, drag: 0.7, shade: 0.98 };
 /** Dry late-summer soil (linear). */
 const SOIL = new Color(0.62, 0.48, 0.34), WHITE = new Color(1, 1, 1);
@@ -129,6 +130,12 @@ export function createWash() {
         // Smoke is dragged along by the wheel at first, then left behind.
         const k = rnd(0.12, 0.6), a = rnd(0, 6.283), o = rnd(1, 4 + sink * 1.5);
         b.spawn(p.x + rnd(-0.6, 0.6), p.y + rnd(1, 2.2), p.z + rnd(-0.6, 0.6), v.x * k + Math.cos(a) * o, rnd(1.6, 4.5), v.z * k + Math.sin(a) * o, spec);
+      }
+    },
+    waterImpact(at: Vector3) {
+      for (let i = 0; i < 7; i++) {
+        const a = (i + Math.random()) * Math.PI * 2 / 7;
+        white.spawn(at.x, at.y + .18, at.z, Math.cos(a) * 2.1, rnd(2.2, 5.8), Math.sin(a) * 2.1, SMALL_SPLASH);
       }
     },
     splash(at: Vector3, v: Vector3, sink: number) {

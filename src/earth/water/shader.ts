@@ -101,6 +101,10 @@ uniform float uTime;
 uniform sampler2D uTile0;
 uniform sampler2D uTile1;
 uniform sampler2D uTile2;
+uniform vec4 uWakes[4];
+uniform bool uWakeActive;
+uniform bool uSkylineOn;
+uniform sampler2D uSkyline;
 uniform vec4 uTurn[3]; // cos, sin, 1 / size, variance carried
 uniform sampler2D uNoise;
 uniform vec2 uWind;
@@ -183,6 +187,23 @@ void main() {
     crest += 0.6 * ripple(uTile1, uTurn[1], vWp.xz, wind * calm, slope, variance);
     ripple(uTile2, uTurn[2], vWp.xz, (0.35 + 0.65 * wind) * calm, slope, variance);
   #endif
+  // Each stroke launches a short train of ripples. Its slope distorts the
+  // reflected sky and shoreline through the same normal as the wind waves.
+  float paddleFoam = 0.0;
+  if (uWakeActive && flatDist < 18.0) {
+    for (int i = 0; i < 4; i++) {
+      float age = uTime - uWakes[i].z;
+      if (age < 0.0 || age >= 2.6) continue;
+      vec2 offset = vWp.xz - uWakes[i].xy;
+      float radius = length(offset);
+      float crestDist = radius - (0.12 + 1.12 * age);
+      float envelope = max(0.0, 1.0 - abs(crestDist) / (0.34 + 0.13 * age));
+      slope += offset / max(radius, 0.05) * cos(crestDist * 23.0) * envelope * envelope
+        * (1.0 - age / 2.6) * uWakes[i].w * 0.31;
+      float bubbles = max(0.0, 1.0 - radius / (0.15 + 0.40 * age)) * max(0.0, 1.0 - age / 1.35);
+      paddleFoam = max(paddleFoam, bubbles * uWakes[i].w);
+    }
+  }
   // Capillaries too small for any tile, and never a perfect mirror.
   variance += 0.0009 + 0.004 * wind * wind;
   float sigma = sqrt(variance);
@@ -223,6 +244,12 @@ void main() {
     }
   }
   #endif
+
+  if (uSkylineOn && flatDist < 280.0 && r.y < 0.72) {
+    vec4 city = textureLod(uSkyline, vec2(atan(r.z, r.x) / 6.2831853 + 0.0009766, 0.5), 0.0);
+    float cover = smoothstep(-0.008, 0.012, city.a - r.y) * (1.0 - smoothstep(110.0, 280.0, flatDist));
+    mirror = mix(mirror, city.rgb * (eSkyColor * 0.42 + eSunColor * 0.14), cover);
+  }
 
   // A lake among trees shows you the trees: walk the reflected ray over the park's own map of them.
   #ifdef LAKE
@@ -316,6 +343,10 @@ void main() {
   #ifdef LAKE
     foam = 0.0;
   #endif
+  if (paddleFoam > 0.0) {
+    float bubbles = textureGrad(uNoise, vWp.xz / 1.3 + slope * 0.07, px / 1.3, py / 1.3).b;
+    foam = max(foam, paddleFoam * smoothstep(.43, .76, bubbles));
+  }
   foam = clamp(foam, 0.0, 1.0);
 
   // A film of water has no mirror of its own: the edge melts into wet sand.

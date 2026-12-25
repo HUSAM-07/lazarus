@@ -1,10 +1,12 @@
-import type { Object3D, PerspectiveCamera, Scene, Texture, Vector3, WebGLRenderer } from "three";
+import type { Object3D, PerspectiveCamera, Scene, Texture, Vector3, Vector4, WebGLRenderer } from "three";
 import type { Pass } from "postprocessing";
 
 /** The ground's shape. Implemented by `terrain/`; everything else only reads it. */
 export interface HeightField {
   /** Ground height (m) at a point: the same surface the mesh shows. Below 0 = sea bed. Cheap: thousands of calls a frame. */
   heightAt(x: number, z: number): number;
+  /** Conservative radius with no sea-level water; absent for analytic test worlds. */
+  dryRadius?(x: number, z: number): number;
   /** Unit ground normal. */
   normalAt(x: number, z: number, out: Vector3): Vector3;
   /** 0..1: how densely wooded this spot is (0 in the city, on rock, snow, sand, water). */
@@ -17,6 +19,12 @@ export interface HeightField {
 
 /** An upright box you can hit or land on: centre (x, z), half-sizes in its own frame, turned `angle` rad about +y. */
 export interface SolidBox {
+  /** Stable scatter instance for a kerbside vehicle. */
+  parkedCar?: number;
+  /** Index of a breakable fixture in the street batch. */
+  streetProp?: number;
+  /** Owner of an instanced city structure, if present. */
+  building?: number;
   x: number;
   z: number;
   hx: number;
@@ -61,6 +69,10 @@ export interface EarthCtx {
 
 /** What modules may read each frame. Don't keep references to it. */
 export interface EarthFrame {
+  /** Height of the surface beneath a swimmer or floating ship. */
+  waterline?: number;
+  /** Up to four recent swimmer disturbances: x, z, emission time, strength. */
+  waterWakes?: readonly Vector4[];
   time: number;
   dt: number;
   camera: PerspectiveCamera;

@@ -432,3 +432,13 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 #hud:is(.on-earth, .station) :is(.hud-objective, .hud-timer) { color: var(--ink); text-shadow: 0 0 2px rgba(5, 12, 22, 0.9), 0 0 6px rgba(5, 12, 22, 0.7), 0 0 18px rgba(5, 12, 22, 0.6); }
 #hud:is(.on-earth, .station) :is(.hud-code, .hud-timer .label) { color: #d3eaff; }
 #hud:is(.on-earth, .station) .hud-keys { color: var(--ink); text-shadow: 0 0 6px rgba(6, 12, 24, 0.75), 0 1px 2px rgba(6, 12, 24, 0.7); }
+
+.player-map { position: absolute; top: clamp(82px, 10.5vh, 110px); right: clamp(12px, 2vw, 32px); width: clamp(114px, 12vw, 176px); margin: 0; pointer-events: none; color: #f3f7f9; background: #0e202add; border: 1px solid #aac9d455; border-radius: 5px; overflow: hidden; }
+.player-map canvas { display: block; width: 100%; height: auto; }
+.player-map span { display: block; padding: 5px 21px 5px 7px; border-top: 1px solid #96bac53d; font: 500 clamp(10px, .88vw, 13px)/1.2 system-ui, sans-serif; text-align: left; }
+#hud:not(.on-earth) .player-map, .player-map[hidden] { display: none; }
+
+.player-map kbd { position: absolute; right: 5px; bottom: 4px; color: #c1d1d5; font: 10px/1.4 system-ui, sans-serif; }
+
+.street-dialogue { position: absolute; bottom: 23%; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(85vw, 48ch); padding: .55em .9em; border-radius: 4px; background: rgba(9,18,24,.78); color: #faf9f3; font: 500 clamp(14px, 1.25vw, 20px)/1.45 system-ui, sans-serif; text-align: center; }
+.street-dialogue strong { color: #efc58d; font-weight: 650; margin-right: .6em; }

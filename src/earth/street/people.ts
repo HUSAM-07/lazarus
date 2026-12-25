@@ -1,7 +1,8 @@
 import type { Use } from "../city/buildings";
 import { downtown, HALF, Road, type Streets } from "../city/streets";
 import { mulberry32 } from "../../engine/noise";
-import { LANDMARKS, toGrid } from "../layout";
+import { PLAZAS } from "../square/plan";
+import { fromGrid, GRID, GRID_ANGLE, LANDMARKS, toGrid } from "../layout";
 import type { HeightField } from "../types";
 import { body, peopleMaterial, PERSON, STRIDE } from "./body";
 import { ZEBRA } from "./lanes";
@@ -65,11 +66,20 @@ export class People {
   private cars: NearCar[] = [];
   private first = true;
   private frame = 0;
+  crowdLevel = 0;
+  stallOpen?: (index: number) => boolean;
+  footfall?: (x: number, z: number, distance: number) => void;
   private lastX = 1e9;
   private lastZ = 1e9;
+  private plazaTime = 0;
+  private readonly stalls: { x: number; y: number; z: number }[];
   obstacle: Obstacle | null = null;
 
-  constructor(private plan: Streets & { use?: Use[] }, private pave: Pavement, private signals: Signals, private traffic: Traffic, private h: HeightField, low: boolean) {
+  constructor(private plan: Streets & { use?: Use[] }, private pave: Pavement, private signals: Signals, private traffic: Traffic, private h: HeightField, low: boolean, hasPlazas: boolean) {
+    this.stalls = hasPlazas ? PLAZAS.map(p => {
+      const centre = fromGrid(p.s, p.e + 0.7);
+      return { ...centre, y: h.heightAt(centre.x, centre.z) + 0.20 };
+    }) : [];
     const n = (this.n = low ? 480 : 1200), f = () => new Float32Array(n);
     (this.x = f()), (this.y = f()), (this.z = f()), (this.yaw = f()), (this.v = f()), (this.pace = f()), (this.phase = f()), (this.seed = f()), (this.hands = f()), (this.off = f()), (this.until = f()), (this.tx = f()), (this.tz = f());
     (this.way = new Int8Array(n)), (this.side = new Int32Array(n)), (this.mode = new Uint8Array(n)), (this.zebra = new Int32Array(n)), (this.slot = new Int32Array(n)), (this.tside = new Int32Array(n));
@@ -220,6 +230,13 @@ export class People {
 
   /** `sees`: would this spot be on screen? */
   update(t: number, dt: number, eye: { x: number; y: number; z: number }, agl: number, sees: (x: number, z: number) => boolean) {
+    this.plazaTime = t;
+    this.crowdLevel = 0;
+    for (const stall of this.stalls) {
+      const d = Math.hypot(eye.x - stall.x, eye.y - stall.y, eye.z - stall.z);
+      this.crowdLevel += .6 * Math.max(0, 1 - d / 55);
+    }
+    if (agl >= 260 && this.live === 0) return;
     const R = 210, { rand, mode, x, z } = this;
     // Set down somewhere else: the streets there are already full.
     if ((eye.x - this.lastX) ** 2 + (eye.z - this.lastZ) ** 2 > 90 * 90) {
@@ -247,11 +264,22 @@ export class People {
         this.leave(i);
         continue;
       }
-      if (d2 < 40 * 40) this.close.push(i);
+      if (d2 < 40 * 40) {
+        this.close.push(i);
+        const ear2 = d2 + (eye.y - this.y[i] - 1.5) ** 2;
+        this.crowdLevel += .12 * Math.max(0, 1 - ear2 / 1600);
+      }
       // Beyond 25 m every other frame will do, beyond 60 every fourth.
       const every = d2 > 60 * 60 ? 4 : d2 > 25 * 25 ? 2 : 1;
       if ((i + this.frame) % every !== 0) continue;
+      // The rig uses sin(phase) at the hip: heel strikes alternate at the two stride extremes.
+      const canHear = d2 < 110 && this.footfall;
+      const onLeft = canHear && Math.cos(this.phase[i]) >= 0;
       this.step(i, t, Math.min(0.15, dt * every), rand);
+      if (canHear && (Math.cos(this.phase[i]) >= 0) !== onLeft) {
+        const d = Math.hypot(dx, eye.y - this.y[i] - 1, dz);
+        if (d < 10) canHear(x[i], z[i], d);
+      }
     }
     if (tries < 24000 - 1 || agl < 260) this.first = false;
     this.mingle(dt);
@@ -390,7 +418,37 @@ export class People {
 
   gather(cam: { x: number; y: number; z: number }, fx: number, fy: number, fz: number, cos: number, k: number) {
     const { x, y, z, crowds } = this;
-    for (let i = 0; i < this.n; i++) {
+    // Reserve the few persistent people first so a busy crossing cannot evict them.
+    for (let i = 0; i < this.stalls.length; i++) {
+      const stall = this.stalls[i], dx = cam.x - stall.x, dz = cam.z - stall.z;
+      if (dx * dx + dz * dz > 150 ** 2 || Math.abs(cam.y - stall.y) > 130) continue;
+      const put = (x: number, z: number, yaw: number, phase: number, walk: number, seed: number, hands: number) => {
+        const dx = x - cam.x, dz = z - cam.z, dy = stall.y + 1 - cam.y, d = Math.hypot(dx, dz, dy);
+        if (d > 130 || dx * fx + dz * fz + dy * fy < d * cos - 2) return;
+        const crowd = crowds[d * k < LOD[0] ? 0 : d * k < LOD[1] ? 1 : 2], o = crowd.next();
+        if (o < 0) return;
+        const a = crowd.data;
+        a[o] = x; a[o + 1] = this.h.heightAt(x, z) + .20; a[o + 2] = z; a[o + 3] = yaw;
+        a[o + 4] = phase; a[o + 5] = walk; a[o + 6] = seed; a[o + 7] = hands;
+      };
+      const forward = Math.PI + GRID_ANGLE, t = this.plazaTime;
+      const facing = dx * dx + dz * dz < 12 ? Math.atan2(-dz, dx) : forward + .12 * Math.sin(t * .64 + i);
+      const open = this.stallOpen?.(i) ?? true;
+      if (open) put(stall.x, stall.z, facing, t, 0, .254 + i * .213, i === 1 ? 3 : 2);
+      // A reader and a visitor waiting beside the window, leaving its centre open.
+      for (let side = -1; open && side <= 1; side += 2) {
+        const atX = -2.2 * GRID.cos + side * 2.2 * GRID.sin, atZ = -2.2 * GRID.sin - side * 2.2 * GRID.cos;
+        put(stall.x + atX, stall.z + atZ, Math.atan2(atZ, -atX), 0, 0, .13 + i * .20 + side * .045, side > 0 ? 1 : 2);
+      }
+      // Walk the open edge of the plaza, pausing at each end to turn.
+      const span = PLAZAS[i].length * .63, cycle = span + 2;
+      const tick = (t * 1.18 + i * 9) % (cycle * 2), back = tick >= cycle, leg = tick % cycle;
+      const along = (back ? -1 : 1) * (Math.min(leg, span) - span * .5), across = -PLAZAS[i].width / 2 + .1;
+      const yaw = GRID_ANGLE + Math.PI / 2 + (back ? Math.PI : 0) + Math.PI * Math.min(1, Math.max(0, leg - span) / 2);
+      put(stall.x + along * GRID.sin + across * GRID.cos, stall.z - along * GRID.cos + across * GRID.sin,
+        yaw, Math.min(leg, span) * 2 * Math.PI / STRIDE, leg < span ? 1 : 0, .86 - i * .11, 0);
+    }
+    for (let i = 0; this.live > 0 && i < this.n; i++) {
       if (this.mode[i] === Mode.Away) continue;
       const dx = x[i] - cam.x, dy = y[i] + 0.9 - cam.y, dz = z[i] - cam.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz), q = d * k;
       if (q > LOD[2] || (d > 3 && dx * fx + dy * fy + dz * fz < d * cos - 1.2)) continue;

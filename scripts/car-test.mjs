@@ -1,26 +1,32 @@
 // Headless tests of the car: node scripts/car-test.mjs [filter] [--trace]
 // Bundles src/earth/car's physics with the rolldown that ships inside vite, and drives it on plain test ground.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 
-const root = new URL("..", import.meta.url).pathname, ENTRY = "\0car-entry";
+const root = fileURLToPath(new URL("..", import.meta.url)), ENTRY = "\0car-entry";
+const source = (file) => JSON.stringify(join(root, file));
 const bundle = await rolldown({
   input: ENTRY,
   logLevel: "silent",
   plugins: [{
     name: "entry",
     resolveId: (id) => (id === ENTRY ? id : null),
-    load: (id) => id === ENTRY ? `export { CarBody, STEP } from "${root}src/earth/car/physics.ts";
-      export { SPEC, SEAT } from "${root}src/earth/car/spec.ts";
-      export { Roads, TIMES_SQUARE } from "${root}src/earth/car/roads.ts";
-      export { roomFor } from "${root}src/earth/car/room.ts";
-      export { Ground } from "${root}src/earth/ground.ts";
-      export * as layout from "${root}src/earth/layout.ts";
-      export { Vector3, Quaternion } from "${root}node_modules/three/build/three.module.js";` : null,
+    load: (id) => id === ENTRY ? `export { CarBody, STEP } from ${source("src/earth/car/physics.ts")};
+      export { Scatter } from ${source("src/earth/street/scatter.ts")};
+      export { Traffic } from ${source("src/earth/street/traffic.ts")};
+      export { boxFraction, crashDamage } from ${source("src/earth/car/damage.ts")};
+      export { SPEC, SEAT } from ${source("src/earth/car/spec.ts")};
+      export { Roads, TIMES_SQUARE } from ${source("src/earth/car/roads.ts")};
+      export { roomFor } from ${source("src/earth/car/room.ts")};
+      export { Ground } from ${source("src/earth/ground.ts")};
+      export * as layout from ${source("src/earth/layout.ts")};
+      export { Vector3, Quaternion } from ${source("node_modules/three/build/three.module.js")};` : null,
   }],
 });
 const { output } = await bundle.generate({ format: "esm" });
-const { CarBody, SPEC, SEAT, Roads, TIMES_SQUARE, roomFor, Ground, layout, Vector3 } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
+const { CarBody, Traffic, Scatter, boxFraction, crashDamage, SPEC, SEAT, Roads, TIMES_SQUARE, roomFor, Ground, layout, Vector3 } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
 const { BRIDGES, bridgeDeck, HIGHWAY, GATE_ROAD, CAR_BAY, fromGrid } = layout;
 
 const args = process.argv.slice(2), TRACE = args.includes("--trace"), only = args.find((a) => !a.startsWith("--"));
@@ -155,8 +161,16 @@ test("wall head-on at 200 km/h", (check) => {
   let far = 0;
   const car = drive(world({ boxes: [wall] }), 24, () => ({ go: 1 }), { fps: 20, each: (t, c) => { far = Math.min(far, c.position.z); } });
   check("nose never past it (m)", -900 - (far + SPEC.nose), -3, 0.02);
+  check("wrecked", car.damage, 1, 1);
+  check("crumpled nose", car.dents[0], 0.95, 1);
+  check("drive disabled", car.rpm, 0, 0);
   check("met at (km/h)", Math.max(...car.log.bumps) * KMH, 180, 252);
   check("upright", upOf(car), 0.95, 1);
+  car.place(X0, Z0, 11, 0, -1);
+  check("repaired", car.damage + car.dents[0], 0, 0);
+  car.controls.go = 1;
+  for (let i = 0; i < 60; i++) car.update(1 / 60);
+  check("driving again (m/s)", car.forward, 2, 20);
 });
 test("scraping along a wall", (check) => {
   // Into it at a shallow angle, and hold the wheel into it.
@@ -170,20 +184,82 @@ test("scraping along a wall", (check) => {
   check("comes free (m)", from - car.position.x, 2, 400);
 });
 test("a wall at an angle, all angles", (check) => {
-  let worst = Infinity, stuck = Infinity;
+  let worst = Infinity, stuck = Infinity, survivors = 0;
   for (let a = 0; a < 3.14; a += 0.2) {
     const box = { x: X0, z: -120, hx: 9, hz: 4, angle: a, y0: 5, y1: 30 };
-    const car = drive(world({ boxes: [box] }), 9, () => ({ go: 1 }), { fps: 30, each: (t, c) => {
+    const car = drive(world({ boxes: [box] }), 14, (_t, c) => ({ go: c.forward < 12 ? 0.65 : 0 }), { fps: 30, each: (t, c) => {
       const co = Math.cos(a), s = Math.sin(a), dx = c.position.x - box.x, dz = c.position.z - box.z;
       worst = Math.min(worst, Math.max(Math.abs(dx * co - dz * s) - box.hx, Math.abs(dx * s + dz * co) - box.hz));
     } });
+    if (car.damage >= 1) continue; // The dedicated head-on test checks recovery for wrecks.
+    survivors++;
     const p = car.position.clone();
-    for (let i = 0; i < 150; i++) (Object.assign(car.controls, { go: 0, back: 1, steer: 0.4 }), car.update(1 / 60));
+    for (let i = 0; i < 240; i++) (Object.assign(car.controls, { go: 0, back: 1, steer: 0.4 }), car.update(1 / 60));
     stuck = Math.min(stuck, p.distanceTo(car.position));
   }
   check("closest the middle came (m)", worst, 0.6, 100);
+  check("survivable angles", survivors, 1, 16);
   check("backs away (m)", stuck, 1.5, 400);
 });
+test("vehicle damage and finite projectile traces", (check) => {
+  check("parking nudge", crashDamage(2), 0, 0);
+  check("moderate impact", crashDamage(14), 0.2, 0.4);
+  check("finite ray misses", Number.isFinite(boxFraction(0, 0, 3, 0, 0, -1, 1, 1, 1)) ? 1 : 0, 0, 0);
+  check("starting inside", boxFraction(0, 0, 0, 0, 0, -1, 1, 1, 1), 0, 0);
+  const fleet = new Traffic({ count: 0, lanes: 0, node: [], crossings: 0 }, {}, 0, 3);
+  fleet.count = 3;
+  fleet.x.set([22, 16, 16]);
+  fleet.y.set([0, 0, 12]);
+  fleet.yaw.fill(Math.PI / 2);
+  const from = { x: 0, y: 1, z: 0 }, to = { x: 40, y: 1, z: 0 };
+  const hit = fleet.traceShot(from, to);
+  check("nearest vehicle on this level", hit?.id ?? -1, 1, 1);
+  check("rotated fender contact", hit.t * 40, 15.07, 15.09);
+  fleet.v[1] = 10;
+  fleet.now = 0.35;
+  const ahead = fleet.traceShot({ x: 0, y: 1, z: -5 }, { x: 40, y: 1, z: -5 });
+  check("matches extrapolated drawing", ahead?.id ?? -1, 1, 1);
+  fleet.hit(1, 5, 14);
+  check("traffic collision damage", fleet.damage[1], 0.2, 0.4);
+  check("wreck transition", +fleet.damageBy(1, 0.8), 1, 1);
+  check("repeat strikes on wreck", +fleet.damageBy(1, 0.8), 0, 0);
+  check("disabled traffic", fleet.damage[1], 1, 1);
+  check("stationary", fleet.v[1], 0, 0);
+  check("both hazard lamps", fleet.lamps[1], 6, 6);
+  fleet.resetDamage();
+  check("visit reset", fleet.damage[1] + fleet.lamps[1], 0, 0);
+});
+if (!only || "parked car damage".includes(only)) {
+  let drawn = -1;
+  const scatter = new Scatter([
+    { name: "post", levels: [], solid: [0.1, 0.1, 2] },
+    { name: "parked", parked: true, levels: [], range: 100, solid: [2.4, 0.93, 1.5], draw: (a, o) => { drawn = a[o + 7]; } },
+  ], null, 1);
+  scatter.add(0, 180, 1, 24, 0);
+  scatter.add(1, 9, 1, 13, 0, 0.2, 2);
+  await scatter.build(async () => {});
+  test("parked car damage", (check) => {
+    const boxes = [], cam = { x: 2, y: 2, z: 13 };
+    const draw = () => scatter.gather(cam, 1, 0, 0, -1, 1);
+    scatter.query(9, 13, 5, boxes);
+    const box = boxes[0];
+    check("van uses full height", box.y1, 3.55, 3.55);
+    check("parked instance is hittable", box.parkedCar, 0, 0);
+    draw();
+    check("intact on first draw", drawn, 0, 0);
+    check("damaged once", +scatter.damageParked(box.parkedCar, 0.38), 0, 0);
+    check("refreshes while stationary", +scatter.due(cam, 1, 0, 0, 1, 2), 1, 1);
+    draw();
+    check("damage reaches fleet", drawn, 0.379, 0.381);
+    check("wreck transition", +scatter.damageParked(box.parkedCar, 0.7), 1, 1);
+    check("repeat strike", +scatter.damageParked(box.parkedCar, 0.7), 0, 0);
+    scatter.resetDamage();
+    draw();
+    check("reset clears wreck", drawn, 0, 0);
+    scatter.query(180, 24, 2, boxes);
+    check("street pole cannot be a car", +(boxes[0].parkedCar !== undefined), 0, 0);
+  });
+}
 test("a taxi from behind", (check) => {
   const cab = { id: 7, x: X0, z: 40, y: 10, angle: Math.PI / 2, hx: 2.4, hz: 0.95, height: 1.5, speed: 12 };
   const w = world({ traffic: { near: (x, z, r, out) => ((out[0] = cab), hyp(cab.x - x, cab.z - z) < r + 3 ? 1 : 0) } });
@@ -307,13 +383,13 @@ test("cost", (check) => {
 });
 // The hands on the wheel, skin against rim, in the pose the game puts him in.
 {
-  const HANDS = "\0hands", made = await rolldown({ input: HANDS, logLevel: "silent", transform: { define: { "import.meta.env.BASE_URL": '""' } }, plugins: [{ name: "entry", resolveId: (id) => (id === HANDS ? id : null), load: (id) => id === HANDS ? `export { Mover } from "${root}src/person/gait.ts";
-    export { BodySkeleton, createBones } from "${root}src/person/skeleton.ts";
-    export { PersonAsset } from "${root}src/person/asset.ts";
-    export { BONES, DIMS } from "${root}src/person/rig.ts";
-    export { helmRim } from "${root}src/earth/car/build.ts";
-    export { HandsAsset } from "${root}src/station/hands/asset.ts";
-    export { Group, Matrix4, Vector3 as V } from "${root}node_modules/three/build/three.module.js";` : null }] });
+  const HANDS = "\0hands", made = await rolldown({ input: HANDS, logLevel: "silent", transform: { define: { "import.meta.env.BASE_URL": '""' } }, plugins: [{ name: "entry", resolveId: (id) => (id === HANDS ? id : null), load: (id) => id === HANDS ? `export { Mover } from ${source("src/person/gait.ts")};
+    export { BodySkeleton, createBones } from ${source("src/person/skeleton.ts")};
+    export { PersonAsset } from ${source("src/person/asset.ts")};
+    export { BONES, DIMS } from ${source("src/person/rig.ts")};
+    export { helmRim } from ${source("src/earth/car/build.ts")};
+    export { HandsAsset } from ${source("src/station/hands/asset.ts")};
+    export { Group, Matrix4, Vector3 as V } from ${source("node_modules/three/build/three.module.js")};` : null }] });
   const H = await import("data:text/javascript;base64," + Buffer.from((await made.generate({ format: "esm" })).output[0].code).toString("base64"));
   globalThis.fetch = async (url) => new Response(readFileSync(`${root}public/${url}`));
   const asset = await H.PersonAsset.load(), pos = asset.points("skin.pos"), bi = asset.bytes("skin.bi"), bw = asset.bytes("skin.bw"), names = H.BONES.map((b) => b[0]);

@@ -1,7 +1,7 @@
 // Scripted Chrome for tests: always muted, one at a time (a lock: two at once would share the GPU and spoil
 // both the pictures and the timings), errors collected, screenshots checked for black frames.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -94,12 +94,18 @@ export function luminance(png) {
  * maxSeconds: a hard stop, so a hung page can't hold the lock.
  */
 export async function open(url, { width = 1440, height = 900, maxSeconds = 150 } = {}) {
+  const windows = process.platform === "win32";
+  const paths = windows ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
+    .filter(Boolean).map(dir => join(dir, "Google", "Chrome", "Application", "chrome.exe"))
+    : ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"];
+  const binary = process.env.CHROME_PATH ?? paths.find(existsSync);
+  if (!binary || !existsSync(binary)) throw new Error("Set CHROME_PATH to the Chrome executable to run browser checks.");
   const waited = await lock();
   const profile = mkdtempSync(join(tmpdir(), "lazarus-chrome-"));
   const port = 9400 + Math.floor(Math.random() * 400);
   const chrome = spawn(
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    ["--headless=new", "--mute-audio", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--hide-scrollbars", "--no-first-run", "--disable-extensions", "--force-device-scale-factor=1", `--window-size=${width},${height}`, `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"],
+    binary,
+    ["--headless=new", "--mute-audio", ...(process.platform === "darwin" ? ["--use-angle=metal"] : []), "--enable-gpu", "--ignore-gpu-blocklist", "--hide-scrollbars", "--no-first-run", "--disable-extensions", "--force-device-scale-factor=1", `--window-size=${width},${height}`, `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"],
     { stdio: "ignore" },
   );
   let closed = false;

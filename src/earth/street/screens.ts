@@ -298,6 +298,7 @@ const enum Type {
   Ticker = 2,
 }
 interface Screen {
+  building?: number;
   x: number;
   y: number;
   z: number;
@@ -358,7 +359,7 @@ async function hang(solids: Solids, h: HeightField, breathe: () => Promise<void>
             const px = fx + cx * (u + q * w), pz = fz + cz * (u + q * w), py = y + r * hh;
             if (!blind && (wall(px + nx * 1.2, py, pz + nz * 1.2, 0.1) || !wall(px - nx * 0.6, py, pz - nz * 0.6))) return false;
           }
-          out.push({ x: fx + cx * u + nx * 0.05, y, z: fz + cz * u + nz * 0.05, angle: turn, w, h: hh, type, first: out.length * 2 + (type === Type.Tall ? Math.floor(out.length / 3) : 0), seed: rand() });
+          out.push({ building: b.building, x: fx + cx * u + nx * 0.05, y, z: fz + cz * u + nz * 0.05, angle: turn, w, h: hh, type, first: out.length * 2 + (type === Type.Tall ? Math.floor(out.length / 3) : 0), seed: rand() });
           return true;
         };
         /** Where one doesn't fit whole (the wall steps back, something stands in front), smaller ones side by side. */
@@ -392,6 +393,7 @@ async function hang(solids: Solids, h: HeightField, breathe: () => Promise<void>
 export class Screens {
   readonly object = new Group();
   count = 0;
+  power: (building: number, on: boolean) => void = () => {};
   private trash: { dispose(): void }[] = [];
   private middle = new Vector3();
 
@@ -418,11 +420,18 @@ export class Screens {
       }
       return best;
     };
+    const hosts = new Map<number, { row: number; y: number; from: number; to: number }[]>();
     for (const [i, s] of list.entries()) {
       if (i % 12 === 11) await breathe();
       aPos.set([s.x, s.y, s.z, s.angle], i * 4);
       aSize.set([s.w / 2, s.h / 2, s.type, (s.first % 90) + s.seed * 0.999], i * 4);
       // Light on the ground in front: a fan of strips that fades outwards; only screens low enough to matter.
+      const panel = { row: i, y: s.y, from: how.length, to: how.length };
+      if (s.building !== undefined) {
+        const existing = hosts.get(s.building);
+        if (existing) existing.push(panel);
+        else hosts.set(s.building, [panel]);
+      }
       const up = s.y - h.heightAt(s.x, s.z);
       if (up > 32 || s.type === Type.Ticker) continue;
       const nx = Math.sin(s.angle), nz = Math.cos(s.angle), cx = Math.cos(s.angle), cz = -Math.sin(s.angle), far = 9 + up * 1.2, C = 6, R = 7;
@@ -442,6 +451,7 @@ export class Screens {
         this.spill.push(a, b, a + 1, a + 1, b, b + 1);
       }
       }
+      panel.to = how.length;
     }
     box.setAttribute("position", new BufferAttribute(new Float32Array(pos), 3));
     box.setAttribute("aPos", new InstancedBufferAttribute(aPos, 4));
@@ -457,6 +467,17 @@ export class Screens {
     floor.setAttribute("position", new BufferAttribute(new Float32Array(light), 3));
     floor.setAttribute("aHow", new BufferAttribute(new Float32Array(how), 2));
     floor.setAttribute("aWhich", new BufferAttribute(new Float32Array(shade), 2));
+    const panelPos = box.getAttribute("aPos"), lightLevel = floor.getAttribute("aHow");
+    const initialLight = (lightLevel.array as Float32Array).slice();
+    this.power = (building, on) => {
+      const panels = hosts.get(building);
+      if (!panels) return;
+      for (const panel of panels) {
+        panelPos.setY(panel.row, on ? panel.y : -1000);
+        for (let i = panel.from; i < panel.to; i += 2) lightLevel.setX(i / 2, on ? initialLight[i] : 0);
+      }
+      panelPos.needsUpdate = lightLevel.needsUpdate = true;
+    };
     floor.setIndex(this.spill);
     floor.boundingSphere = ball;
     const glow = new ShaderMaterial({ uniforms, vertexShader: SPILL_VERTEX, fragmentShader: SPILL_FRAGMENT, transparent: true, depthWrite: false, blending: AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });

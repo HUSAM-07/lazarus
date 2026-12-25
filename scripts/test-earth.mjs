@@ -1,8 +1,11 @@
 // The Earth, end to end in a real browser, driven through the game's own keys.
 //   node scripts/test-earth.mjs [entry] [land] [walk] [trip] [water] [deck] [climb]   (no names: all)  --out <dir> for the pictures
+//   trip --cafe continues from the results screen, parks, walks to the counter and collects an espresso.
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { open, sleep } from "./chrome.mjs";
-const args = process.argv.slice(2), oi = args.indexOf("--out"), out = oi < 0 ? `${process.env.TMPDIR ?? "/tmp/"}lazarus-earth` : args.splice(oi, 2)[1];
+const args = process.argv.slice(2), oi = args.indexOf("--out"), out = oi < 0 ? join(tmpdir(), "lazarus-earth") : args.splice(oi, 2)[1];
 mkdirSync(out, { recursive: true });
 let failed = 0;
 const check = (name, ok, info = "") => (console.log(ok ? "PASS" : "FAIL", name, info), ok || failed++);
@@ -19,7 +22,13 @@ const session = async (name, q, run, o = {}) => {
   }
   await p.close();
 };
+// A real non-modifier key grants autoplay permission in Chrome, like launching from the menu.
+const activateAudio = async (p) => {
+  for (const type of ["keyDown", "keyUp"]) await p.send("Input.dispatchKeyEvent", { type, key: "F13", code: "F13", windowsVirtualKeyCode: 124 });
+  await p.until('__saad.audio.effects?.ctx.state === "running"', 8);
+};
 const ready = (p) => p.until("window.__saad?.earthSide?.active", 120);
+const cafe = args.includes("--cafe") && args.splice(args.indexOf("--cafe"), 1);
 const short = args.includes("--short") && args.splice(args.indexOf("--short"), 1);
 /** In the page: a walker who wants his car. */
 const walkToCar = () => {
@@ -161,6 +170,7 @@ const cases = {
   // M-11: from the pad, on foot to the hangar, into the car and to Times Square, on the player's keys. `--short`: out of the airport is enough.
   trip: () => session("Trip", "warp=6&mission=m11", async (p) => {
     await ready(p);
+    await activateAudio(p);
     await sleep(1500);
     await p.shot(`${out}/trip-1-pad.png`);
     check("Trip: starts landed on the pad", (await tele(p)).landed || (await p.until("__saad.earthSide.tele.landed", 10)), JSON.stringify(await tele(p)));
@@ -190,6 +200,49 @@ const cases = {
     }
     check(short ? "Trip: out of the airport" : "Trip: reaches Times Square", short ? last.x < 5000 : last.state === "complete", JSON.stringify(last));
     await p.shot(`${out}/trip-end.png`);
+    if (cafe && !short && last.state === "complete") {
+      await p.ev('window.__devTick = null; __saad.input.release("KeyW","KeyS","KeyA","KeyD"); __saad.input.press("Space")');
+      await p.until('!document.getElementById("results").classList.contains("hidden")', 20);
+      await p.ev(`document.querySelector('#results [data-action="next"]').click()`);
+      await p.until('__saad.runner.isFreeFlight && __saad.earthSide.car.canLeave', 25);
+      await tap(p, "KeyG");
+      await p.until('__saad.earthSide.walk.state === "walking"', 20);
+      await p.ev('__saad.input.release("Space")');
+      // Cross the street to the open window on foot with the normal collision controller.
+      await p.ev(`(() => {
+        const e = __saad.earthSide, w = e.walk, input = __saad.input;
+        const to = w.position.clone(), previous = w.position.clone();
+        let elapsed = 0, sidestep = 0;
+        input.press("KeyW");
+        window.__devTick = dt => {
+          if (w.prompt?.text === "Order coffee from Mara") {
+            input.release("KeyW", "KeyA");
+            window.__devTick = null;
+            return;
+          }
+          w.astro.camHeading.copy(to.subVectors(e.world.square.vendor, w.position).setY(0).normalize());
+          elapsed += dt;
+          if (elapsed > 1) {
+            if (w.position.distanceTo(previous) < .5) sidestep = 1.5;
+            previous.copy(w.position);
+            elapsed = 0;
+          }
+          sidestep -= dt;
+          if (sidestep > 0) input.press("KeyA");
+          else input.release("KeyA");
+        };
+      })()`);
+      await p.until('__saad.earthSide.walk.prompt?.text === "Order coffee from Mara"', 50);
+      await tap(p, "KeyF");
+      await p.until('__saad.earthSide.walk.prompt?.text === "Take your espresso"', 12);
+      await tap(p, "KeyF");
+      check("Cafe: coffee served on foot", await p.ev('__saad.earthSide.servedCoffee && __saad.earthSide.walk.state === "walking"'));
+      check("Café: Mara replies on screen", await p.ev('!document.querySelector(".street-dialogue").hidden && document.querySelector(".street-dialogue").textContent.includes("red steps")'));
+      await p.until('__saad.earthSide.streetAudio?.source?.buffer?.duration > 20 && __saad.earthSide.streetAudio.crowd.gain.value > 0.01', 12);
+      check("Café: nearby crowd playing through the effects bus", true);
+      check("Street map: café marked on foot", await p.ev('document.querySelector(".player-map").textContent.includes("Café Meridian")'));
+      await p.shot(`${out}/coffee.png`);
+    }
   }, { maxSeconds: 980 }),
   // Set down gently on the bay: it floats.
   water: () => session("Water", "autostart&warp=3&earth=-2200,45,5400,0", async (p) => {
@@ -207,10 +260,109 @@ const cases = {
     await ready(p);
     await tap(p, "KeyV");
     await sleep(1500);
+    await p.until('__saad.earthSide.pilot.root.parent?.name === "cockpit" && !__saad.ship.crew.root.visible', 10);
     check("Flight deck: draws", (await p.shot(`${out}/deck.png`)) > 15);
+    await p.ev('window.__devTick = () => __saad.chase.lookAround(0.06, 0.25)');
+    await sleep(500);
+    await p.ev('window.__devTick = () => __saad.chase.lookAround(0, 0)');
+    await p.shot(`${out}/deck-hands.png`);
+    await p.ev('window.__devTick = null');
+    const map = 'document.querySelector(".player-map")';
+    check("Map: visible in the cockpit", await p.ev(`!${map}.hidden && ${map}.offsetWidth > 0`));
+    await tap(p, "KeyJ");
+    await p.until(`${map}.hidden`, 5);
+    await tap(p, "KeyJ");
+    await p.until(`!${map}.hidden`, 5);
+    await tap(p, "KeyU");
+    await p.until(`${map}.textContent.includes("Parked car")`, 5);
+    check("Map: hide, restore and change destination", true);
     await tap(p, "KeyV");
     await sleep(800);
     await p.shot(`${out}/chase.png`);
+  }),
+  counter: () => session("Counter", "mission=m11", async (p) => {
+    await ready(p);
+    await p.until("__saad.earthSide.tele.landed", 30);
+    await sleep(700);
+    await activateAudio(p);
+    await tap(p, "KeyG");
+    await p.until('__saad.earthSide.walk.state === "walking"', 30);
+    await p.ev(`(async () => {
+      const { GRID } = await import("/src/earth/layout.ts");
+      const e = __saad.earthSide, v = e.world.square.vendor, w = e.walk;
+      const at = v.clone(); at.x -= 2.0 * GRID.cos; at.z -= 2.0 * GRID.sin;
+      at.y = 1e7 + v.y; const to = v.clone(); to.y = at.y;
+      w.astro.place(at, to);
+      w.astro.firstPerson = true;
+    })()`);
+    await p.until('__saad.earthSide.walk.prompt?.text === "Order coffee from Mara"', 10);
+    await tap(p, "KeyF");
+    await p.until('__saad.earthSide.walk.prompt?.text === "Take your espresso"', 10);
+    await tap(p, "KeyF");
+    await p.until('__saad.earthSide.streetAudio?.voice?.buffer?.duration > 2', 3);
+    check("Café: Mara speaks through the effects bus", true);
+    check("Café: handoff and subtitle", await p.ev('__saad.earthSide.servedCoffee && !document.querySelector(".street-dialogue").hidden && document.querySelector(".street-dialogue").textContent.includes("red steps")'));
+    await p.until('__saad.earthSide.streetAudio?.source?.buffer?.duration > 20 && __saad.earthSide.streetAudio.crowd.gain.value > 0.01', 12);
+    check("Café: audible local crowd on effects bus", true);
+    await p.shot(out + "/counter.png");
+  }),
+  // Fire from the flight controls, then exercise repeatable trajectories against the real game world.
+  damage: () => session("Earth damage", "autostart&earth=5000,700,6500,65", async (p) => {
+    await ready(p);
+    await p.ev('__saad.input.press("KeyX")');
+    await p.until('__saad.earthSide.world.scene.getObjectByName("Earth nose pulses").count > 0', 10);
+    await p.ev('__saad.input.release("KeyX")');
+    check("Earth guns: X fires a visible pulse", true);
+    const report = await p.ev(`(async () => {
+      const { FIELD: __field } = await import("/src/earth/layout.ts");
+      const { earthSide: e } = __saad, city = e.world.city, square = e.world.square;
+      const q = e.air.quaternion.clone(), v = e.air.position.clone().set(0, 0, 0);
+      const at = e.air.position.clone(), end = at.clone();
+      const b = city.plan.buildings.find(b => b.height > 15 && b.height < 35 && b.parts[0].solid);
+      const found = [], n = city.solids.query(b.plan.x, b.plan.z, 1, found);
+      const box = found.slice(0, n).find(x => city.plan.buildings[x.building] === b);
+      const top = box.y1;
+      for (let i = 0; i < 16; i++) city.strike(box);
+      city.advanceDamage(1);
+      const low = box.y1;
+      city.resetDamage();
+      const booth = square.blocks[1].pieces[0].boxes[0], chair = square.blocks[1].pieces[3].boxes[0];
+      const boothTop = booth.y1, chairTop = chair.y1;
+      square.strike(chair);
+      const separate = chair.y1 < chairTop && boothTop === booth.y1 && square.cafeOpen;
+      for (let i = 0; i < 3; i++) square.strike(booth);
+      const closed = !square.cafeOpen;
+      square.resetDamage();
+
+      // Straight down onto a sedan from above the pad, offset for the left gun.
+      const c = e.car;
+      c.placeAt(__field.pad.x, __field.pad.z, __field.elevation + 4, 0, -1);
+      end.copy(c.position); end.y += .8;
+      q.setFromAxisAngle(v.clone().set(1, 0, 0), -Math.PI / 2);
+      at.copy(end); at.x += 5.82 * (1 - 100 / 550); at.y += 150.16; at.z += 1.08 * (1 - 100 / 550);
+      e.pulses.clear();
+      for (let i = 0; i < 190; i++) e.pulses.update(1/60, true, at, q, v);
+      return {top, low, restored: box.y1, separate, closed, reopened: square.cafeOpen && chair.y1 === chairTop,
+              wreck: c.body.damage, position: c.position.toArray()};
+    })()`);
+    check("City: roof and collision descend, restart restores them", report.low < report.top - 2 && Math.abs(report.top - report.restored) < .001, JSON.stringify(report));
+    check("Plaza: individual chairs break, counter closes, reset reopens it", report.separate && report.closed && report.reopened);
+    check("Earth guns: a vertical pass disables the player car", report.wreck >= 1);
+  }),
+  scaling: () => session("Earth resolution", "mission=m11", async (p) => {
+    await ready(p);
+    const result = await p.ev(`(() => {
+      const setting = document.getElementById("s-earth-adaptive"), S = __saad;
+      const set = on => { setting.checked = on; setting.dispatchEvent(new Event("input")); };
+      const full = S.renderer.getPixelRatio();
+      set(true);
+      for (let i = 0; i < 140; i++) S.adaptive.sample(34);
+      const reduced = S.renderer.getPixelRatio();
+      const saved = JSON.parse(localStorage.getItem("saad-in-space.v1")).settings.adaptiveEarth;
+      set(false);
+      return { full, reduced, restored: S.renderer.getPixelRatio(), saved };
+    })()`);
+    check("Settings: automatic Earth resolution reduces GPU pixels and restores full resolution", result.saved && result.reduced < result.full && result.restored === result.full, JSON.stringify(result));
   }),
   // Straight back up: through 32 km and out over the globe.
   climb: () => session("Climb", "autostart&warp=4&earth=0,29000,30000,900", async (p) => {

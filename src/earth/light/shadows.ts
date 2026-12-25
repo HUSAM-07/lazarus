@@ -1,6 +1,6 @@
 import {
   BatchedMesh, ClampToEdgeWrapping, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
-  Scene, ShaderMaterial, Sphere, Box3, Vector2, Vector3, Vector4, WebGLArrayRenderTarget, WebGLRenderTarget, type Material, type Object3D, type WebGLRenderer,
+  Scene, ShaderMaterial, Sphere, Box3, Matrix4, Vector2, Vector3, Vector4, WebGLArrayRenderTarget, WebGLRenderTarget, type Material, type Object3D, type WebGLRenderer,
 } from "three";
 import { EARTH, FIELD, fromGrid, GRID } from "../layout";
 import type { EarthCtx } from "../types";
@@ -272,6 +272,9 @@ export class ShipShadow {
   private offset = new Vector3();
   private radius = 1;
 
+  private cachedRigid: Object3D | null = null;
+  private cachedMatrix = new Matrix4();
+
   constructor(
     private renderer: WebGLRenderer,
     private pos: Vector4,
@@ -330,11 +333,20 @@ export class ShipShadow {
   update(who: Object3D | null, agl: number, time: number): number {
     if (!who || agl > 500) return 0;
     if (who !== this.who || Math.abs(time - this.scanned) > 2) {
+      this.cachedRigid = null;
       this.scan(who);
       this.who = who;
       this.scanned = time;
     }
     who.updateWorldMatrix(true, true);
+    const strength = 1 - Math.min(1, Math.max(0, (agl - 350) / 150));
+    // The car's purpose-built shadow proxy has a fixed mesh and no articulated
+    // children. Its sun-space texture depends only on its world transform.
+    if (who.userData.rigidShadow === true) {
+      if (who === this.cachedRigid && this.cachedMatrix.equals(who.matrixWorld)) return strength;
+      this.cachedRigid = who;
+      this.cachedMatrix.copy(who.matrixWorld);
+    } else this.cachedRigid = null;
     const { camera, renderer, radius: R } = this, c = this.part.min.copy(this.offset);
     who.localToWorld(c);
     this.pos.set(c.x, c.y, c.z, R);
@@ -354,7 +366,7 @@ export class ShipShadow {
       renderer.render(this.scene, camera);
       renderer.setClearAlpha(alpha);
     });
-    return 1 - Math.min(1, Math.max(0, (agl - 350) / 150));
+    return strength;
   }
 
   dispose() {

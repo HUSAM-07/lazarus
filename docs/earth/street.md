@@ -1,6 +1,6 @@
 # Street: traffic, people, furniture, Times Square, trees
 
-`src/earth/street/`, `createStreet(city)`. Everything is instanced, gathered round the camera each frame, and shares the city's light. Nothing is allocated per frame.
+`src/earth/street/`, `createStreet`. Everything is instanced, gathered round the camera each frame, and shares the city's light. Nothing is allocated per frame.
 
 ## For others
 - `street.obstacle = { x, z, r, vx?, vz?, hx?, hz?, angle? } | null`: the player or the player's car. Vehicles brake for it, walkers step round it.
@@ -48,6 +48,30 @@
 ## Times Square, trees, steam
 - 15 adverts and 3 tickers for invented brands on one 2048² sheet. `screens.ts` finds the walls from the city's solids. News-stands and shelters use the same sheet.
 - Steam is lit once per puff corner. Per pixel it cost 2.4 ms on Fifth Avenue.
+
+## Walking the Times Square plazas
+
+The three blocks east of Seventh Avenue have a newsstand, Café Meridian and a flower stall. The plaza lengths are 52.73 m, 28.96 m and 63.70 m from south to north. They use the city's published dimensions as a reference inside the game's compressed Manhattan grid. The stall and building placements are original. [NYC Times Square plazas](https://www.nyc.gov/site/cecm/permitting/times-square.page)
+
+After completing City Lights, choose **Explore Times Square**, stop the car and press **G**. The walking waypoint leads to Mara. **F** orders a coffee from the street side of the counter. Once the cup appears, **F** collects it. The other two vendors and their visitors are ambient characters.
+
+The north-up map follows the pilot in the ship, at the wheel and on foot. **J** toggles it, **U** selects the café, parked car, ship or landing pad according to travel mode, and Settings saves visibility and opacity. The blue line uses the driving route to Times Square. Nearby streets come from the collision and navigation plan. The air chart uses the coastline and airfield layout.
+
+A single original portrait atlas adds close-range facial colour to the pilot and pedestrians. At street level the effects bus mixes a 23-second crowd recording by the number and proximity of pedestrians. Nearby steps follow their gait, the cockpit muffles the street, and the café counter has its own preparation sounds.
+
+`src/earth/square/` builds the walkable paving, collision shapes, signs and fixtures. Each stall shares a material for its painted parts and uses a single texture for its lettering. Fixtures draw inside 90 m and the plaza batches inside 550 m. The vendors use the existing pedestrian detail levels and instance buffers.
+
+## Street interactions
+
+Mara serves coffee through the avenue-side window of Café Meridian. Her three recorded lines play from the counter with matching subtitles. Press F to order, wait for the cup and press F to collect it. The player's pilot uses the same articulated body on foot, at the wheel and in the pressurized cockpit. The crowd keeps its instanced bodies and draws face textures on nearby pedestrians. The crowd recording fades with distance and is filtered inside vehicles. Player and nearby pedestrian footfalls follow the walk cycle.
+
+The Earth navigation map marks the café, the player's car, Lazarus and the landing pad. J toggles it and U cycles destinations available in the current vehicle. Visibility and opacity are saved in Settings.
+
+## Damage
+
+Click or hold X aboard Lazarus to fire the nose guns. A pulse stops at the first solid, vehicle or water surface it touches. The coupe, moving traffic and cars parked at the kerb can be disabled. The coupe loses power as it takes damage and R recovers it. Disabled traffic occupies its lane until it can be cleared offscreen.
+
+Repeated hits scorch and settle procedural city buildings. Roof collision, roof equipment, signs and nearby billboard lighting follow the damage state. Plaza furniture and booths break independently. Losing the coffee booth closes its interaction until the next visit. A hard car impact can also break street fixtures. These changes last for the visit. Bridges, landmark meshes, trees and terrain have fixed structure. Long-range city shadows remain baked.
 
 ## Cost
 - 3024×1890, on/off in alternate frames on a shared, loaded machine: median 2.1 to 3.8 ms (control, nothing switched: 0.3 to 0.5). The budget was 1.2 ms. About 1 ms of it is CPU. No single part stands out any more.

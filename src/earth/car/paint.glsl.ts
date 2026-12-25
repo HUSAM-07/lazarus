@@ -149,6 +149,7 @@ vec3 hReflect(vec3 wp, vec3 r, float rough) { return vec3(0.0); }
 
 /** Goes after the Earth's light. */
 export const VERTEX = /* glsl */ `
+uniform vec4 uDents;
 uniform mat4 uPart;   // this part, in the car's frame
 uniform float uSpin;  // 0..1: spokes smeared by speed
 in vec4 look;
@@ -167,14 +168,27 @@ uniform vec3 uOrigin;
 void main() {
   vKind = int(look.a * 255.0 + 0.5);
   vec3 p = position;
+#ifdef PANEL
+  float endFold = 0.0, sideFold = 0.0;
+  if (any(greaterThan(uDents, vec4(0.0)))) {
+    endFold = smoothstep(1.0, 2.25, abs(p.z)) * (p.z < 0.0 ? uDents.x : uDents.y);
+    sideFold = smoothstep(0.54, 0.97, abs(p.x)) * (p.x < 0.0 ? uDents.z : uDents.w) * (1.0 - smoothstep(0.7, 2.1, abs(p.z)));
+    p.z -= sign(p.z) * 0.55 * endFold;
+    p.x -= sign(p.x) * 0.26 * sideFold;
+    p.y += endFold * (0.08 + 0.12 * sin(position.z * 12.0 + p.x)) - 0.08 * sideFold;
+  }
+#endif
   // Spokes and their blur take turns: whichever is off is folded into the hub, where it covers no pixel.
   if ((vKind == 12 && uSpin > 0.5) || (vKind == 13 && uSpin <= 0.5)) p *= 0.0;
   vec4 c = uPart * vec4(p, 1.0);
   vC = c.xyz;
-  vL = p;
+  vL = position;
   vCn = mat3(uPart) * normal;
   vN = mat3(modelMatrix) * normal;
   vLook = vec4(look.rgb * look.rgb, 1.0);
+#ifdef PANEL
+  vLook.rgb *= 1.0 - 0.58 * max(endFold, sideFold);
+#endif
   // One look for the whole car, a metre and a half up: what comes into the cabin off the road and the bonnet.
   vec3 roof = uOrigin + vec3(0.0, 1.5, 0.0);
   vPar = vec4(par.xyz, eLand(roof) * eClouds(roof));

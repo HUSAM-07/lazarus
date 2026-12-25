@@ -163,12 +163,15 @@ export class Menus {
     // Docking/landing runs have no guns: hide the combat stats.
     for (const id of ["r-acc", "r-kills"]) ($(id).parentElement as HTMLElement).hidden = r.def.vehicle === "ranger";
     const next = $("results").querySelector<HTMLElement>('[data-action="next"]')!;
-    next.hidden = !(r.ok && r.hasNext);
+    const explore = r.def.id === "m11";
+    next.textContent = explore ? "Explore Times Square" : "Next mission";
+    next.hidden = !(r.ok && (r.hasNext || explore));
     this.show("results");
   }
 
   private openSettings(from: Screen) {
     this.settingsReturn = from;
+    ($("s-map") as HTMLInputElement).checked = save.settings.earthMap;
     this.show("settings");
   }
 
@@ -179,8 +182,15 @@ export class Menus {
     const vol = $("s-vol") as HTMLInputElement;
     const sfx = $("s-sfx") as HTMLInputElement;
     const music = $("s-music") as HTMLInputElement;
+    const map = $("s-map") as HTMLInputElement;
+    const opacity = $("s-map-opacity") as HTMLInputElement;
+    const adaptiveEarth = $("s-earth-adaptive") as HTMLInputElement;
+    adaptiveEarth.checked = s.adaptiveEarth;
+    map.checked = s.earthMap;
+    opacity.value = String(s.mapOpacity);
     const q = $("s-quality") as HTMLSelectElement;
     const sync = () => {
+      $("s-map-out").textContent = Math.round(Number(opacity.value) * 100) + "%";
       $("s-sens-out").textContent = `${Number(sens.value).toFixed(2)}×`;
       $("s-vol-out").textContent = `${Math.round(Number(vol.value) * 100)}`;
       $("s-sfx-out").textContent = `${Math.round(Number(sfx.value) * 100)}`;
@@ -196,6 +206,9 @@ export class Menus {
     const changed = () => {
       s.sensitivity = Number(sens.value);
       s.invertY = inv.checked;
+      s.earthMap = map.checked;
+      s.adaptiveEarth = adaptiveEarth.checked;
+      s.mapOpacity = Number(opacity.value);
       s.volume = Number(vol.value);
       s.sfxVolume = Number(sfx.value);
       s.musicVolume = Number(music.value);
@@ -204,6 +217,6 @@ export class Menus {
       save.write();
       this.h.settingsChanged(s);
     };
-    for (const el of [sens, inv, vol, sfx, music, q]) el.addEventListener("input", changed);
+    for (const el of [sens, inv, vol, sfx, music, q, map, opacity, adaptiveEarth]) el.addEventListener("input", changed);
   }
 }

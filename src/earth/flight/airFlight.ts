@@ -6,6 +6,7 @@ import { EARTH } from "../layout";
 import type { GroundKind, SolidBox, Solids } from "../types";
 import { aeroCoeffs, atmosphere, clamp, heatFlux, HULL, smooth, type AeroCoeffs, type Air } from "./air";
 import { BELLY, Contacts, INERTIA, type WheelInput } from "./contacts";
+import { boxFraction } from "./segment";
 import { Aim } from "./aim";
 import { Guard, LEVEL_OFF } from "./guard";
 import { Arrival, bearing, blankCommand, clearCommand, CRUISE, PAD, Pilot, STEEP_BANK, wrap, type ShipState, type Site } from "./guidance";
@@ -429,8 +430,10 @@ export class AirFlight implements Craft {
       return s * (0.8 + 0.2 * Math.abs(s));
     };
     const key = (k: string) => (input.down(k) ? 1 : 0);
-    const x = clamp(shape(input.stick.x + input.pad.x) + key("ArrowRight") - key("ArrowLeft") + turn, -1, 1);
-    const y = clamp(-shape(input.stick.y + input.pad.y) + key("ArrowUp") - key("ArrowDown"), -1, 1);
+    // A shorter mouse drag commands a useful turn. Keep the fine centre and full-stick authority.
+    const mouse = (a: number) => a * (1 + 0.35 * smooth(0.10, 0.40, Math.abs(a)) * (1 - Math.min(1, Math.abs(a))));
+    const x = clamp(shape(mouse(input.stick.x) + input.pad.x) + key("ArrowRight") - key("ArrowLeft") + turn, -1, 1);
+    const y = clamp(-shape(mouse(input.stick.y) + input.pad.y) + key("ArrowUp") - key("ArrowDown"), -1, 1);
     const slow = 1 - smooth(18, 40, V), pull = STICK_G * this.able, close = CLOSE * Math.min(1, 330 / Math.max(V, 1));
     c.pull = y;
     aim.idle = x || y ? 0 : aim.idle + dt;
@@ -678,23 +681,13 @@ export class AirFlight implements Craft {
 
   /** Camera: how much of the way from `from` to `to` is clear of buildings, 0..1. */
   sight(from: Vector3, to: Vector3, margin = 3): number {
-    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, half = Math.hypot(dx, dz) / 2;
+    const half = Math.hypot(to.x - from.x, to.z - from.z) / 2;
     const n = this.solids.query((from.x + to.x) / 2, (from.z + to.z) / 2, half + margin, this.boxes) || 0;
     let clear = 1;
     for (let i = 0; i < n; i++) {
-      const b = this.boxes[i], c = Math.cos(b.angle), s = Math.sin(b.angle), px = from.x - b.x, pz = from.z - b.z;
-      let t0 = 0, t1 = clear;
-      const slab = (o: number, d: number, lo: number, hi: number) => {
-        if (Math.abs(d) < 1e-6) return void (o < lo || o > hi ? (t1 = -1) : 0);
-        const a = (lo - o) / d, e = (hi - o) / d;
-        t0 = Math.max(t0, Math.min(a, e));
-        t1 = Math.min(t1, Math.max(a, e));
-      };
-      slab(px * c - pz * s, dx * c - dz * s, -b.hx - margin, b.hx + margin);
-      slab(from.y, dy, b.y0 - margin, b.y1 + margin);
-      slab(px * s + pz * c, dx * s + dz * c, -b.hz - margin, b.hz + margin);
+      const at = boxFraction(from, to, this.boxes[i], margin);
       // Starting inside (she is brushing the wall) doesn't count: only what stands between.
-      if (t0 <= t1 && t0 > 0) clear = Math.min(clear, t0);
+      if (at > 0 && at < clear) clear = at;
     }
     return clear;
   }

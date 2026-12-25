@@ -1,8 +1,11 @@
 // Headless tests of the ship in air: node scripts/flight-test.mjs [filter] [--trace]
 // Bundles src/earth/flight with the rolldown that ships inside vite, and flies it over an analytic New York.
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
+const source = (file) => JSON.stringify(join(root, file));
 const ENTRY = "\0flight-entry";
 const bundle = await rolldown({
   input: ENTRY,
@@ -13,21 +16,22 @@ const bundle = await rolldown({
       resolveId: (id) => (id === ENTRY ? id : null),
       load: (id) =>
         id === ENTRY
-          ? `export { AirFlight } from "${root}src/earth/flight/index.ts";
-             export * as guidance from "${root}src/earth/flight/guidance.ts";
-             export * as bridges from "${root}src/earth/flight/bridges.ts";
-             export * as air from "${root}src/earth/flight/air.ts";
-             export { Ground } from "${root}src/earth/ground.ts";
-             export * as layout from "${root}src/earth/layout.ts";
-             export { ChaseCamera } from "${root}src/ship/chaseCamera.ts";
-             export { PerspectiveCamera, Vector3, Quaternion } from "${root}node_modules/three/build/three.module.js";`
+          ? `export { AirFlight } from ${source("src/earth/flight/index.ts")};
+             export { EarthPulses, boxFraction } from ${source("src/earth/flight/pulse.ts")};
+             export * as guidance from ${source("src/earth/flight/guidance.ts")};
+             export * as bridges from ${source("src/earth/flight/bridges.ts")};
+             export * as air from ${source("src/earth/flight/air.ts")};
+             export { Ground } from ${source("src/earth/ground.ts")};
+             export * as layout from ${source("src/earth/layout.ts")};
+             export { ChaseCamera } from ${source("src/ship/chaseCamera.ts")};
+             export { PerspectiveCamera, Scene, Vector3, Quaternion } from ${source("node_modules/three/build/three.module.js")};`
           : null,
     },
   ],
 });
 const { output } = await bundle.generate({ format: "esm" });
 globalThis.matchMedia ??= () => ({ matches: false });
-const { AirFlight, ChaseCamera, PerspectiveCamera, air, guidance, bridges, Ground, layout, Vector3, Quaternion } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
+const { AirFlight, ChaseCamera, PerspectiveCamera, Scene, EarthPulses, boxFraction, air, guidance, bridges, Ground, layout, Vector3, Quaternion } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
 const { FIELD, EARTH, CITY, LANDMARKS, BRIDGES, AVENUES, HOUSTON, STREET_PITCH, PARK, GRID_ANGLE, LIBERTY, bridgeDeck, fromGrid, inland, graded, gradedHeight, mountain, riverDistance } = layout;
 
 const args = process.argv.slice(2);
@@ -187,6 +191,64 @@ function test(name, fn) {
 }
 const co = { lift: 0, drag: 0, side: 0, slope: 0, zero: 0, stalled: 0 };
 const A = (h) => air.atmosphere(h, { density: 0, temperature: 0, sound: 0 });
+
+test("earth pulses: occlusion and pause", (T) => {
+  const wall = { x: 0, z: -90, hx: 25, hz: .08, y0: 5, y1: 60, angle: .3 };
+  const targetBox = { ...wall, z: -110, angle: 0 };
+  const make = (box) => {
+    const scene = new Scene(), impacts = [], shots = [];
+    const s = { query(x, z, r, out) { T.ok(r < 25, "long frame subdivides spatial queries"); if (box) out[0] = box; return box ? 1 : 0; } };
+    const ground = new Ground(field(() => 0), s);
+    const fx = new EarthPulses(scene, ground, s, {
+      trace(from, to) {
+        const fraction = boxFraction(from, to, targetBox);
+        return fraction <= 1 ? { fraction, target: "cab" } : null;
+      },
+      impact(p, target, box) { impacts.push({ p: p.clone(), target, box }); },
+      fired(i) { shots.push(i); },
+    });
+    return { fx, scene, impacts, shots };
+  };
+  const pos = V3(0, 30, 0), q = new Quaternion(), v = V3(0, 0, 0);
+  for (const [box, expected] of [[wall, null], [null, "cab"], [targetBox, "cab"]]) {
+    const { fx, impacts, scene } = make(box);
+    fx.update(.15, true, pos, q, v);
+    T.ok(impacts.length === 1 && impacts[0].target === expected, "first surface wins on a long frame, including equal indexed target");
+    if (box === wall) T.ok(impacts[0]?.box === wall && impacts[0]?.p.z > -94, "exact thin wall is reported");
+    fx.dispose();
+    T.ok(scene.children.length === 0, "releases the draw mesh");
+  }
+  const { fx, scene, shots, impacts } = make(null);
+  fx.update(0, true, pos, q, v);
+  T.ok(!shots.length && !impacts.length, "paused trigger is silent");
+  pos.y = 150;
+  for (let i = 0; i < 120; i++) fx.update(1 / 60, true, pos, q, v);
+  T.ok(shots.length === 9 && shots.every((barrel, i) => barrel === i % 2), "cadence and alternating barrels");
+  T.ok(scene.children.length === 1 && scene.children[0].count <= 9, "bounded instances in a single mesh");
+  const count = scene.children[0].count;
+  fx.update(0, false, pos, q, v);
+  T.ok(scene.children[0].count === count, "pause freezes lights");
+  for (let i = 0; i < 120; i++) fx.update(1 / 60, false, pos, q, v);
+  T.ok(scene.children[0].count === 0 && !scene.children[0].visible, "no draws after expiry");
+  fx.update(.01, true, pos, q, v);
+  fx.clear();
+  T.ok(scene.children[0].count === 0 && !scene.children[0].visible, "restart clears in-flight effects");
+});
+test("earth pulses: water and suspended deck", (T) => {
+  // Nose at z=-50 before it pitches. Point down and check which surface intercepts the light.
+  const slope = new Quaternion().setFromAxisAngle(V3(1, 0, 0), -.45);
+  const vertical = new Quaternion().setFromAxisAngle(V3(1, 0, 0), -Math.PI / 2);
+  for (const [start, deck, expected, rotation] of [[90, 35, 35, slope], [50, 80, 0, slope], [80, -Infinity, 0, slope], [120, 2, 2, vertical]]) {
+    const s = { query: () => 0, deckAt: (_x, _z, y) => deck <= y ? deck : -Infinity };
+    const ground = new Ground(field(() => -12), s);
+    ground.waterAt = () => 0;
+    let y = Infinity;
+    const fx = new EarthPulses(new Scene(), ground, s, { trace: () => null, impact: p => { y = p.y; } });
+    fx.update(.3, true, V3(0, start, 0), rotation, V3(0, 0, 0));
+    T.near(y, expected, .05, `from ${start} over deck ${deck}`);
+    fx.dispose();
+  }
+});
 
 test("atmosphere", (T) => {
   // US Standard Atmosphere 1976 tables.
@@ -837,6 +899,18 @@ test("stick: one flick", (T) => {
     T.ok(dip < 14, `${v}: height within ${dip.toFixed(1)} m`);
     T.note(`${v}: ${end.toFixed(0)}°`);
   }
+});
+test("stick: short mouse drag", (T) => {
+  const turn = (amount) => {
+    const f = byStick(SEA).enter(V3(0, 500, 0), V3(0, 0, -90), 2);
+    f.run(3);
+    hold(f, amount);
+    f.run(10);
+    return wrap(track(f.ship));
+  };
+  const dead = turn(.04), medium = turn(.45), full = turn(1);
+  T.note(`4%, 45% and full drag: ${[dead, medium, full].map(n => n.toFixed(1)).join(", ")}°`);
+  T.ok(Math.abs(dead) < .5 && medium > 18 && medium < 28 && medium < full, "jitter stays level and a short drag turns the flight path");
 });
 test("stick: held and centred", (T) => {
   // Over for 5 s, then centred at once: how soon it answers, how fast it goes round, how much more it turns.

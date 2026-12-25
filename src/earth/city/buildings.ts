@@ -133,7 +133,7 @@ export interface Plan extends Streets {
   /** Free garden and courtyard spots for trees. */
   gardens: P2[];
   /** Tips of masts that need a red light: x, z, height above ground. */
-  beacons: { x: number; z: number; h: number }[];
+  beacons: { building: number; x: number; z: number; h: number }[];
 }
 
 export type RGB = readonly [number, number, number];
@@ -327,7 +327,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
   };
   const mast = (parts: Part[], r: Lot, y: number, h: number) => {
     for (const [k, w] of [[0.55, 0.9], [1, 0.4]] as const) parts.push(part(boxAt(r, 0, 0, w, w), y, y + h * k, Skin.Plain, [0.5, 0.5, 0.5], { solid: k < 1 }));
-    beacons.push({ x: r.x, z: r.z, h: y + h });
+    beacons.push({ building: buildings.length, x: r.x, z: r.z, h: y + h });
   };
   /** Across the rivers: the neighbourhood's brick. Null on Manhattan. */
   let mood: readonly RGB[] | null = null;
@@ -429,12 +429,12 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
     if (y > 105 && chance(0.4)) {
       const c = inner(t, t.hx * 0.35, t.hx * 0.35, t.hz * 0.35, t.hz * 0.35);
       parts.push(part(c, y, y + 9, Skin.Stone, tint, { ...o, flags: ALL_ROUND, rim: Rim.Cornice }), part(inner(c, 1, 1, 1, 1), y + 9, y + 9 + between(8, 18), Skin.Plain, chance(0.5) ? [0.16, 0.3, 0.24] : [0.3, 0.27, 0.22], { taper: 0.12 }));
-      beacons.push({ x: c.x, z: c.z, h: y + 27 });
+      beacons.push({ building: buildings.length, x: c.x, z: c.z, h: y + 27 });
     } else {
       y += bulkhead(parts, t, y, tint, true) * 0;
       plant(parts, t, y, 0.4);
       for (let i = y < 130 ? (chance(0.8) ? 1 + Math.floor(rand() * 2) : 0) : 0; i > 0; i--) tank(t, y);
-      if (y > 95) beacons.push({ x: t.x, z: t.z, h: y + 8 });
+      if (y > 95) beacons.push({ building: buildings.length, x: t.x, z: t.z, h: y + 8 });
     }
     plant(parts, r, wall, 0.12);
     return y;
@@ -446,7 +446,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
     const top = h - 7, o = { bay: pick([1.45, 1.55, 2.9]), floor: 3.8, lit: 0.2 };
     parts.push(part(b, 0, 7.6, Skin.Glass, [0.09, 0.1, 0.1], { bay: 4.5, floor: 7.6, lit: 0.75, flags: ALL_ROUND }), part(b, 7.6, top, Skin.Slab, tint, { ...o, flags: ALL_ROUND }), part(inner(b, 0.4, 0.4, 0.4, 0.4), top, h, Skin.Plain, [tint[0] * 0.6 + 0.045, tint[1] * 0.6 + 0.045, tint[2] * 0.6 + 0.045], { roof: Roof.Pale }));
     plant(parts, b, h, 0.4);
-    if (h > 90) beacons.push({ x: b.x, z: b.z, h: h + 1.5 });
+    if (h > 90) beacons.push({ building: buildings.length, x: b.x, z: b.z, h: h + 1.5 });
     return h;
   };
   /** Glass of the last forty years: a podium on the street line, one or two shafts, a cut or stepped top. */
@@ -459,7 +459,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
     const style = rand();
     if (style < 0.2 && h > 110) {
       parts.push(part(s, pod, h, Skin.Glass, tint, { ...o, taper: between(0.62, 0.85) }));
-      beacons.push({ x: s.x, z: s.z, h: h + 1.5 });
+      beacons.push({ building: buildings.length, x: s.x, z: s.z, h: h + 1.5 });
       return h;
     }
     if (style < 0.32) {
@@ -476,7 +476,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
       if (h > 170 && chance(0.4)) mast(parts, u, h, h * 0.13);
     }
     plant(parts, r, pod, 0.15);
-    if (h > 90) beacons.push({ x: s.x, z: s.z, h: h + 1.5 });
+    if (h > 90) beacons.push({ building: buildings.length, x: s.x, z: s.z, h: h + 1.5 });
     return h;
   };
   /** The pencils of 57th Street. */
@@ -488,7 +488,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
       const y0 = 24 + ((h - 24) * i) / n, y1 = 24 + ((h - 24) * (i + 1)) / n;
       parts.push(part(s, y0, y1 - 4.5, chance(0.5) ? Skin.Glass : Skin.Slab, tint, { bay: 3, floor: 4.2, flags: ALL_ROUND, lit: 0.12, seed: 0.37 }), part(inner(s, 0.6, 0.6, 0.6, 0.6), y1 - 4.5, y1, Skin.Plain, [0.07, 0.07, 0.075]));
     }
-    beacons.push({ x: s.x, z: s.z, h: h + 1.5 });
+    beacons.push({ building: buildings.length, x: s.x, z: s.z, h: h + 1.5 });
     return h;
   };
   /** Post-war white (and tan, and red) brick: a slab of balconies over shops, set back in one or two steps. */
@@ -510,7 +510,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
       const s = inner(r, Math.max(1.5, r.hx - 15), Math.max(1.5, r.hx - 15), 2.5, Math.max(1.5, r.hz * 2 - 26));
       parts.push(part(s, pod, h, chance(0.6) ? Skin.Slab : Skin.Glass, tint, { bay: 3.2, floor: fh, flags: ALL_ROUND, lit: 0.24, roof: Roof.Pale }));
       bulkhead(parts, s, h, [0.4, 0.4, 0.4], true);
-      if (h > 80) beacons.push({ x: s.x, z: s.z, h: h + 7 });
+      if (h > 80) beacons.push({ building: buildings.length, x: s.x, z: s.z, h: h + 7 });
     }
     return h;
   };
@@ -520,7 +520,7 @@ export async function planBuildings(streets: Streets, roads: Corridors, breathe:
     parts.push(part(r, 0, pod, chance(0.5) ? Skin.Slab : Skin.Glass, vary(pick([[0.13, 0.12, 0.115], [0.17, 0.14, 0.11], [0.12, 0.14, 0.16]] as RGB[])), { bay: 3, floor: 4.2, lit: 0.4, flags: f | ALL_ROUND | Flag.Shop, roof: Roof.Pale, rim: Rim.Parapet }));
     const s = inner(r, 3, 3, 7, 1);
     parts.push(part(s, pod, h, chance(0.6) ? Skin.Glass : Skin.Slab, tint, { bay: 1.5, floor: 4, flags: ALL_ROUND, lit: 0.3, roof: Roof.Pale }));
-    beacons.push({ x: s.x, z: s.z, h: h + 1.5 });
+    beacons.push({ building: buildings.length, x: s.x, z: s.z, h: h + 1.5 });
     return h;
   };
   const shed = (parts: Part[], r: Lot, f: number): number => {

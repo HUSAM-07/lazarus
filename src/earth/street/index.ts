@@ -14,7 +14,7 @@ import { Print } from "./print";
 import { Scatter } from "./scatter";
 import { poster, Screens } from "./screens";
 import { Signals } from "./signals";
-import { createSteam } from "./steam";
+import { createSteam, engineSteam } from "./steam";
 import { Traffic, type NearCar, type Obstacle } from "./traffic";
 import { Trees } from "./trees";
 import { Fleet } from "./vehicles";
@@ -27,9 +27,14 @@ export interface Street extends EarthModule {
   /** Moving vehicles whose middle is within `r` of a point: how many; fills `out` and reuses what is in it. */
   near(x: number, z: number, r: number, out: NearCar[]): number;
   /** A vehicle was struck: it stops for a while. */
-  hit(id: number, seconds?: number): void;
+  hit(id: number, seconds?: number, speed?: number): void;
   /** The player, on foot or at the wheel: cars brake for it and people step aside. */
   obstacle: Obstacle | null;
+  breakProp(id: number): boolean;
+  damageParked(id: number, power: number): boolean;
+  bonnetSteam(x: number, y: number, z: number, damage: number): void;
+  resetDamage(): void;
+  readonly people: People | null;
   readonly traffic: Traffic | null;
   /** False: no detailed models next to the camera. For measuring what they cost. */
   closeCars: boolean;
@@ -37,7 +42,7 @@ export interface Street extends EarthModule {
   light(x: number, z: number, dx: number, dz: number): ReturnType<Signals["ahead"]>;
 }
 
-export function createStreet(city: City): Street {
+export function createStreet(city: City, hasPlazas: () => boolean): Street {
   const object = new Group();
   const trash: { dispose(): void }[] = [];
   const uPx = { value: 900 };
@@ -52,6 +57,7 @@ export function createStreet(city: City): Street {
     },
   };
   const more: SolidBox[] = [];
+  const bonnet = { x: 0, y: 0, z: 0, damage: 0 };
 
   async function init(ctx: EarthCtx) {
     const { height, breathe } = ctx;
@@ -81,7 +87,7 @@ export function createStreet(city: City): Street {
     const sheet = await print.texture(breathe);
     paint.sheet = cars.sheet = sheet;
     await breathe();
-    things = new Scatter(kinds((d, o, far) => cars.push(d[o + 5], far, d[o], d[o + 1], d[o + 2], d[o + 3], 0, 0, d[o + 4], 0, 8)), paint, low ? 0.6 : 1);
+    things = new Scatter(kinds((d, o, far) => cars.push(d[o + 5], far, d[o], d[o + 1], d[o + 2], d[o + 3], 0, 0, d[o + 4], 0, d[o + 7] >= 1 ? 14 : 8, 1, d[o + 7])), paint, low ? 0.6 : 1);
     await breathe();
     const put = await place(plan, pave, signals, names.of, height, ctx.solids, things, breathe);
     await things.build(breathe);
@@ -89,13 +95,15 @@ export function createStreet(city: City): Street {
     await breathe();
     await trees.plant(put.trees, breathe);
     steam = await createSteam(put.steam, low ? 0.6 : 1, breathe);
+    cars.steam = engineSteam(steam, low);
     await breathe();
-    people = new People(plan, pave, signals, traffic, height, low);
+    people = new People(plan, pave, signals, traffic, height, low, hasPlazas());
     people.obstacle = obstacle;
     await people.settle(breathe);
     await breathe();
     screens = new Screens();
     await screens.build(ctx.solids, height, pave, ads, breathe);
+    city.onPower = screens.power;
     await breathe();
     const lamps = createLights(put.lights, uPx);
     object.add(...cars.meshes, ...things.meshes, trees.object, ...steam.meshes, ...people.crowds.map((c) => c.mesh), screens.object, lamps);
@@ -117,6 +125,7 @@ export function createStreet(city: City): Street {
       things.gather(cam, fx, fy, fz, cos, k);
       fleet.hold();
     }
+    if (bonnet.damage > 0.65 && ((cam.x - bonnet.x) ** 2 + (cam.y - bonnet.y) ** 2 + (cam.z - bonnet.z) ** 2) < 100 ** 2) fleet.vent(bonnet.x, bonnet.y, bonnet.z, 0.51, bonnet.damage);
     // In the street the next blocks hide what is far off.
     const t = traffic, far = Math.min(low ? 2600 : 4200, 1500 + 20 * Math.max(0, f.agl));
     for (let i = 0; i < t.count; i++) {
@@ -128,7 +137,7 @@ export function createStreet(city: City): Street {
       if (d > 14 && dx * fx + dy * fy + dz * fz < d * cos - 17) continue;
       const go = t.v[i] * Math.min(0.4, now - t.moved[i]), x = t.x[i] + Math.cos(t.yaw[i]) * go, z = t.z[i] - Math.sin(t.yaw[i]) * go;
       (dx = x - cam.x), (dz = z - cam.z), (d = Math.sqrt(dx * dx + dy * dy + dz * dz));
-      fleet.push(t.model[i], d * k, x, y, z, t.yaw[i], t.pitch[i], t.odo[i], t.seed[i], t.cab[i], t.lamps[i], t.seen(i));
+      fleet.push(t.model[i], d * k, x, y, z, t.yaw[i], t.pitch[i], t.odo[i], t.seed[i], t.cab[i], t.lamps[i], t.seen(i), t.damage[i]);
     }
     trees.update(cam, fx, fy, fz, cos, k, f.agl);
     if (steam.due(cam, fx, fy, fz, k, f.agl)) steam.gather(cam, fx, fy, fz, cos, k);
@@ -145,7 +154,17 @@ export function createStreet(city: City): Street {
     update,
     shadowCasters: (): Object3D[] => trees?.casters ?? [],
     near: (x, z, r, out) => traffic?.near(x, z, r, out) ?? 0,
-    hit: (id, seconds) => traffic?.hit(id, seconds),
+    bonnetSteam(x, y, z, damage) {
+      bonnet.x = x; bonnet.y = y; bonnet.z = z; bonnet.damage = damage;
+    },
+    breakProp: id => things?.breakProp(id) ?? false,
+    damageParked: (id, power) => things?.damageParked(id, power) ?? false,
+    resetDamage() {
+      bonnet.damage = 0;
+      things?.resetDamage();
+      traffic?.resetDamage();
+    },
+    hit: (id, seconds, speed) => traffic?.hit(id, seconds, speed),
     light: (x, z, dx, dz) => signals?.ahead(x, z, dx, dz, earthUniforms.eTime.value as number) ?? null,
     get closeCars() {
       return fleet?.detailed ?? true;
@@ -154,6 +173,7 @@ export function createStreet(city: City): Street {
       if (fleet) fleet.detailed = on;
       things?.stale();
     },
+    get people() { return people; },
     get traffic() {
       return traffic;
     },

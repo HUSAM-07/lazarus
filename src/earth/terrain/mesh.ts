@@ -109,6 +109,20 @@ export class Patches {
       }
   }
 
+  /** Radius around the eye known to contain no sea surface. These minima
+   * already cover the interpolation footprint and have a 3 m safety margin. */
+  dryRadius(x: number, z: number) {
+    if (!this.lows.length || Math.max(Math.abs(x), Math.abs(z)) > EARTH.innerSize / 2 - 4 * BLOCK) return 0;
+    const n = EARTH.outerSize / BLOCK, i = Math.floor(x / BLOCK), j = Math.floor(z / BLOCK);
+    let radius = BLOCK * 2;
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+      if (this.lows[0][(j + dz + n / 2) * n + i + dx + n / 2] > 1) continue;
+      const left = (i + dx) * BLOCK, top = (j + dz) * BLOCK;
+      radius = Math.min(radius, Math.hypot(Math.max(left - x, x - left - BLOCK, 0), Math.max(top - z, z - top - BLOCK, 0)));
+    }
+    return Math.max(0, radius - 32);
+  }
+
   private roofAt(x: number, z: number) {
     const n = this.roofN, u = Math.max(0, Math.min(n - 1.001, (x / EARTH.outerSize + 0.5) * n - 0.5)), v = Math.max(0, Math.min(n - 1.001, (z / EARTH.outerSize + 0.5) * n - 0.5));
     const i = u | 0, j = v | 0, a = u - i, b = v - j, c = j * n + i, r = this.roof;

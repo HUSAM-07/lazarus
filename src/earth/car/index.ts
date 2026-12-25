@@ -3,7 +3,8 @@ import { createCarAudio } from "../../audio/car";
 import type { Input } from "../../engine/input";
 import { Ground } from "../ground";
 import { CAR_BAY, FIELD, HANGAR } from "../layout";
-import type { Solids } from "../types";
+import type { SolidBox, Solids } from "../types";
+import { boxFraction, type ShotPoint } from "./damage";
 import { CarCamera, type View } from "./camera";
 import { Chart, type Place } from "./chart";
 import { CarHud } from "./hud";
@@ -22,7 +23,9 @@ export interface Hazard { x: number; z: number; r: number; vx?: number; vz?: num
 /** The street module, as far as the car knows it: `near` gives moving vehicles only; whatever is parked is in the solids. */
 export interface Streets {
   near(x: number, z: number, r: number, out: Mover[]): number;
-  hit(id: number, seconds?: number): void;
+  hit(id: number, seconds?: number, speed?: number): void;
+  damageParked?(id: number, power: number): void;
+  bonnetSteam?(x: number, y: number, z: number, damage: number): void;
   obstacle: Hazard | null;
 }
 
@@ -37,6 +40,8 @@ export interface CarDeps {
   /** The hangar shades its own floor under a car. */
   airport?: { carAt(x: number | null, z?: number, angle?: number): void } | null;
   hudRoot: HTMLElement;
+  sharedMap?: boolean;
+  scenery?(box: SolidBox): void;
   audioOut?(): { ctx: AudioContext; out: AudioNode } | null;
   toast?(title: string, text?: string): void;
 }
@@ -82,13 +87,15 @@ export type Car = ReturnType<typeof createCar>;
 /** The car: parked in the hangar until somebody gets in. walk.ts decides who does. */
 export function createCar(deps: CarDeps) {
   const { renderer, ground, solids, street } = deps;
-  const screen = new CarScreen(), model = new CarModel(renderer, solids, screen.texture), hud = new CarHud(deps.hudRoot), hit = Ground.hit();
+  const screen = new CarScreen(), model = new CarModel(renderer, solids, screen.texture), hud = new CarHud(deps.hudRoot, deps.sharedMap), hit = Ground.hit();
   const camera = new CarCamera(ground, solids, hit);
   let roads = new Roads(null), chart: Chart | null = null, audio: ReturnType<typeof createCarAudio> | null = null;
   // Its own radius of traffic, asked for by the body; and what a bump does to everybody.
-  const traffic: Traffic | null = street ? { near: (x, z, r, out) => street.near(x, z, r, out), hit: (id) => (tele.struck++, street.hit(id, 6)) } : null;
+  const traffic: Traffic | null = street ? { near: (x, z, r, out) => street.near(x, z, r, out), hit: (id, speed) => (tele.struck++, street.hit(id, 6, speed)) } : null;
   model.traffic = street ?? null;
   const body = new CarBody(ground, solids, { raise: (x, z) => roads.raise(x, z), grip: (x, z) => roads.grip(x, z) }, {
+    scenery: deps.scenery,
+    parked: (id, power) => street?.damageParked?.(id, power),
     bump: (v) => {
       tele.knocks++;
       tele.hardest = Math.max(tele.hardest, v);
@@ -106,8 +113,9 @@ export function createCar(deps: CarDeps) {
   const place: Place = { x: 0, z: 0, hx: 0, hz: -1, left: -1, street: "", route: [] };
   const sound = { rpm: 0, throttle: 0, brake: 0, forward: 0, slide: 0, grounded: 4, shifting: false, paved: 1, cabin: false, horn: false, blink: false, on: false };
   const hazard: Hazard = { x: 0, z: 0, r: 2.6, vx: 0, vz: 0, hx: SPEC.length / 2, hz: SPEC.width / 2, angle: 0 };
+  const shotStart = new Vector3(), shotTravel = new Vector3(), shotInverse = body.quaternion.clone();
   const nose = new Vector3(), tmp = new Vector3(), still = new Vector3(), movers: Mover[] = [];
-  let state: "parked" | "driving" = "parked", door = 0, doorTo = 0, helm = 0, dash = 0, lights = false, signal = 0, signalled = 0, turned = 0, since = 1, blurred = false, stuck = 0, arrived = false, ready = false, clock = 0, heard = "";
+  let state: "parked" | "driving" = "parked", door = 0, doorTo = 0, helm = 0, dash = 0, lights = false, signal = 0, signalled = 0, turned = 0, since = 1, blurred = false, stuck = 0, arrived = false, ready = false, clock = 0, hazards = 0, heard = "";
 
   const aim = () => {
     nose.set(0, 0, -1).applyQuaternion(body.quaternion);
@@ -118,8 +126,12 @@ export function createCar(deps: CarDeps) {
     // Under the roof, not on it.
     body.place(CAR_BAY.x, CAR_BAY.z, FIELD.elevation + 2, -1, 0);
     aim();
+    model.object.position.copy(body.position);
+    model.object.quaternion.copy(body.quaternion);
+    model.pose.dents.set(body.dents);
+    model.pose.left = model.pose.right = hazards = 0;
   };
-  const say = (): readonly [string, string] | null => (body.drowned ? ["R", "Back on the road"] : body.tipped && stuck > 0.8 ? ["R", "Back on its wheels"] : stuck > 4 ? ["R", "Back on the road"] : null);
+  const say = (): readonly [string, string] | null => (body.damage >= 1 ? ["R", "Recover disabled car"] : body.drowned ? ["R", "Back on the road"] : body.tipped && stuck > 0.8 ? ["R", "Back on its wheels"] : stuck > 4 ? ["R", "Back on the road"] : null);
 
   /** Back on the nearest road, in the right-hand lane, where nobody is standing: here, or a car's length further on or back, up to 48 m. */
   function recover() {
@@ -162,6 +174,7 @@ export function createCar(deps: CarDeps) {
   function pose(dt: number) {
     const p = model.pose, on = state === "driving";
     door += Math.sign(doorTo - door) * Math.min(Math.abs(doorTo - door), dt / 0.62);
+    p.dents.set(body.dents);
     p.door = door * door * (3 - 2 * door);
     helm += (body.steer * HELM - helm) * ease(22, dt);
     p.steer = body.steer;
@@ -186,6 +199,7 @@ export function createCar(deps: CarDeps) {
     const beat = signal && (clock - signalled) % 0.72 < 0.4 ? (((clock - signalled) % 0.72) / 0.26) : 0;
     p.left = signal < 0 ? Math.min(1, beat) : 0;
     p.right = signal > 0 ? Math.min(1, beat) : 0;
+    if (body.damage >= 1) p.left = p.right = hazards < 0.39 ? 1 : 0;
     const fade = ease(14, dt), to = (k: "head" | "day" | "stop" | "reverse" | "tail", v: number) => (p[k] += (v - p[k]) * fade);
     to("head", on && lights ? 1 : 0);
     to("day", on ? 1 : door > 0.1 ? 0.5 : 0);
@@ -242,7 +256,7 @@ export function createCar(deps: CarDeps) {
     }
     if (!audio) return;
     const s = sound, b = body;
-    s.on = on;
+    s.on = on && b.damage < 1;
     s.rpm = b.rpm;
     s.throttle = on ? b.throttle : 0;
     s.brake = b.brake;
@@ -270,6 +284,7 @@ export function createCar(deps: CarDeps) {
     tele: tele as Readonly<CarTele>,
     /** For tests and the lab. */
     body,
+    get roads() { return roads; },
     route: place.route,
     model,
     get state() {
@@ -387,6 +402,14 @@ export function createCar(deps: CarDeps) {
     beforeRender(cam: PerspectiveCamera, dt: number, marked: boolean) {
       if (!ready) return;
       const near = tmp.copy(cam.position).sub(body.position).length();
+      if (body.damage >= 1) {
+        hazards = (hazards + dt) % 0.78;
+        model.pose.left = model.pose.right = hazards < 0.39 ? 1 : 0;
+      }
+      if (street?.bonnetSteam) {
+        tmp.set(0.16, 0.72, -1.6).applyQuaternion(body.quaternion).add(body.position);
+        street.bonnetSteam(tmp.x, tmp.y, tmp.z, body.damage);
+      }
       model.update(cam.position, camera.view === "inside" && state === "driving");
       const h = Math.abs(body.position.x - HANGAR.x) < HANGAR.hx && Math.abs(body.position.z - HANGAR.z) < HANGAR.hz;
       deps.airport?.carAt(h ? body.position.x : null, body.position.z, Math.atan2(-nose.z, nose.x));
@@ -397,6 +420,24 @@ export function createCar(deps: CarDeps) {
     /** Point of the car's frame → world. */
     toWorld(p: Vector3) {
       return p.applyQuaternion(body.quaternion).add(body.position);
+    },
+    traceShot(from: ShotPoint, to: ShotPoint) {
+      if (!ready) return Infinity;
+      shotInverse.copy(body.quaternion).invert();
+      shotStart.copy(from).sub(body.position).applyQuaternion(shotInverse);
+      shotTravel.copy(to).sub(from).applyQuaternion(shotInverse);
+      return boxFraction(shotStart.x, shotStart.y - SPEC.height / 2, shotStart.z - (SPEC.tail + SPEC.nose) / 2,
+        shotTravel.x, shotTravel.y, shotTravel.z, SPEC.width / 2, SPEC.height / 2, SPEC.length / 2);
+    },
+    damageBy(power: number, point?: ShotPoint) {
+      if (!ready) return false;
+      let wrecked = false;
+      if (point) {
+        shotStart.copy(point).sub(body.position).applyQuaternion(shotInverse.copy(body.quaternion).invert());
+        wrecked = body.damageBy(power, shotStart.x, shotStart.z);
+      } else wrecked = body.damageBy(power);
+      model.pose.dents.set(body.dents);
+      return wrecked;
     },
     recover,
     /** Anywhere (tests, restarts): nose along (dx, dz), on what is under height y. */

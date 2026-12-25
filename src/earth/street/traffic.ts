@@ -1,3 +1,4 @@
+import { boxFraction, crashDamage, type ShotPoint } from "../car/damage";
 import { mulberry32 } from "../../engine/noise";
 import { downtown } from "../city/streets";
 import { toGrid } from "../layout";
@@ -78,6 +79,8 @@ export class Traffic {
   readonly yaw: Float32Array;
   readonly pitch: Float32Array;
   readonly v: Float32Array;
+  /** 0 intact, 1 immobilized. The same value deforms every mesh LOD. */
+  readonly damage: Float32Array;
   readonly model: Uint8Array;
   /** 1: a yellow cab. */
   readonly cab: Uint8Array;
@@ -162,7 +165,7 @@ export class Traffic {
   constructor(private net: Network, private signals: Signals, _chains: number, private max: number) {
     const n = max;
     const f = (size = n) => new Float32Array(size), i = (size = n) => new Int32Array(size).fill(-1), b = (size = n) => new Uint8Array(size);
-    (this.x = f()), (this.y = f()), (this.z = f()), (this.yaw = f()), (this.pitch = f()), (this.v = f()), (this.seed = f()), (this.odo = f()), (this.moved = f());
+    (this.damage = f()), (this.x = f()), (this.y = f()), (this.z = f()), (this.yaw = f()), (this.pitch = f()), (this.v = f()), (this.seed = f()), (this.odo = f()), (this.moved = f());
     (this.model = b()), (this.cab = b()), (this.lamps = b()), (this.booked = b()), (this.limbo = b());
     (this.s = f()), (this.rx = f()), (this.rz = f()), (this.lat = f()), (this.pace = f()), (this.wait = f()), (this.stun = f()), (this.aim = f()), (this.stuck = f()), (this.gone = f()), (this.still = f());
     (this.link = i()), (this.seg = i()), (this.ahead = i()), (this.behind = i()), (this.close = i());
@@ -301,6 +304,7 @@ export class Traffic {
   /** Set a car down at the back of a lane, its front axle `s` along. */
   private put(i: number, l: number, s: number) {
     this.join(i, l);
+    this.damage[i] = 0;
     this.s[i] = s;
     this.booked[i] = 0;
     this.wait[i] = this.lat[i] = this.aim[i] = this.stuck[i] = this.gone[i] = this.still[i] = this.stun[i] = 0;
@@ -465,7 +469,10 @@ export class Traffic {
       const dt = Math.min(0.3, Math.max(0, t - moved[i]));
       moved[i] = t;
       if (this.limbo[i]) this.respawn(i);
-      else if (dt > 0) this.drive(i, dt, t);
+      else if (this.damage[i] >= 1) {
+        // Keep its place in the queue. The usual off-screen tow releases every reservation.
+        if (this.away && (this.still[i] += dt) > 25) this.vanish(i);
+      } else if (dt > 0) this.drive(i, dt, t);
       this.stats.moved++;
     }
   }
@@ -491,7 +498,7 @@ export class Traffic {
 
   private drive(i: number, dt: number, t: number) {
     const { net, s, link, plan } = this, model = this.model[i], size = SIZE[model], nose = size.nose, speed = this.v[i], L = link[i];
-    let v0 = net.speed[L] * this.pace[i], slow = 0, signal = 0, blocked = 1e9;
+    let v0 = net.speed[L] * this.pace[i] * (1 - 0.45 * this.damage[i]), slow = 0, signal = 0, blocked = 1e9;
     // Look down the road: along this link and the booked ones after it, to the first car or stop line. base: from my bumper to the start of the link.
     let base = -(s[i] + nose), j = this.ahead[i], k = 0;
     const lone = j < 0;
@@ -843,8 +850,57 @@ export class Traffic {
     }
     return m;
   }
-  /** The player has run into car `id`: it stops where it is for a while. */
-  hit(id: number, seconds = 5) {
+  /** Nearest visible traffic body along this finite segment. Short local shots reuse
+   * the near list. Bounding intervals reject distant blocks before the oriented test. */
+  traceShot(from: ShotPoint, to: ShotPoint): { id: number; t: number } | null {
+    const local = this.frame > 0 && Math.max(Math.hypot(from.x - this.eye.x, from.z - this.eye.z), Math.hypot(to.x - this.eye.x, to.z - this.eye.z)) < CLOSE - 24;
+    const n = local ? this.closeCount : this.count, dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const loX = Math.min(from.x, to.x) - 23, hiX = Math.max(from.x, to.x) + 23, loY = Math.min(from.y, to.y) - 4, hiY = Math.max(from.y, to.y);
+    const loZ = Math.min(from.z, to.z) - 23, hiZ = Math.max(from.z, to.z) + 23;
+    let hit = -1, fraction = Infinity;
+    for (let k = 0; k < n; k++) {
+      const i = local ? this.close[k] : k, x = this.x[i], y = this.y[i], z = this.z[i];
+      if (x < loX || x > hiX || y < loY - 2 || y > hiY + 2 || z < loZ || z > hiZ || this.limbo[i] || this.seen(i) < 0.5) continue;
+      const g = SIZE[this.model[i]], c = Math.cos(this.yaw[i]), s = Math.sin(this.yaw[i]), px = from.x - x, pz = from.z - z;
+      // Far traffic is extrapolated between simulation ticks by the renderer.
+      const go = this.v[i] * Math.min(0.4, this.now - this.moved[i]);
+      const u = px * c - pz * s - go, du = dx * c - dz * s;
+      const cp = 1 / Math.hypot(1, this.pitch[i]), sp = cp * this.pitch[i], py = from.y - y;
+      const t = boxFraction(cp * u + sp * py, cp * py - sp * u - g.h / 2, px * s + pz * c,
+        cp * du + sp * dy, cp * dy - sp * du, dx * s + dz * c, g.len / 2, g.h / 2, g.hw);
+      if (t < fraction) { hit = i; fraction = t; }
+    }
+    return hit >= 0 ? { id: hit, t: fraction } : null;
+  }
+
+  resetDamage() {
+    for (let i = 0; i < this.count; i++) {
+      if (this.damage[i] > 0) {
+        this.still[i] = this.stun[i] = this.damage[i] = this.lamps[i] = 0;
+      }
+    }
+  }
+
+  damageBy(id: number, power: number) {
+    if (id < 0 || id >= this.count || this.limbo[id] || !(power > 0) || !Number.isFinite(power)) return false;
+    if (this.damage[id] >= 1) return false;
+    this.damage[id] = Math.min(1, this.damage[id] + power);
+    if (this.damage[id] >= 1) {
+      // Pin the wreck at the drawn location, including the unstepped part of its lane tick.
+      const go = this.v[id] * Math.min(0.4, Math.max(0, this.now - this.moved[id]));
+      this.x[id] += Math.cos(this.yaw[id]) * go;
+      this.z[id] -= Math.sin(this.yaw[id]) * go;
+      this.moved[id] = this.now;
+      this.still[id] = this.v[id] = 0;
+      this.lamps[id] = 6;
+      return true;
+    }
+    return false;
+  }
+
+  /** Road impacts brake the driver and deform the body in proportion to closing speed. */
+  hit(id: number, seconds = 5, speed = 0) {
+    this.damageBy(id, crashDamage(speed));
     // Whoever is pushed again and again must still get away: not twice in ten seconds.
     if (this.stun[id] !== 0) return;
     this.stun[id] = seconds;

@@ -15,7 +15,7 @@ import { ARM, DIMS, FINGERS } from "./rig";
  * stays exactly where it was put, whatever the body above it does.
  */
 export interface PersonPose {
-  mode: "idle" | "walk" | "run" | "air" | "sit" | "drive";
+  mode: "idle" | "walk" | "run" | "air" | "swim" | "climb" | "sit" | "drive";
   /** m/s over the ground. */
   speed: number;
   /** Gait cycle (rad): a heel strikes at every multiple of π (right foot at 0). NaN: he counts his own steps. */
@@ -26,6 +26,8 @@ export interface PersonPose {
   steer: number;
   /** Where he looks, from straight ahead (rad): yaw + = left, pitch + = up. */
   look: { yaw: number; pitch: number };
+  /** Flight controls, in the seated body's frame (metres to each grip). */
+  controls?: { left: Vector3; right: Vector3 };
 }
 /** The steering wheel, from the middle of the hips (root + dims.pelvis − 0.03): centre, rake from vertical (rad), rim radius. */
 export interface Wheel { x: number; y: number; z: number; rake: number; radius: number }
@@ -182,10 +184,54 @@ export class Mover {
 
     this.look(p, dt, t);
     if (seated) this.seat(p, t);
+    else if (p.mode === "swim") this.swim();
+    else if (p.mode === "climb") this.climb();
     else if (p.mode === "air") this.fly(dt);
     else this.tread(p, v, dt, t, yaw0);
     this.hands(p, t);
     this.finish(dt);
+  }
+
+  /** Opposite hand and foot exchange rungs while the other pair bears weight. */
+  private climb() {
+    const b = this.bones;
+    b.pelvis.position.set(.03 * sin(this.phase), DIMS.pelvis - .06, .04);
+    b.pelvis.rotation.set(-.10, .055 * sin(this.phase), 0);
+    b.spine.rotation.set(.06, 0, 0);
+    b.chest.rotation.set(-.04, -.10 * sin(this.phase), 0);
+    for (const s of [-1, 1] as const) {
+      const c = s < 0 ? "L" : "R", reach = .5 + .5 * s * cos(this.phase);
+      b[`clav${c}`].rotation.set(0, 0, s * .035);
+      b[`shoulder${c}`].rotation.set(1.26 + reach * 1.20, 0, s * .14, "YXZ");
+      b[`elbow${c}`].rotation.set(1.14 - .85 * reach, 0, 0);
+      b[`wrist${c}`].rotation.set(-.16, s * .12, 0);
+      b[`hip${c}`].rotation.set(.36 + .64 * (1 - reach), 0, s * .065);
+      b[`knee${c}`].rotation.set(-.38 - .92 * (1 - reach), 0, 0);
+      b[`ankle${c}`].rotation.set(.08 + .24 * (1 - reach), 0, 0);
+      b[`toe${c}`].rotation.set(0, 0, 0);
+    }
+  }
+
+  /** Scull upright at rest, then extend into an alternating head-up crawl. */
+  private swim() {
+    const b = this.bones, stroke = this.phase, glide = smooth(0.09, 1.15, this.speed);
+    b.pelvis.position.set(0, DIMS.pelvis + 0.035 * sin(stroke * 2), 0);
+    b.pelvis.rotation.set(mix(-0.12, -1.16, glide), 0, 0.06 * glide * cos(stroke));
+    b.spine.rotation.set(0.05, 0.10 * glide * cos(stroke), 0);
+    b.chest.rotation.set(0.07, 0.13 * glide * cos(stroke), 0);
+    for (const s of [-1, 1] as const) {
+      const c = s < 0 ? "L" : "R", a = stroke + (s < 0 ? PI : 0), pull = cos(a), lift = sin(a);
+      const kick = sin(3 * a);
+      b[`hip${c}`].rotation.set(mix(0.40 + 0.26 * pull, 0.05 + 0.18 * kick, glide), 0, s * mix(0.18, 0.055, glide));
+      b[`knee${c}`].rotation.set(-mix(0.64 - 0.30 * lift, 0.18 + 0.24 * max(0, -kick), glide), 0, 0);
+      b[`ankle${c}`].rotation.set(-0.36, 0, 0);
+      b[`toe${c}`].rotation.set(0, 0, 0);
+      b[`clav${c}`].rotation.set(0, s * 0.10 * pull * glide, 0);
+      b[`shoulder${c}`].rotation.set(mix(0.53 + 0.16 * pull, 1.27 + 1.56 * pull, glide),
+        s * 0.22 * lift, s * mix(0.82 + 0.22 * lift, 0.22 + 0.86 * max(0, lift), glide), "YXZ");
+      b[`elbow${c}`].rotation.set(mix(0.65 + 0.18 * lift, 0.24 + 1.10 * max(0, lift), glide), 0, 0);
+      b[`wrist${c}`].rotation.set(0.13 + 0.15 * lift, s * 0.22, s * -0.12);
+    }
   }
 
   // -------------------------------------------------------------------- on foot
@@ -396,6 +442,17 @@ export class Mover {
       f.planted = false;
       this.leg(f);
     }
+    if (p.controls) {
+      this.trunk();
+      for (const s of [-1, 1] as const) {
+        const throttle = s < 0;
+        b[throttle ? "clavL" : "clavR"].rotation.set(0, 0, 0);
+        this.hold(s, throttle ? p.controls.left : p.controls.right,
+          IN.set(throttle ? 0.12 : -1, throttle ? -1 : -0.15, 0).normalize(),
+          F.set(0, throttle ? -0.15 : -0.45, -1).normalize(), 0.022);
+      }
+      return;
+    }
     if (!drive) {
       // Hands on the thighs, palms down.
       this.trunk();
@@ -448,7 +505,7 @@ export class Mover {
 
   // -------------------------------------------------------------------- hands, head, helpers
   private hands(p: PersonPose, t: number) {
-    const b = this.bones, grip = p.mode === "drive" ? 1 : 0, fist = this.runK * this.gaitK;
+    const b = this.bones, grip = p.mode === "drive" || p.mode === "climb" || p.controls ? 1 : 0, fist = this.runK * this.gaitK;
     for (const s of [-1, 1] as const) {
       const c = s < 0 ? "L" : "R";
       FINGERS.forEach((f, i) => {

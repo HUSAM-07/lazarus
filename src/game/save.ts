@@ -6,6 +6,9 @@ export interface Settings {
   /** Mouse sensitivity multiplier, 0.4–2. */
   sensitivity: number;
   invertY: boolean;
+  earthMap: boolean;
+  adaptiveEarth: boolean;
+  mapOpacity: number;
   /** Master volume 0–1. */
   volume: number;
   /** Effects (engines, impacts, UI) and music volumes, 0–1, under the master. */
@@ -27,7 +30,7 @@ interface SaveData {
 
 const KEY = "saad-in-space.v1";
 const DEFAULTS: SaveData = {
-  settings: { sensitivity: 1, invertY: false, volume: 0.8, sfxVolume: 0.9, musicVolume: 0.6, quality: "high" },
+  settings: { sensitivity: 1, invertY: false, earthMap: true, adaptiveEarth: false, mapOpacity: 0.8, volume: 0.8, sfxVolume: 0.9, musicVolume: 0.6, quality: "high" },
   records: {},
 };
 

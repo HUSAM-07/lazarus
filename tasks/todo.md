@@ -543,3 +543,15 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [ ] Cupola hatch from above slow to start; coarse facets listed in `local.md`.
 - [x] Idlewild to Times Square five times: all arrived; knocks 6, 1, 1, 1, 0.
 - [x] Earth frame rate on a quiet Mac: 52 to 58 fps at 3024 x 1890, old and new alike.
+
+# Times Square release
+
+- [x] Three pedestrian plazas with street furniture, storefront detail and an interactive espresso counter.
+- [x] Continue M-11 after the drive, park, step out and collect coffee from Mara.
+- [x] Use the detailed pilot in the flight deck, car and street. Keep nearby facial detail and palm-to-control placement.
+- [x] Map the café, parked car, ship and landing pad. Save the map visibility and opacity.
+- [x] Mix crowd voices by proximity, time shoe contacts to the gait and distinguish station hardware from interface clicks.
+- [x] Swim from shore and recover from an afloat ship using the side ladder.
+- [x] Earth nose guns, crash damage for road vehicles, breakable street furniture and staged city building damage.
+- [ ] Benchmark the street walk on a physical Windows machine.
+- [ ] Build the planned character roster, passengers and enterable café interior.

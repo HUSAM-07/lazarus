@@ -5,7 +5,7 @@ import type { Harbor } from "../world/harbor";
 import type { Interactable } from "./build";
 import { Crew, RADIUS } from "./crew";
 import { oldHolds, oldItems, oldRoom } from "./hands/legacy";
-import { Interactions, type Prop } from "./interact";
+import { Interactions, type ControlKind, type Prop } from "./interact";
 import { BUDGET, Interior } from "./interior";
 import { air, bodyLight } from "./kit/light";
 import { type CellId, type HatchDef, CELLS, HATCHES } from "./layout";
@@ -28,6 +28,7 @@ export type AboardState = "out" | "hatch" | "in" | "egress";
 export interface AboardEvents {
   toast(title: string, sub?: string, big?: boolean): void;
   sound(kind: "click" | "latch" | "warn" | "capture"): void;
+  hardware?(kind: ControlKind | "impact", strength: number): void;
   shake?(a: number): void;
 }
 
@@ -81,8 +82,13 @@ export class Aboard {
     this.things.on((e) => {
       // The camera's shutter: a photograph of wherever you are.
       if (e.type === "use" && e.on && e.prop.def.use === "shutter" && this.cell) this.photograph();
-      else if (e.type === "control" && !e.control.def.id.startsWith("old:")) ev.sound("click");
-      else if (e.type === "bump" && e.speed > 0.5) ev.sound("click");
+      else if (e.type === "control" && !e.control.def.id.startsWith("old:")) {
+        if (ev.hardware) ev.hardware(e.control.def.kind, 0.7);
+        else ev.sound("click");
+      } else if (e.type === "bump" && e.speed > 0.5) {
+        if (ev.hardware) ev.hardware("impact", Math.min(1, e.speed * Math.sqrt(e.prop.def.mass) * 0.4));
+        else ev.sound("click");
+      }
     });
     this.systems = new StationSystems((id) => this.interior.isOpen(id));
     this.screens = new StationScreens(hudRoot, this.systems, { toast: (a, b) => ev.toast(a, b), click: () => ev.sound("click"), procedure: () => this.procedure() }, this.interior);

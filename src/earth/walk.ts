@@ -1,5 +1,6 @@
-import { Group, type LOD, Quaternion, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
+import { Group, type LOD, Quaternion, Vector3, Vector4, type Object3D, type PerspectiveCamera, type Scene } from "three";
 import type { Input } from "../engine/input";
+import { cityEdge, FIELD } from "./layout";
 import { Astronaut, EARTH_GAIT, type EvaWorld } from "../eva/astronaut";
 import type { EvaHooks } from "../eva/eva";
 import { seatedPose, type Suit } from "../eva/suit";
@@ -8,6 +9,8 @@ import type { BellyHardware } from "../ship/gear";
 import { DRIVER, SEAT, SPEC, type Car } from "./car";
 import { DriverArms } from "./car/hands";
 import { Ground } from "./ground";
+import { waveHeight } from "./water/waves";
+import { halfBeam, LADDER_TOP, makeSwimLadder } from "./swimLadder";
 import type { SolidBox, Solids } from "./types";
 
 /**
@@ -16,7 +19,7 @@ import type { SolidBox, Solids } from "./types";
  * straight down: the walker's own frame is the world's, shifted by R in y.
  */
 const R = 1e7;
-/** Wading depth where the walk stops (m). */
+/** Deepest suitable place to step out of the car (m). */
 const WADE = 1.0;
 /** At home he may run: 6 m/s, a quick man in light clothes. */
 const GAIT = { ...EARTH_GAIT, lope: 6, accel: 9 };
@@ -31,7 +34,7 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving";
+export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving" | "ladderDown" | "ladderUp";
 
 /**
  * Out of the ship on the Earth: down the ramp, a walk in real gravity, into the car and out of it wherever he likes,
@@ -48,7 +51,9 @@ export class EarthWalk {
   private legs: { at: Vector3; r: number }[];
   private tmp = new Vector3();
   private tmp2 = new Vector3();
-  private last = new Vector3();
+  private wakes = Array.from({ length: 4 }, () => new Vector4(0, 0, -100, 0));
+  private nextWake = 0;
+  private lastWake = -100;
   /** The walker's position in the world (the driver's, at the wheel). */
   readonly position = new Vector3();
   /** Set once it is built: without one there is nothing to drive. */
@@ -57,6 +62,8 @@ export class EarthWalk {
   private arms: DriverArms | null = null;
   private time = 0;
   /** Whole man, or the space suit he replaces: a person moves himself. */
+  groundStep?: (strength: number, soft: boolean) => void;
+  waterStep?: (strength: number, entry: boolean) => void;
   private person: Person | null;
   private body: PersonPose = { mode: "idle", speed: 0, phase: NaN, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
   /** Seconds into getting in or out, and where that began (the car's frame). */
@@ -65,6 +72,10 @@ export class EarthWalk {
   private q = new Quaternion();
   private told = false;
   private heading = 0;
+  private ladder?: ReturnType<typeof makeSwimLadder>;
+  private ladderStart = new Vector3();
+  private ladderTop = new Vector3();
+  private ladderFoot = new Vector3();
 
   constructor(
     scene: Scene,
@@ -78,11 +89,20 @@ export class EarthWalk {
     this.frame.position.y = -R;
     scene.add(this.frame);
     this.legs = belly.feet.map(() => ({ at: new Vector3(), r: 0.95 }));
-    const world: EvaWorld = { groundRadius: (p, step) => this.groundRadius(p, step), obstacles: () => this.legs };
+    const world: EvaWorld = {
+      groundRadius: (p, step) => this.groundRadius(p, step),
+      obstacles: () => this.legs,
+      waterRadius: (p, time) => this.waterRadius(p, time),
+    };
     this.astro = new Astronaut(suit, world, {
-      footstep: (s) => hooks.sound.footstep(s),
+      footstep: (s, at) => {
+        if (this.ground.waterAt(at.x, at.z) - (at.y - R) > 0.09) return this.splash(s * 0.45, false);
+        if (this.groundStep) this.groundStep(s, cityEdge(at.x, at.z) < 0 && Math.hypot(at.x - FIELD.center.x, at.z - FIELD.center.z) > FIELD.half.x);
+        else hooks.sound.footstep(s);
+      },
       land: (v) => hooks.sound.landThud(v),
       flagThud: () => {},
+      waterStroke: (s, entry) => this.splash(s, entry),
     }, GAIT);
     this.person = "pose" in suit ? (suit as Person) : null;
     if (this.person) Object.assign(this.person.wheel, DRIVER.wheel);
@@ -92,9 +112,23 @@ export class EarthWalk {
     return this.state !== "aboard";
   }
 
+  /** Four recent entry, wading or paddle disturbances for the existing water pass. */
+  get waterWakes() {
+    return this.active && this.time - this.lastWake < 2.6 ? this.wakes : undefined;
+  }
+
+  private splash(strength: number, entry: boolean) {
+    const a = this.astro;
+    const side = entry ? 0 : this.nextWake % 2 ? -0.29 : 0.29;
+    this.wakes[this.nextWake].set(a.position.x - a.facing.z * side, a.position.z + a.facing.x * side, this.time, strength);
+    this.nextWake = (this.nextWake + 1) % this.wakes.length;
+    this.lastWake = this.time;
+    this.waterStep?.(strength, entry);
+  }
+
   /** The camera follows the walker. */
   get onFoot() {
-    return this.state === "descending" || this.state === "walking" || this.state === "boarding" || this.state === "toCar";
+    return this.state === "descending" || this.state === "walking" || this.state === "boarding" || this.state === "toCar" || this.state === "ladderDown" || this.state === "ladderUp";
   }
 
   /** The car has the camera and the keys: getting in, at the wheel, getting out. */
@@ -114,19 +148,37 @@ export class EarthWalk {
     this.told = false;
     this.state = "aboard";
     this.prompt = null;
+    this.lastWake = -100;
+    for (const w of this.wakes) w.z = -100;
     this.belly.rampTarget = 0;
   }
 
   /** Back in his seat. A person is only for outside: the ship has its own man in the suit. */
   private stow() {
     this.hooks.seat();
+    this.ladder?.root.removeFromParent();
     this.arms?.show(false);
     this.car?.away();
     this.person?.root.removeFromParent();
   }
 
-  exit() {
+  exit(afloat = false) {
     if (this.state !== "aboard") return;
+    if (afloat) {
+      this.ladder ??= makeSwimLadder();
+      this.ship.add(this.ladder.root);
+      this.ladder.ladder.scale.y = 0.04;
+      this.ship.updateMatrixWorld(true);
+      this.ladderEnds();
+      this.frame.add(this.suit.root);
+      this.suit.root.visible = true;
+      this.astro.place(this.ladderTop, this.toWalk(this.tmp.copy(LADDER_TOP).setX(LADDER_TOP.x - 1)));
+      this.t = 0;
+      this.state = "ladderDown";
+      this.hooks.sound.rampMotor(1.1);
+      this.hooks.toast("Water ladder", "Swim with WASD · return to the ladder and press G to board");
+      return;
+    }
     this.state = "exiting";
     this.belly.rampTarget = 1;
     this.hooks.sound.rampMotor(2.5);
@@ -142,11 +194,13 @@ export class EarthWalk {
     if (!this.arms && this.person && this.car?.ready) this.arms = new DriverArms(this.car.renderer, this.person, this.car.model);
     if (this.driving) return this.ride(dt, input);
     this.ship.updateMatrixWorld(true);
+    if (this.state === "ladderDown" || this.state === "ladderUp") return this.climb(dt);
     if (this.state === "exiting") {
       if (this.belly.ramp > 0.98) {
         const hatch = this.toWalk(this.belly.hatch(new Vector3())), foot = this.toWalk(this.belly.rampFoot(new Vector3()));
         this.suit.root.removeFromParent();
         this.frame.add(this.suit.root);
+        this.suit.root.visible = true;
         hatch.setLength(this.groundRadius(hatch, 3));
         this.astro.place(hatch, foot);
         this.waypoints = [foot.clone(), foot.clone().add(this.tmp.subVectors(foot, hatch).setY(0).setLength(3))];
@@ -158,25 +212,80 @@ export class EarthWalk {
     const a = this.astro;
     this.belly.feet.forEach((f, i) => this.legs[i].at.copy(this.toWalk(this.tmp.copy(f))));
     this.t += dt;
-    if (this.state !== "walking") this.follow();
-    this.last.copy(a.position);
+    if (this.state !== "walking") {
+      this.follow();
+      if (!this.active) return;
+    }
     a.update(dt, input, time);
     this.blockers();
+    this.suit.root.position.copy(a.position);
     this.position.copy(a.position);
     this.position.y -= R;
-    this.dress(dt);
+    this.person?.setHeadVisible(!a.firstPerson);
     this.car?.warn(this.position);
     if (this.state === "toCar" && !this.waypoints.length) return this.enter(cam);
 
-    const near = this.state === "walking" && (this.toWalk(this.belly.rampFoot(this.tmp)).distanceTo(a.position) < 5 || this.onRamp(a.position));
-    const drive = !near && this.state === "walking" && this.byCar();
+    const ladderOut = !!this.ladder?.root.parent;
+    const atLadder = ladderOut && this.ladderFoot.distanceToSquared(a.position) < 2.2 ** 2;
+    const near = this.state === "walking" && (ladderOut ? atLadder : this.toWalk(this.belly.rampFoot(this.tmp)).distanceTo(a.position) < 5 || this.onRamp(a.position));
+    const drive = !near && this.state === "walking" && !a.swimming && this.byCar();
     this.prompt = near ? BOARD : drive ? DRIVE : null;
     if (drive && input?.justPressed("KeyG")) this.toCar();
     if (near && input?.justPressed("KeyG")) {
+      if (atLadder) {
+        this.ladderStart.copy(a.position);
+        this.t = 0;
+        this.prompt = null;
+        this.state = "ladderUp";
+        return;
+      }
       const hatch = this.toWalk(this.belly.hatch(new Vector3())), foot = this.toWalk(this.belly.rampFoot(new Vector3()));
       this.waypoints = this.onRamp(a.position) ? [hatch] : [foot, hatch];
       a.scripted = true;
       this.state = "boarding";
+    }
+  }
+
+  private ladderEnds() {
+    this.toWalk(this.ladderTop.copy(LADDER_TOP).setX(LADDER_TOP.x + .32));
+    this.ladderFoot.copy(this.ladderTop);
+    const { x, z } = this.ladderFoot;
+    const level = this.ground.waterAt(x, z);
+    const surface = level === 0 ? waveHeight(x, z, this.time) : level;
+    const bed = this.ground.footing(x, z, surface - 1.4, this.hit);
+    this.ladderFoot.y = R + Math.max(surface - 1.38, bed);
+  }
+
+  private climb(dt: number) {
+    this.t += dt;
+    this.ladderEnds();
+    const up = this.state === "ladderUp", a = this.astro, b = this.body;
+    const wait = up ? 0 : .6, seconds = Math.max(1.6, this.ladderTop.distanceTo(this.ladderFoot) / 1.8);
+    const k = smooth(0, 1, (this.t - wait) / seconds);
+    this.ladder!.ladder.scale.y = up ? 1 : Math.max(.04, smooth(0, .65, this.t));
+    a.position.lerpVectors(this.ladderFoot, this.ladderTop, up ? k : 1 - k);
+    if (up) a.position.lerp(this.ladderStart, 1 - smooth(0, .5, this.t));
+    a.velocity.set(0, 0, 0);
+    a.swimming = false;
+    a.facing.copy(this.ship.localToWorld(this.tmp.copy(LADDER_TOP).setX(LADDER_TOP.x - 1))).sub(this.ship.localToWorld(this.tmp2.copy(LADDER_TOP))).setY(0).normalize();
+    a.camHeading.copy(a.facing);
+    this.suit.root.position.copy(a.position);
+    this.suit.root.rotation.set(0, Math.atan2(-a.facing.x, -a.facing.z), 0);
+    b.mode = "climb";
+    b.phase = (a.position.y - this.ladderTop.y) * Math.PI / .32;
+    b.speed = b.steer = b.turn = b.look.yaw = b.look.pitch = 0;
+    this.person?.pose(b, dt);
+    this.person?.setHeadVisible(!a.firstPerson);
+    this.position.copy(a.position);
+    this.position.y -= R;
+    if (k < 1) return;
+    if (up) {
+      this.stow();
+      this.state = "aboard";
+      this.hooks.toast("Aboard", "Hold Space to lift off");
+    } else {
+      a.onGround = false;
+      this.state = "walking";
     }
   }
 
@@ -302,7 +411,7 @@ export class EarthWalk {
     const spots: [number, number][] = [[SEAT.door.x, SEAT.door.z], [SPEC.width / 2 + SIDE, SEAT.door.z], [0, SPEC.length / 2 + SIDE], [0, -SPEC.length / 2 - SIDE]];
     for (const [x, z] of spots) {
       const p = this.fromCar(x, z), y = p.y - R, floor = this.ground.footing(p.x, p.z, y, this.hit);
-      if (Math.abs(floor - y) > 0.9 || this.ground.depth(p.x, p.z) > WADE || this.walled(p.x, floor, p.z)) continue;
+      if (Math.abs(floor - y) > 0.9 || this.ground.waterAt(p.x, p.z) - floor > WADE || this.walled(p.x, floor, p.z)) continue;
       return void this.from.set(x, floor - y, z);
     }
     this.from.set(SEAT.door.x, 0, SEAT.door.z);
@@ -335,27 +444,20 @@ export class EarthWalk {
     this.position.y -= R;
   }
 
-  /** A person moves himself: tell him how the walker is moving. */
-  private dress(dt: number) {
-    const p = this.person, a = this.astro, b = this.body;
-    if (!p) return;
-    const v = Math.hypot(a.velocity.x, a.velocity.z), h = Math.atan2(-a.facing.x, -a.facing.z), look = Math.atan2(-a.camHeading.x, -a.camHeading.z) - h;
-    b.mode = !a.onGround ? "air" : v < 0.12 ? "idle" : v > 2.3 ? "run" : "walk";
-    b.speed = v;
-    b.phase = NaN;
-    const turn = Math.atan2(Math.sin(h - this.heading), Math.cos(h - this.heading)) / dt;
-    b.turn += (Math.max(-4, Math.min(4, turn)) - b.turn) * (1 - Math.exp(-10 * dt));
-    this.heading = h;
-    b.steer = 0;
-    b.look.yaw = Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(look), Math.cos(look))));
-    b.look.pitch = a.firstPerson ? -a.camPitch : 0;
-    p.pose(b, dt);
-    p.setHeadVisible(!a.firstPerson);
-  }
-
-  /** Walls stop you, and so does deep water. */
+  /** Solid walls and car bodies stop both walkers and swimmers. */
   private blockers() {
     const a = this.astro, car = this.car;
+    if (a.swimming && this.ladder?.root.parent && Math.hypot(a.position.x - this.ship.position.x, a.position.z - this.ship.position.z) < 46) {
+      // Keep the swimmer's head clear of the floating fuselage. Its wings
+      // stand above the water and can be swum under.
+      const p = this.ship.worldToLocal(this.tmp2.copy(a.position).setY(a.position.y - R));
+      const beam = halfBeam(p.z);
+      if (Math.abs(p.x) < beam) {
+        this.ship.localToWorld(p.setX((p.x < 0 ? -1 : 1) * beam));
+        a.position.x = p.x;
+        a.position.z = p.z;
+      }
+    }
     if (car?.ready && this.state !== "toCar") {
       // The car, wherever it was left: a box that leans with the road.
       const p = this.inCar(this.tmp2.copy(a.position).setY(a.position.y - R)), px = SPEC.width / 2 + 0.36 - Math.abs(p.x), pz = SPEC.length / 2 + 0.36 - Math.abs(p.z);
@@ -377,10 +479,6 @@ export class EarthWalk {
       const ox = px < pz ? Math.sign(lx) * px : 0, oz = px < pz ? 0 : Math.sign(lz) * pz;
       a.position.x += ox * c + oz * s;
       a.position.z += -ox * s + oz * c;
-    }
-    if (this.ground.depth(a.position.x, a.position.z) > WADE) {
-      a.position.copy(this.last);
-      a.velocity.set(0, 0, 0);
     }
   }
 
@@ -433,8 +531,21 @@ export class EarthWalk {
     return Math.hypot(p.x, g + R, p.z);
   }
 
+  private waterRadius(p: Vector3, time: number) {
+    const level = this.ground.waterAt(p.x, p.z);
+    if (p.y - R > level + 1.5 || this.ground.height.heightAt(p.x, p.z) >= level) return -Infinity;
+    const y = level === 0 ? waveHeight(p.x, p.z, time) : level;
+    return Math.hypot(p.x, R + y, p.z);
+  }
+
   cameraPose(cam: PerspectiveCamera) {
     const a = this.astro;
+    if (!a.firstPerson && (this.state === "ladderDown" || this.state === "ladderUp")) {
+      this.ship.localToWorld(cam.position.set(11.4, 2.3, -11.3));
+      cam.up.set(0, 1, 0);
+      cam.lookAt(this.tmp.copy(this.position).setY(this.position.y + .93));
+      return;
+    }
     if (!a.firstPerson && (this.state === "descending" || this.state === "boarding")) {
       this.ship.localToWorld(cam.position.copy(RAMP_SHOT));
       cam.position.y = Math.max(cam.position.y, this.ground.footing(cam.position.x, cam.position.z, cam.position.y, this.hit) + 1.5);
@@ -442,8 +553,16 @@ export class EarthWalk {
       cam.lookAt(this.tmp.set(this.position.x, this.position.y + 1.1, this.position.z));
       return;
     }
-    a.cameraPose(cam, (p) => this.groundRadius(p, 0.2));
+    a.cameraPose(cam, (p) => {
+      const ground = this.groundRadius(p, 0.2);
+      return a.swimming ? Math.max(ground, this.waterRadius(p, this.time)) : ground;
+    });
     // First person reads the helmet's place in the world; third person works in the walker's frame.
     if (!a.firstPerson) cam.position.y -= R;
+    else if (a.swimming) {
+      const p = this.tmp.set(cam.position.x, cam.position.y + R, cam.position.z);
+      const water = this.waterRadius(p, this.time);
+      if (Number.isFinite(water)) cam.position.y += Math.max(0, water + 0.08 - p.length());
+    }
   }
 }

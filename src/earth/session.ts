@@ -1,6 +1,7 @@
 import { AmbientLight, DirectionalLight, Quaternion, Scene, ShaderMaterial, Vector3, type PerspectiveCamera, type Texture, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import { Pass } from "postprocessing";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { StreetAudio } from "../audio/street";
 import { createAirAudio } from "../audio/air";
 import type { Input } from "../engine/input";
 import type { EvaHooks } from "../eva/eva";
@@ -8,16 +9,21 @@ import { Explosions } from "../fx/explosions";
 import { ImpactFX } from "../fx/impacts";
 import type { createPostFX } from "../fx/post";
 import { rtUniforms } from "../render/raytrace";
-import { createPerson, type Person } from "../person";
+import { createPerson, type Person, type PersonPose } from "../person";
 import type { ChaseCamera } from "../ship/chaseCamera";
 import type { ShipModel } from "../ship/shipModel";
 import { type Car, createCar } from "./car";
 import { TIMES_SQUARE } from "./car/roads";
+import { EarthPulses } from "./flight/pulse";
 import { AirFlight, ENTRY, type AirTelemetry } from "./flight";
+import { Fragments } from "./fx/fragments";
 import { createEntryFx } from "./fx";
+import { PlayerMap } from "./hud/playerMap";
+import { save } from "../game/save";
+import { BARISTA } from "./square/plan";
 import { createAirHud } from "./hud";
 import { Ground } from "./ground";
-import { EARTH, FIELD } from "./layout";
+import { EARTH, FIELD, GRID } from "./layout";
 import type { EarthFrame, GroundKind } from "./types";
 import { EarthWalk } from "./walk";
 import { EarthWorld } from "./world";
@@ -40,6 +46,7 @@ export interface EarthHost {
   /** The effects bus, once the player's first gesture has started the audio. */
   audioOut(): { ctx: AudioContext; out: AudioNode } | null;
   toast(title: string, text?: string, big?: boolean): void;
+  cannon(): void;
   damage(points: number, shake: number): void;
   crash(reason: string): void;
   touchdown(vs: number, kind: GroundKind): void;
@@ -64,12 +71,25 @@ export class EarthSession {
   readonly walk: EarthWalk;
   /** Waits in the hangar. */
   readonly car: Car;
-  /** The pilot without the space suit (the man in the seat keeps his on). */
+  /** One pilot shared by the pressurized flight deck, the street and the driver’s seat. */
   readonly pilot: Person;
   active = false;
+  private map: PlayerMap;
+  private seated: PersonPose = { mode: "sit", speed: 0, phase: 0, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
+  private mapAhead = new Vector3();
   private hud: ReturnType<typeof createAirHud>;
   private fx: ReturnType<typeof createEntryFx>;
   private audio: ReturnType<typeof createAirAudio> | null = null;
+  private streetAudio?: StreetAudio;
+  private audibleSteps = false;
+  private passerby = (x: number, z: number, distance: number) => {
+    if (!this.audibleSteps) return;
+    const cam = this.host.camera, m = cam.matrixWorld.elements;
+    const pan = ((x - cam.position.x) * m[0] + (z - cam.position.z) * m[2]) / Math.max(1, distance);
+    this.streetAudio?.step(.48 / (1 + .22 * distance * distance), Math.max(-1, Math.min(1, pan)), true);
+  };
+  private fragments: Fragments;
+  private pulses: EarthPulses<number>;
   private impacts: ImpactFX;
   private explosions: Explosions;
   /** First person: the flight deck is an arm's length away and the mountains 100 km. One depth buffer can't hold both, so the ship gets a scene of its own, drawn last over a cleared depth. */
@@ -114,14 +134,59 @@ export class EarthSession {
       },
     });
     this.tele = this.air.tele;
+    this.map = new PlayerMap(host.hudRoot);
+    this.subtitle.className = "street-dialogue";
+    this.subtitle.hidden = true;
+    this.subtitle.setAttribute("role", "status");
+    const speaker = document.createElement("strong");
+    speaker.textContent = "Mara";
+    this.subtitle.append(speaker, this.reply);
+    host.hudRoot.append(this.subtitle);
     this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
     this.car = createCar({
+      scenery: box => {
+        const broken = box.streetProp !== undefined ? this.world.street.breakProp(box.streetProp) : this.world.square.strike(box);
+        if (broken) this.fragments.scatter(this.tmp.set(box.x, box.y0 + .4, box.z), false);
+      },
       renderer, ground: this.world.ground, solids: this.world.solids, quality: host.quality,
       plan: () => this.world.city.plan, street: this.world.street, airport: this.world.airport,
-      hudRoot: host.hudRoot, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
+      hudRoot: host.hudRoot, sharedMap: true, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
     });
     this.impacts = new ImpactFX(this.world.scene);
     this.explosions = new Explosions(this.world.scene, EARTH.sun, this.impacts);
+    this.fragments = new Fragments(this.world.scene, this.world.ground);
+    this.pulses = new EarthPulses(this.world.scene, this.world.ground, this.world.solids, {
+      trace: (from, to) => {
+        const car = this.car.traceShot(from, to), traffic = this.world.street.traffic?.traceShot(from, to);
+        if (traffic && traffic.t < car) return { fraction: traffic.t, target: traffic.id };
+        return Number.isFinite(car) ? { fraction: car, target: -1 } : null;
+      },
+      fired: barrel => { ship.guns.fire(barrel); host.cannon(); },
+      impact: (point, target, box) => {
+        const street = this.world.street;
+        let broke = false;
+        if (target === -1) broke = this.car.damageBy(.38, point);
+        else if (target !== null) broke = street.traffic?.damageBy(target, .38) ?? false;
+        else if (box?.streetProp !== undefined) broke = street.breakProp(box.streetProp);
+        else if (box?.parkedCar !== undefined) broke = street.damageParked(box.parkedCar, .38);
+        else if (box?.building !== undefined) broke = this.world.city.strike(box);
+        else if (box) broke = this.world.square.strike(box);
+        const water = !box && target === null && point.y <= this.world.ground.waterAt(point.x, point.z) + .12 && this.world.ground.depth(point.x, point.z) > 0;
+        const distance = point.distanceTo(host.camera.position);
+        if (water) {
+          this.fx.waterImpact(point);
+          this.streetAudio?.splash(.44 / (1 + distance * .015), false);
+        }
+        else {
+          this.impacts.spawn(point, this.tmp.set(0, 1, 0), true, broke ? 1.5 : .28);
+          if (broke) {
+            this.fragments.scatter(point, box?.building !== undefined);
+            if (box?.building !== undefined) this.explosions.blast(point, .12);
+          }
+          this.streetAudio?.impact(distance, broke);
+        }
+      },
+    });
     this.fx = createEntryFx(ship.root, { renderer, feet: ship.belly!.feet, low: host.quality === "low" });
     ship.root.add(this.fx.object);
     this.hud = createAirHud(host.hudRoot);
@@ -129,6 +194,8 @@ export class EarthSession {
     const sun = new DirectionalLight(0xffffff, 1), fill = new AmbientLight(0xffffff, 1);
     this.deckScene.add(sun, sun.target, fill);
     this.deckPass = new DeckPass(this.deckScene, camera, this.world.scene, sun, fill);
+    this.walk.waterStep = (strength, entry) => this.streetAudio?.splash(strength, entry);
+    this.walk.groundStep = (strength, soft) => this.streetAudio?.step(strength, 0, false, soft);
     this.hudExtra = { x: 0, z: 0, heading: 0, toField: 0, hull: 100, autopilot: "off", camera, velocity: this.air.velocity };
     this.frame = { time: 0, dt: 0, camera, focus: this.air.position, velocity: this.air.velocity, agl: 0, width: 1, height: 1 };
   }
@@ -141,6 +208,7 @@ export class EarthSession {
       .then(() => {
         this.world.scene.add(this.car.object);
         this.walk.car = this.car;
+        if (this.world.street.people) this.world.street.people.stallOpen = i => this.world.square.stallOpen(i);
         return this.warm();
       });
     return this.built;
@@ -243,12 +311,72 @@ export class EarthSession {
     this.active = true;
   }
 
+  private coffee: "new" | "brewing" | "served" = "new";
+  private brewTime = 0;
+  private subtitle = document.createElement("div");
+  private reply = document.createElement("span");
+  private subtitleTimer = 0;
+  private say(cue: "order" | "serve" | "return", line: string) {
+    this.streetAudio?.speak(cue);
+    window.clearTimeout(this.subtitleTimer);
+    this.reply.textContent = line;
+    this.subtitle.hidden = false;
+    this.subtitleTimer = window.setTimeout(() => { this.subtitle.hidden = true; }, 5200);
+  }
+  get servedCoffee() { return this.coffee === "served"; }
+
+  counterWaypoint(out: Vector3) {
+    const vendor = this.world.square.vendor;
+    if (!this.world.square.cafeOpen || this.walk.state !== "walking" || this.servedCoffee || this.walk.position.distanceToSquared(vendor) > 250 ** 2) return false;
+    out.copy(vendor).y += 2;
+    return true;
+  }
+
+  private visitCounter(dt: number, input: Input) {
+    if (!this.world.square.cafeOpen) return;
+    if (this.brewTime > 0) {
+      this.brewTime = Math.max(0, this.brewTime - dt);
+      if (this.brewTime === 0) this.world.square.setCoffeeReady(true);
+    }
+    if (this.walk.state !== "walking") return;
+    const p = this.walk.position, v = this.world.square.vendor;
+    // The open window faces the avenue. Nobody orders through the back wall.
+    if (Math.abs(p.y - v.y) > 1 || p.distanceToSquared(v) > 2.8 ** 2) return;
+    if ((p.x - v.x) * GRID.cos + (p.z - v.z) * GRID.sin > -0.8) return;
+    this.walk.prompt = this.coffee === "new" ? ORDER : this.coffee === "served" ? CHAT : this.brewTime > 0 ? BREW : COLLECT;
+    if (!input.justPressed("KeyF")) return;
+    if (this.coffee === "new") {
+      this.coffee = "brewing";
+      this.streetAudio?.coffee();
+      this.brewTime = 3;
+      this.say("order", "You came over the bridge? Let me put a coffee on.");
+    } else if (this.coffee === "brewing" && this.brewTime === 0) {
+      this.coffee = "served";
+      this.world.square.setCoffeeReady(false);
+      this.say("serve", "Here you go. The red steps are just up the block.");
+    } else if (this.coffee === "served") {
+      this.say("return", "Back already? Try the flower stall by the steps.");
+    }
+  }
+
   /** Give everything back to space. */
   leave() {
     if (!this.active) return;
     const { composer, ship, chase, space, hudRoot, camera } = this.host;
     this.active = false;
+    this.pulses.clear();
+    this.fragments.clear();
+    this.world.street.resetDamage();
+    this.world.square.resetDamage();
+    this.world.city.resetDamage();
+    this.map.hide();
+    window.clearTimeout(this.subtitleTimer);
+    this.subtitle.hidden = true;
     this.walk.reset();
+    if (this.pilot.root.parent === ship.root) this.pilot.root.removeFromParent();
+    this.coffee = "new";
+    this.world.square.setCoffeeReady(false);
+    this.brewTime = 0;
     space.add(ship.root);
     const env = this.host.shipEnv();
     ship.setEnvMap(env.texture, env.intensity);
@@ -263,6 +391,9 @@ export class EarthSession {
     camera.near = 1;
     hudRoot.classList.remove("on-earth", "away");
     this.hud.show(false);
+    this.streetAudio?.stop();
+    this.streetAudio = undefined;
+    this.audibleSteps = false;
     this.audio?.stop();
     this.audio = null;
     this.fx.pass.active = false;
@@ -277,7 +408,10 @@ export class EarthSession {
     const belly = host.ship.belly!;
     air.gearDown = belly.gearTarget > 0.5;
     // Out for a walk: the ship stands on its gear, locked.
-    if (this.walk.active) this.walk.update(live ? dt : 0, input, time, host.camera);
+    if (this.walk.active) {
+      this.walk.update(live ? dt : 0, input, time, host.camera);
+      if (live) this.visitCounter(dt, input);
+    }
     else if (live) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
@@ -294,14 +428,37 @@ export class EarthSession {
       this.fx.whiteout = smooth(0, 0.9, this.reveal);
       if (this.reveal <= 0) this.fx.whiteout = 0;
     }
+    this.pulses.update(live ? dt : 0, live && !this.walk.active && !input.freeLook && (input.fireHeld || input.down("KeyX")), air.position, air.quaternion, air.velocity);
+    if (live) this.world.city.advanceDamage(dt);
+    this.fragments.update(dt);
     this.impacts.update(dt);
     this.explosions.update(dt, host.camera);
 
     if (!this.audio) {
       const a = host.audioOut();
-      if (a) this.audio = createAirAudio(a.ctx, a.out);
+      if (a) {
+        this.audio = createAirAudio(a.ctx, a.out);
+        this.streetAudio = new StreetAudio(a.ctx, a.out);
+      }
     }
     this.audio?.update(tele, live ? dt : 0);
+
+    const view = this.walk.driving ? "driving" : this.walk.onFoot ? "walking" : "flight";
+    const people = this.world.street.people;
+    const cam = host.camera, right = cam.matrixWorld.elements;
+    this.streetAudio?.placeSpeaker(BARISTA.x - cam.position.x, BARISTA.z - cam.position.z, right[0], right[2]);
+    this.audibleSteps = live && view === "walking";
+    if (people && this.streetAudio) people.footfall = this.passerby;
+    this.streetAudio?.update(people?.crowdLevel ?? 0, view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
+    if (live && input.justPressed("KeyJ")) {
+      save.settings.earthMap = !save.settings.earthMap;
+      save.write();
+    }
+    if (live && input.justPressed("KeyU")) this.map.next(view);
+    const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : air.quaternion);
+    const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : air.position;
+    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen);
+    else this.map.hide();
 
     const x = this.hudExtra;
     x.x = air.position.x;
@@ -343,6 +500,25 @@ export class EarthSession {
     f.height = renderer.domElement.height;
     // High up, nothing is within 20 m of the chase camera: a farther near plane gives the mountains their depth precision back.
     chase.farNear = f.agl > 150 ? 12 : f.agl > 40 ? 4 : 1;
+    const crew = ship.crew;
+    if (!firstPerson && crew && (!walk.active || walk.state === "exiting")) {
+      const body = this.pilot.root, close = camera.position.distanceToSquared(this.air.position) < 80 ** 2;
+      if (close) {
+        if (body.parent !== ship.root) {
+          ship.root.add(body);
+          body.position.copy(crew.root.position);
+          body.position.y += crew.dims.pelvis - this.pilot.dims.pelvis;
+          body.quaternion.identity();
+          body.scale.setScalar(1);
+          this.pilot.setHeadVisible(true);
+          this.pilot.setArms(true);
+          this.pilot.reset();
+        }
+        this.pilot.pose(this.seated, dt);
+      }
+      if (body.parent === ship.root) body.visible = close;
+      crew.root.visible = !close;
+    }
     const home = firstPerson ? this.deckScene : this.world.scene;
     if (ship.root.parent !== home) home.add(ship.root);
     // On the bonnet or in the driver's seat the car goes there too, for the same reason.
@@ -351,6 +527,9 @@ export class EarthSession {
     this.deckPass.enabled = firstPerson || near;
     this.shade();
     car.beforeRender(camera, dt, foot);
+    const atWaterline = foot ? walk.astro.swimming : !wheel && this.tele.afloat;
+    f.waterline = atWaterline ? world.ground.waterAt(f.focus.x, f.focus.z) : undefined;
+    f.waterWakes = this.walk.waterWakes;
     this.world.update(f);
     this.fx.update(this.tele, this.air.velocity, camera, dt, time);
     if (away !== this.hudHidden) {
@@ -443,3 +622,8 @@ function smooth(a: number, b: number, v: number) {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 }
+
+const ORDER = { key: "F", text: "Order coffee from Mara" };
+const BREW = { key: "…", text: "Mara is making your espresso" };
+const COLLECT = { key: "F", text: "Take your espresso" };
+const CHAT = { key: "F", text: "Talk to Mara" };

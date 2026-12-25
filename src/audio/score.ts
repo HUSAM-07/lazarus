@@ -244,12 +244,12 @@ export class Ambience {
     groanLp.connect(this.groanGain).connect(this.out);
   }
 
-  update(dt: number, on: boolean, stress: number) {
+  update(dt: number, on: boolean, stress: number, listener: "cockpit" | "station" | "outside" = "cockpit") {
     const t = this.ctx.currentTime;
-    this.out.gain.setTargetAtTime(on ? 1 : 0.35, t, 0.6);
+    this.out.gain.setTargetAtTime(listener === "outside" ? 0 : on ? (listener === "station" ? 1.35 : 1) : 0.35, t, 0.6);
     this.groanGain.gain.setTargetAtTime(on ? Math.min(1, stress) * 0.07 : 0, t, 0.3);
     for (const o of this.groanOscs) o.frequency.setTargetAtTime(38 + stress * 10, t, 0.6);
-    if (!on) return;
+    if (!on || listener !== "cockpit") return;
     this.clock += dt;
     if (this.clock > this.nextBlip) {
       this.blips();

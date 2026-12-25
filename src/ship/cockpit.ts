@@ -22,6 +22,7 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { EYES_FROM_NECK, type Suit } from "../eva/suit";
+import type { Person, PersonPose } from "../person";
 import type { HudState } from "../ui/hud";
 import type { Craft } from "./craft";
 
@@ -197,6 +198,43 @@ export class Cockpit {
   private seatShift = new Vector3();
   /** Torso twist for a look over the shoulder (radians, left positive). */
   private twist = 0;
+  private pilot: Person | null = null;
+  private controls = { left: new Vector3(), right: new Vector3() };
+  private seat: PersonPose = { mode: "sit", speed: 0, phase: 0, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 }, controls: this.controls };
+  private throttleHeight = 0;
+  private stickHeight = 0;
+
+  /** Bind the visible body to the same moving grips as the controls. */
+  seatPilot(person: Person | null, dt: number, yaw: number) {
+    if (this.pilot !== person) {
+      if (this.pilot?.root.parent === this.group) {
+        this.pilot.root.removeFromParent();
+        this.pilot.setHeadVisible(true);
+        this.pilot.reset();
+      }
+      this.pilot = person;
+      if (person) {
+        this.group.add(person.root);
+        person.root.rotation.set(0, 0, 0);
+        person.root.scale.setScalar(1);
+        person.root.position.set(0, -1.68, 0);
+        person.root.visible = true;
+        person.setHeadVisible(false);
+        person.setArms(true);
+        person.reset();
+        person.pose(this.seat, 0);
+        const left = this.group.worldToLocal(person.bones.eyeL.getWorldPosition(this.fwd));
+        const right = this.group.worldToLocal(person.bones.eyeR.getWorldPosition(this.right));
+        person.root.position.sub(left.add(right).multiplyScalar(0.5));
+      }
+    }
+    if (!person) return;
+    this.seat.look.yaw = yaw;
+    this.controls.left.set(0.01, this.throttleHeight, 0).applyQuaternion(this.throttle.quaternion).add(this.throttle.position).sub(person.root.position);
+    this.controls.right.set(0, this.stickHeight, 0.01).applyQuaternion(this.stick.quaternion).add(this.stick.position).sub(person.root.position);
+    person.pose(this.seat, dt);
+    this.suit.root.visible = false;
+  }
 
   constructor(
     eye: Vector3,
@@ -485,6 +523,8 @@ export class Cockpit {
     add(this.stick, new CylinderGeometry(0.024, 0.02, 0.12, 10), m.rubber, [0, sl + 0.03, 0.01], [0.25, 0, 0]);
     add(this.stick, new BoxGeometry(0.014, 0.014, 0.01), m.label, [0, sl + 0.09, -0.008]); // trim hat
     const tl = Math.max(0.05, throttleLen);
+    this.throttleHeight = tl + 0.01;
+    this.stickHeight = sl + 0.03;
     add(this.throttle, new BoxGeometry(0.016, tl, 0.016), m.steel, [0, tl / 2, 0]);
     add(this.throttle, new BoxGeometry(0.06, 0.05, 0.08), m.rubber, [0.01, tl + 0.01, 0]);
     add(this.gearLever, new CylinderGeometry(0.006, 0.006, 0.1, 6), m.steel, [0, 0, 0.05], [Math.PI / 2, 0, 0]);

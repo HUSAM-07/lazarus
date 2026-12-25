@@ -1,3 +1,4 @@
+import { crashDamage } from "./damage";
 import { Matrix4, Quaternion, Vector3 } from "three";
 import type { Ground } from "../ground";
 import type { GroundHit, SolidBox, Solids } from "../types";
@@ -24,7 +25,7 @@ export interface Traffic {
   /** Vehicles that may touch a circle; fills `out`, returns how many. */
   near(x: number, z: number, r: number, out: Mover[]): number;
   /** The player has run into it: it stops there for a while. */
-  hit?(id: number): void;
+  hit?(id: number, speed: number): void;
 }
 export interface Surface {
   raise(x: number, z: number): number;
@@ -99,6 +100,8 @@ const settle = (w: number, by: number) => (Math.abs(w) <= by ? 0 : w - Math.sign
 const newHit = (): GroundHit => ({ y: 0, kind: "ground", normal: new Vector3(0, 1, 0) });
 
 export interface CarEvents {
+  scenery?(box: SolidBox): void;
+  parked?(id: number, power: number): void;
   /** Something solid: how fast it was met (m/s), and where on the car (its frame). */
   bump?(speed: number, x: number, z: number): void;
   /** A wheel met a step. */
@@ -137,6 +140,17 @@ export class CarBody {
   /** Metres of water over the wheels' bottoms. */
   water = 0;
   drowned = false;
+  damage = 0;
+  /** Permanent deformation at the front, rear, left and right until recovery. */
+  readonly dents = new Float32Array(4);
+
+  damageBy(power: number, x = 0, z: number = SPEC.nose) {
+    if (this.damage >= 1 || !Number.isFinite(power) || power <= 0) return false;
+    this.damage = Math.min(1, this.damage + power);
+    const panel = Math.abs(z) / (SPEC.length / 2) >= Math.abs(x) / (SPEC.width / 2) ? (z < 0 ? 0 : 1) : (x < 0 ? 2 : 3);
+    this.dents[panel] = Math.min(1, this.dents[panel] + power);
+    return this.damage >= 1;
+  }
 
   private c = new Vector3();
   private q = new Quaternion();
@@ -203,6 +217,8 @@ export class CarBody {
     this.gear = 1;
     this.rpm = IDLE;
     this.drowned = false;
+    this.damage = 0;
+    this.dents.fill(0);
     this.grounded = 4;
     for (const w of this.wheels) {
       w.x = w.px = w.w = w.slide = 0;
@@ -431,7 +447,7 @@ export class CarBody {
       this.gear = reverse ? 1 : -1;
       this.held = 0;
     }
-    const back = this.gear < 0, drive = this.drowned ? 0 : back ? k.back : k.go, stop = back ? k.go : k.back;
+    const back = this.gear < 0, drive = this.drowned || this.damage >= 1 ? 0 : back ? k.back : k.go, stop = back ? k.go : k.back;
     this.throttle = move(this.throttle, drive, (drive > this.throttle ? 7 : 11) * dt);
     this.brake = move(this.brake, stop, (stop > this.brake ? 9 : 14) * dt);
     // Nobody at the pedals and nearly stopped: she holds herself.
@@ -454,7 +470,11 @@ export class CarBody {
   private out = { front: 0, rear: 0 };
   /** Torque at each front and each rear wheel. */
   private drive(vf: number) {
-    const o = this.out, dt = STEP, t = this.throttle;
+    const o = this.out, dt = STEP, t = this.throttle * (1 - 0.6 * this.damage);
+    if (this.damage >= 1) {
+      o.front = o.rear = this.rpm = 0;
+      return o;
+    }
     if (this.gear < 0) {
       // Backwards is all electric.
       const lim = 1 - smooth(REVERSE - 2, REVERSE, -vf);
@@ -549,19 +569,24 @@ export class CarBody {
     for (let i = 0; i < this.nBoxes; i++) {
       const b = this.boxes[i];
       // Under the sills it's a kerb, over the roof it's a bridge.
-      if (b.y1 > low + 0.32 && b.y0 < low + 1.25) this.hit(b.x, b.z, b.hx, b.hz, b.angle, 0, 0, 0);
+      if (b.y1 > low + 0.32 && b.y0 < low + 1.25) {
+        const speed = this.hit(b.x, b.z, b.hx, b.hz, b.angle, 0, 0, 0);
+        if (speed > 5 && b.parkedCar === undefined && b.building === undefined) this.events.scenery?.(b);
+        if (b.parkedCar !== undefined && speed > 3.5) this.events.parked?.(b.parkedCar, crashDamage(speed));
+      }
     }
     for (let i = 0; i < this.nMovers; i++) {
       const m = this.movers[i];
       if (m.y > low + 1.2 || m.y + m.height < low + 0.2) continue;
-      if (this.hit(m.x, m.z, m.hx, m.hz, m.angle, Math.cos(m.angle) * m.speed, -Math.sin(m.angle) * m.speed, 1700)) this.traffic!.hit?.(m.id);
+      const speed = this.hit(m.x, m.z, m.hx, m.hz, m.angle, Math.cos(m.angle) * m.speed, -Math.sin(m.angle) * m.speed, 1700);
+      if (speed > 0) this.traffic!.hit?.(m.id, speed);
     }
   }
 
-  /** (ox, oz): the obstacle's velocity; mass 0: it can't be moved. True if it was hit hard enough to notice. */
-  private hit(bx: number, bz: number, hx: number, hz: number, angle: number, ox: number, oz: number, mass: number): boolean {
+  /** (ox, oz): the obstacle's velocity; mass 0: it can't be moved. Returns closing speed for a noticeable hit. */
+  private hit(bx: number, bz: number, hx: number, hz: number, angle: number, ox: number, oz: number, mass: number): number {
     const { c, velocity: vel, fwd, spin, v } = this, fl = Math.hypot(fwd.x, fwd.z);
-    if (fl < 0.2) return false;
+    if (fl < 0.2) return 0;
     // The middle of the car is not its centre of mass: nose and tail are not equally far from it.
     const fx = fwd.x / fl, fz = fwd.z / fl, rx = -fz, rz = fx, L = SPEC.length / 2, W = SPEC.width / 2 - 0.03, mid = SPEC.cgZ - (SPEC.nose + SPEC.tail) / 2;
     const cx = c.x + fx * mid, cz = c.z + fz * mid;
@@ -572,7 +597,7 @@ export class CarBody {
       const ax = a === 0 ? ux : a === 1 ? wx : a === 2 ? fx : rx, az = a === 0 ? uz : a === 1 ? wz : a === 2 ? fz : rz, d = dx * ax + dz * az;
       const reach = Math.abs(ux * ax + uz * az) * hx + Math.abs(wx * ax + wz * az) * hz + Math.abs(fx * ax + fz * az) * L + Math.abs(rx * ax + rz * az) * W;
       const deep = reach - Math.abs(d);
-      if (deep <= 0) return false;
+      if (deep <= 0) return 0;
       if (deep < best) {
         best = deep;
         const s = d < 0 ? -1 : 1;
@@ -597,7 +622,7 @@ export class CarBody {
     const arm = this.r.set(px - c.x, -0.06, pz - c.z);
     v.crossVectors(spin, arm).add(vel);
     const rel = (v.x - ox) * nx + (v.z - oz) * nz;
-    if (rel >= 0) return false;
+    if (rel >= 0) return 0;
     const inv = 1 / M + (mass ? 1 / mass : 0), tx = -nz, tz = nx, lever = arm.z * nx - arm.x * nz, along = arm.z * tx - arm.x * tz, I = SPEC.inertia[1];
     const jn = (-(1 + (rel < -1.2 ? 0.16 : 0)) * rel) / (inv + (lever * lever) / I);
     // Sliding along it scrubs some speed, no more than a quarter of the push, so she grinds along and comes free.
@@ -605,8 +630,10 @@ export class CarBody {
     v.set(nx * jn + tx * jt, 0, nz * jn + tz * jt);
     vel.addScaledVector(v, 1 / M);
     this.turn(this.f.crossVectors(arm, v), 1);
-    if (rel > -0.7) return false;
-    this.events.bump?.(-rel, arm.x * rx + arm.z * rz, -(arm.x * fx + arm.z * fz));
-    return true;
+    if (rel > -0.7) return 0;
+    const localX = arm.x * rx + arm.z * rz, localZ = -(arm.x * fx + arm.z * fz);
+    this.damageBy(crashDamage(-rel), localX, localZ);
+    this.events.bump?.(-rel, localX, localZ);
+    return -rel;
   }
 }

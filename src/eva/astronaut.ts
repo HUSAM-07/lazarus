@@ -68,6 +68,8 @@ export interface EvaWorld {
    * under `p` that is no more than `stepUp` above `p` — terrain, pad deck or ramp.
    */
   groundRadius(p: Vector3, stepUp: number): number;
+  /** Earth surface radius at the player's feet, or -Infinity on dry land. */
+  waterRadius?(p: Vector3, time: number): number;
   /** Vertical cylinders (world centre on the ground, radius). */
   obstacles(): Iterable<{ at: Vector3; r: number }>;
 }
@@ -76,6 +78,7 @@ export interface EvaEvents {
   footstep(strength: number, at: Vector3): void;
   land(speed: number): void;
   flagThud(n: number): void;
+  waterStroke?(strength: number, entry: boolean): void;
 }
 
 
@@ -95,6 +98,7 @@ export class Astronaut {
   /** First person: the camera is the helmet; the body turns with the view. */
   firstPerson = false;
   onGround = true;
+  swimming = false;
   gait: "idle" | "walk" | "lope" | "air" = "idle";
   /** Distance walked this EVA (m). */
   walked = 0;
@@ -115,6 +119,8 @@ export class Astronaut {
   private crouch = 0;
   private crouchV = 0;
   private lastVH = new Vector3();
+  private horizontal = new Vector3();
+  private beforeMove = new Vector3();
   private accel = new Vector3();
   private plantT = -1;
   private tmp = new Vector3();
@@ -146,6 +152,7 @@ export class Astronaut {
     this.facing.copy(toward).sub(at).projectOnPlane(this.up).normalize();
     this.camHeading.copy(this.facing);
     this.onGround = true;
+    this.swimming = false;
     this.gait = "idle";
     this.walked = 0;
     this.plantT = -1;
@@ -190,13 +197,26 @@ export class Astronaut {
     }
     const want = this.tmp.copy(this.camHeading).multiplyScalar(fwd).addScaledVector(right, strafe);
     const moving = want.lengthSq() > 0;
-    if (moving) want.normalize().multiplyScalar(lope ? this.k.lope : this.k.walk);
+    const water = !this.scripted && this.world.waterRadius ? this.world.waterRadius(this.position, time) : -Infinity;
+    const immersion = water - this.position.length();
+    const entered = !this.swimming && immersion >= 1.24;
+    this.swimming = this.swimming ? immersion >= 0.92 : entered;
+    if (moving) want.normalize().multiplyScalar(this.swimming ? (lope ? 1.65 : 1.05) : lope ? this.k.lope : this.k.walk);
 
     // Split velocity into vertical and horizontal parts.
     let vUp = this.velocity.dot(up);
-    const vH = this.velocity.addScaledVector(up, -vUp); // (velocity is now horizontal)
+    const vH = this.horizontal.copy(this.velocity).addScaledVector(up, -vUp);
 
-    if (this.onGround && !this.scripted) {
+    if (this.swimming) {
+      this.onGround = false;
+      if (entered) this.events.waterStroke?.(Math.min(1, 0.45 + Math.abs(vUp) * 0.09), true);
+      vH.lerp(want, 1 - Math.exp(-1.75 * dt));
+      // Damped heave around shoulder depth. An entry carries downward momentum;
+      // the water arrests it, then lifts the swimmer back toward the surface.
+      const draft = 1.39 - Math.min(1, vH.length()) * 0.16;
+      const drag = Math.exp(-5.8 * dt);
+      vUp = vUp * drag + 21 * (immersion - draft) * (1 - drag) / 5.8;
+    } else if (this.onGround && !this.scripted) {
       // Traction-limited: you can't change speed faster than friction allows.
       const dv = want.sub(vH);
       const max = this.k.accel * dt;
@@ -216,16 +236,31 @@ export class Astronaut {
       // Almost no control in the air: a bit of body English.
       vH.addScaledVector(want.sub(vH).normalize(), this.k.airAccel * dt);
     }
-    if (!this.onGround) vUp -= this.k.g * dt;
+    if (!this.onGround && !this.swimming) vUp -= this.k.g * dt;
     this.velocity.copy(vH).addScaledVector(up, vUp);
 
     // ---------------------------------------------------------------- move
+    if (this.swimming) this.beforeMove.copy(this.position);
     this.position.addScaledVector(this.velocity, dt);
     this.collide(up);
 
     const r = this.position.length();
     const ground = this.world.groundRadius(this.position, this.k.stepUp);
-    if (r <= ground + 0.002 || (this.onGround && r - ground < 0.25)) {
+    if (this.swimming) {
+      this.airTime = 0;
+      if (ground > r + this.k.stepUp) {
+        // A sheer quay cannot be climbed by swimming into it.
+        this.position.copy(this.beforeMove);
+        this.velocity.copy(up).multiplyScalar(vUp);
+      } else if (ground >= r) {
+        this.position.multiplyScalar(ground / r);
+        if (vUp < 0) this.velocity.addScaledVector(up, -vUp);
+        if (water - ground < 0.92) {
+          this.swimming = false;
+          this.onGround = true;
+        }
+      }
+    } else if (r <= ground + 0.002 || (this.onGround && r - ground < 0.25)) {
       // Touchdown (or stepping down a small ledge while walking).
       if (!this.onGround && this.airTime > 0.25) {
         this.events.land(Math.max(0, -vUp));
@@ -242,7 +277,7 @@ export class Astronaut {
     }
 
     // ---------------------------------------------------------------- body
-    const speed = vH.length();
+    const speed = vH.copy(this.velocity).projectOnPlane(up).length();
     if (this.firstPerson && !this.scripted && this.plantT < 0) {
       // First person: the body turns with the head (a quick pivot, so walking backwards stays possible).
       const ang = Math.atan2(this.tmp2.crossVectors(this.facing, this.camHeading).dot(up), this.facing.dot(this.camHeading));
@@ -260,7 +295,11 @@ export class Astronaut {
     // Footfalls: one each half gait cycle on the ground.
     const stride = this.gait === "lope" ? 1.7 : 0.95 + Math.max(0, speed - 1.7) * 0.42; // a run lengthens the step
     const before = Math.floor(this.phase / Math.PI);
-    if (this.person) this.phase += ((vH.dot(this.facing) < -0.3 * speed ? -speed : speed) / strideAt(speed)) * Math.PI * 2 * (this.onGround ? dt : 0);
+    if (this.swimming) {
+      this.phase += (0.32 + Math.min(speed, 1.65) * 0.28) * Math.PI * 2 * dt;
+      if (Math.floor(this.phase / Math.PI) !== before) this.events.waterStroke?.(0.16 + Math.min(speed, 1.65) * 0.2, false);
+    }
+    else if (this.person) this.phase += ((vH.dot(this.facing) < -0.3 * speed ? -speed : speed) / strideAt(speed)) * Math.PI * 2 * (this.onGround ? dt : 0);
     else if (this.onGround) this.phase += (speed / stride) * Math.PI * 2 * dt;
     if (this.gait === "walk" && Math.floor(this.phase / Math.PI) !== before) {
       this.events.footstep(0.45 + speed * 0.3, this.position);
@@ -286,12 +325,13 @@ export class Astronaut {
 
   private poseLive(person: Person, speed: number, dt: number) {
     const a = this.asked, up = this.up, angle = (from: Vector3, to: Vector3) => Math.atan2(this.tmp.crossVectors(from, to).dot(up), from.dot(to));
-    a.mode = !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 2.2 ? "run" : "walk";
+    a.mode = this.swimming ? "swim" : !this.onGround ? "air" : speed < 0.08 ? "idle" : speed > 2.2 ? "run" : "walk";
     a.speed = speed;
     a.phase = this.phase;
     a.turn = dt > 0 ? angle(this.wasFacing, this.facing) / dt : 0;
     this.wasFacing.copy(this.facing);
     a.look.yaw = this.firstPerson ? 0 : angle(this.facing, this.camHeading);
+    a.look.pitch = this.firstPerson ? -this.camPitch : 0;
     // Looking back at the camera would mean an owl's neck: past a right angle he looks ahead.
     if (Math.abs(a.look.yaw) > 1.9) a.look.yaw = 0;
     person.pose(a, dt);

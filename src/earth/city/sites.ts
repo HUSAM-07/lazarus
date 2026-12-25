@@ -1,8 +1,12 @@
 import { fromGrid, GRID_ANGLE, LANDMARKS, type Landmark } from "../layout";
+import { PLAZAS } from "../square/plan";
 import type { Rect } from "./geo";
 
-/** Lots of the hand-made buildings, as boxes on the ground. Times Square is the streets themselves, and stays out. */
-export const LOTS: readonly Rect[] = LANDMARKS.filter((l) => l.id !== "times-square").map(lot);
+/** Reserve the hand-built landmarks and pedestrian plazas while keeping the Times Square road junction open. */
+export const LOTS: readonly Rect[] = [
+  ...LANDMARKS.filter((l) => l.id !== "times-square").map(lot),
+  ...PLAZAS.map(p => ({ ...fromGrid(p.s, p.e - 3), hx: p.width / 2 + 4, hz: p.length / 2 + 0.5, angle: GRID_ANGLE })),
+];
 function lot(l: Landmark): Rect {
   return { ...fromGrid(l.s, l.e), hx: l.he, hz: l.hs, angle: GRID_ANGLE };
 }

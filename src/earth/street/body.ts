@@ -1,3 +1,4 @@
+import { faceAtlas, FACE_GLSL } from "../../person/faceAtlas";
 import { ShaderMaterial } from "three";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
@@ -119,13 +120,13 @@ export function body(level: 0 | 1 | 2): Shape {
   return s;
 }
 
-/** Per person: place and heading; stride phase, how much of a stride (0 stands), seed, what the hands do (0 swing, 1 telephone, 2 in pockets). */
+/** Per person: place and heading; stride phase, how much of a stride (0 stands), seed, what the hands do (0 swing, 1 telephone, 2 in pockets, 3 working the espresso counter). */
 export const PERSON = { aPos: 4, aSet: 4 };
 /** Legs reach this far apart: metres walked per full cycle (two steps) at full stride, for somebody 1.76 m tall. */
 export const STRIDE = 1.42;
 
 export function peopleMaterial(low: boolean): ShaderMaterial {
-  return new ShaderMaterial({ uniforms: earthUniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: low ? { LOW: "" } : {} });
+  return new ShaderMaterial({ uniforms: { ...earthUniforms, ...faceAtlas() }, vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: low ? { LOW: "" } : {} });
 }
 
 const VERTEX = /* glsl */ `
@@ -138,6 +139,7 @@ varying vec3 vWp;
 varying vec3 vN;
 varying vec3 vP;
 flat varying vec3 vCol;
+flat varying float vFaceId;
 flat varying vec2 vHow; // slot, seed
 float hash(float s, float k) { return fract(sin(s * 127.1 + k * 311.7) * 43758.547); }
 // Turn (x, y) round a joint: a > 0 swings what hangs from it forwards.
@@ -157,7 +159,7 @@ vec3 cloth(float r, float j) {
 void main() {
   vec3 p = position, n = normal.xyz;
   float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, hands = aSet.w;
-  float woman = step(0.5, hash(seed, 1.0)), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
+  float woman = hands > 2.5 ? 1.0 : step(0.5, hash(seed, 1.0)), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
   float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
   bool gone = bone == 8.0 && bag > 0.22 || bone == 9.0 && (bag < 0.22 || bag > 0.5) || bone == 10.0 && (woman < 0.5 || hash(seed, 6.0) > 0.62) || bone == 11.0 && hash(seed, 7.0) > 0.16 || bone == 7.0 && longCoat == 0.0;
   // Build: shoulders, hips, belly.
@@ -192,13 +194,20 @@ void main() {
     float side = smoothstep(-0.1, 0.1, p.z), a = mix(hipL, hipR, side), front = sign(p.x) * a;
     turn(p, n, vec2(0.0, 0.9), a * (front > 0.0 ? 0.8 : 0.25) * smoothstep(0.92, 0.6, p.y));
   } else {
-    float lean = 0.05 * go, twist = 0.1 * go * sin(ph);
+    // Transfer weight over the planted leg, shoulders counter-rotating above the pelvis.
+    float torso = smoothstep(0.85, 1.38, p.y);
+    p.z += go * (0.018 + 0.008 * hash(seed, 20.0)) * cos(ph) * torso;
+    float lean = (0.037 + 0.024 * hash(seed, 21.0)) * go, twist = (0.078 + 0.042 * hash(seed, 22.0)) * go * sin(ph);
     if (bone == 3.0 || bone == 4.0) {
       float q = bone < 3.5 ? phR : phL, swing = go * (0.42 * sin(q) + 0.05), bend = 0.18 + go * (0.22 + 0.18 * sin(q));
       float phone = hands > 0.5 && hands < 1.5 && bone > 3.5 ? 1.0 : 0.0, pocket = step(1.5, hands);
       swing = mix(mix(swing, 0.35, phone), -0.12, pocket);
       bend = mix(mix(bend, 1.75, phone), 0.55, pocket);
-      if (bone < 3.5 && bag >= 0.22 && bag < 0.3) bend = 1.3; // a cup of coffee
+      if (hands > 2.5) {
+        swing = 0.31 + 0.13 * sin(eTime * 1.8 + bone);
+        bend = 0.85 + 0.25 * sin(eTime * 1.8 + bone);
+      }
+      if (hands < 2.5 && bone < 3.5 && bag >= 0.22 && bag < 0.3) bend = 1.3; // a cup of coffee
       turn(p, n, vec2(0.0, 1.13), bend * smoothstep(1.2, 1.06, position.y));
       if (phone > 0.5) p.z -= 0.13 * smoothstep(1.2, 0.8, position.y);
       turn(p, n, vec2(0.0, 1.4), swing * smoothstep(1.45, 1.33, position.y));
@@ -227,6 +236,8 @@ void main() {
   vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
   vP = position;
   float r1 = hash(seed, 11.0), r2 = hash(seed, 12.0), tone = hash(seed, 13.0), hair = hash(seed, 14.0);
+  if (hands > 2.5) tone = 0.85;
+  vFaceId = woman > 0.5 ? (tone > 0.55 ? 0.0 : 2.0) : (tone > 0.5 ? 1.0 : 3.0);
   vec3 skin = tone < 0.4 ? mix(vec3(0.56, 0.33, 0.23), vec3(0.44, 0.25, 0.16), tone * 2.5) : tone < 0.72 ? mix(vec3(0.38, 0.2, 0.115), vec3(0.24, 0.12, 0.066), (tone - 0.4) * 3.1) : mix(vec3(0.15, 0.072, 0.042), vec3(0.075, 0.037, 0.023), (tone - 0.72) * 3.5);
   vCol = slot < 0.5 ? cloth(r1, r2)
     : slot < 1.5 ? (r2 < 0.4 ? vec3(0.07, 0.105, 0.19) * (0.7 + 0.8 * r1) : r2 < 0.6 ? vec3(0.045, 0.045, 0.05) : r2 < 0.75 ? vec3(0.13, 0.13, 0.14) : r2 < 0.9 ? vec3(0.32, 0.245, 0.15) : vec3(0.5, 0.48, 0.42))
@@ -234,6 +245,10 @@ void main() {
     : slot < 3.5 ? (r1 > 0.7 ? vec3(0.55) : r1 > 0.55 ? vec3(0.16, 0.08, 0.035) : vec3(0.04))
     : slot < 4.5 ? (hair < 0.4 || tone > 0.6 ? vec3(0.026, 0.021, 0.019) : hair < 0.72 ? vec3(0.075, 0.042, 0.024) : hair < 0.86 ? vec3(0.27, 0.17, 0.075) : hair < 0.94 ? vec3(0.32, 0.31, 0.3) : vec3(0.16, 0.045, 0.015))
     : slot < 5.5 ? cloth(hash(seed, 15.0), 0.5) : cloth(hash(seed, 16.0), 0.8);
+  if (hands > 2.5 && slot < 0.5) {
+    vCol = bone == 7.0 ? vec3(.032, .16, .14) : vec3(.69, .59, .45);
+    if (bone == 0.0) slot = -1.0; // Torso under the barista's bib, cut per pixel.
+  }
   vHow = vec2(slot, seed);
   air(vWp);
   gl_Position = cityClip(vWp);
@@ -243,24 +258,33 @@ void main() {
 const FRAGMENT = /* glsl */ `
 ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
+${FACE_GLSL}
 varying vec3 vWp;
 varying vec3 vN;
 varying vec3 vP;
 flat varying vec3 vCol;
+flat varying float vFaceId;
 flat varying vec2 vHow;
 void main() {
   vec3 n = normalize(vN), v = normalize(vWp - cameraPosition), a = vCol, p = vP;
   if (dot(n, v) > 0.0) n = -n;
   vec3 smoothN = n;
-  float slot = vHow.x, seed = vHow.y, w = length(fwidth(p)), near = 1.0 - smoothstep(0.004, 0.012, w), sheen = 0.0;
+  float slot = max(vHow.x, 0.0), seed = vHow.y, w = length(fwidth(p)), near = 1.0 - smoothstep(0.004, 0.012, w), sheen = 0.0;
   if (slot < 0.5) {
+    if (vHow.x < 0.0) {
+      float edge = max(w, .001);
+      float bib = 1.0 - smoothstep(.10 - edge, .10 + edge, abs(p.z));
+      bib *= smoothstep(.029, .041, p.x) * (1.0 - smoothstep(1.37, 1.38, p.y));
+      float belt = 1.0 - smoothstep(1.13, 1.14, p.y);
+      a = mix(a, vec3(.032, .16, .14), max(belt, bib));
+    }
     // Folds, a front edge, a shirt or scarf at the neck.
     if (near > 0.0) {
       float fold = vnoise(vec2(p.y * 9.0 + p.z * 5.0, atan(p.z, p.x) * 2.2 + seed * 70.0)) - 0.5;
       a *= 1.0 + near * 0.5 * fold;
       n = normalize(n + near * fold * 0.35 * vec3(0.3, 1.0, 0.3));
     }
-    if (p.x > 0.0 && abs(p.z) < 0.17) {
+    if (vHow.x >= 0.0 && p.x > 0.0 && abs(p.z) < 0.17) {
       float open = fract(seed * 7.13) < 0.55 ? smoothstep(1.12, 1.47, p.y) * 0.055 : 0.0;
       if (abs(p.z) < open) a = fract(seed * 3.7) < 0.5 ? vec3(0.5, 0.5, 0.48) : vec3(0.1, 0.03, 0.03) + 0.2 * h32(vec2(seed * 90.0));
       a *= 1.0 - 0.6 * near * line(p.z, open, 0.004, w);
@@ -285,6 +309,13 @@ void main() {
     a *= 1.0 - 0.35 * smoothstep(1.53, 1.5, p.y) - 0.16 * smoothstep(0.012, 0.0, abs(p.y - 1.551)) * step(abs(p.z), 0.03) * step(0.03, p.x);
     // Some have a beard.
     if (fract(seed * 5.31) > 0.8) a = mix(a, a * 0.3, smoothstep(1.585, 1.56, p.y) * step(1.5, p.y));
+    if (uFacesReady > 0.5 && near > 0.0 && p.x > 0.025) {
+      float eye = vFaceId < 0.5 ? 0.30 : 0.28;
+      vec2 uv = vec2(0.5 - p.z * 6.95, eye + (1.634 - p.y) * 6.7);
+      float face = smoothstep(0.025, 0.063, p.x) * (1.0 - smoothstep(0.055, 0.073, abs(p.z)))
+                 * smoothstep(1.51, 1.535, p.y) * (1.0 - smoothstep(1.664, 1.692, p.y));
+      a = mix(a, portrait(vFaceId, uv), face * near);
+    }
     sheen = 0.12;
   } else if (slot > 3.5 && slot < 4.5) {
     // Strands: they part at the crown and end unevenly.

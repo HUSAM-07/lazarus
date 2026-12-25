@@ -1,3 +1,4 @@
+import { SIZE } from "./traffic";
 import type { Material } from "three";
 import type { SolidBox, Solids } from "../types";
 import { Crowd, together, type Shape } from "./mesh";
@@ -14,6 +15,8 @@ export interface Kind {
   name: string;
   levels: Level[];
   /** Half-sizes along its x and z, and height: what you bump into. */
+  parked?: boolean;
+  fragile?: boolean;
   solid?: readonly [number, number, number];
   /** Drawn by somebody else (parked cars): where its record starts, and its distance. */
   draw?: (data: Float32Array, at: number, d: number) => void;
@@ -47,6 +50,39 @@ export class Scatter implements Solids {
   private range = 0;
   private pool: SolidBox[] = [];
   private turn = 0;
+  private broken = new Map<number, number>();
+  private damaged = new Set<number>();
+
+  damageParked(id: number, power: number) {
+    if (!this.kinds[this.kind[id]]?.parked || !Number.isFinite(power) || power <= 0) return false;
+    const o = id * 8 + 7;
+    if (this.data[o] >= 1) return false;
+    this.data[o] = Math.min(1, this.data[o] + power);
+    this.damaged.add(id);
+    this.stale();
+    return this.data[o] >= 1;
+  }
+
+  breakProp(id: number) {
+    const kind = this.kind[id];
+    if (!this.kinds[kind]?.fragile) return false;
+    this.broken.set(id, kind);
+    this.kind[id] = 255; // Vacant instance in the static cell index.
+    this.stale();
+    return true;
+  }
+
+  resetDamage() {
+    if (this.broken.size) {
+      for (const [id, kind] of this.broken) this.kind[id] = kind;
+      this.broken.clear();
+      this.stale();
+    }
+    if (!this.damaged.size) return;
+    for (const id of this.damaged) this.data[id * 8 + 7] = 0;
+    this.damaged.clear();
+    this.stale();
+  }
 
   constructor(readonly kinds: readonly Kind[], material: Material, share: number) {
     this.tag = new Float32Array(kinds.length * 4);
@@ -148,6 +184,7 @@ export class Scatter implements Solids {
         if (d - 52 > R || (d > 60 && cx * fx + cy * fy + cz * fz < d * cos - 62)) continue;
         for (let n = a; n < b; n++) {
           const o = n * 8, dx = data[o] - cam.x, dy = data[o + 1] - cam.y, dz = data[o + 2] - cam.z, d2 = (dx * dx + dy * dy + dz * dz) * k2, q = kind[n], t = q * 4;
+          if (q === 255) continue;
           const own = kinds[q].draw;
           if (own) {
             if (d2 < to[t] && dx * fx + dy * fy + dz * fz > Math.sqrt(d2) / k * cos - 7) own(data, o, Math.sqrt(d2));
@@ -172,7 +209,7 @@ export class Scatter implements Solids {
       for (let i = Math.max(0, Math.floor((x - R - x0) / CELL)); i <= Math.min(nx - 1, Math.floor((x + R - x0) / CELL)); i++) {
         const c = j * nx + i;
         for (let m = start[c]; m < start[c + 1]; m++) {
-          const s = kinds[kind[m]].solid, o = m * 8;
+          const prop = kinds[kind[m]], s = prop?.solid, o = m * 8;
           if (!s) continue;
           const dx = data[o] - x, dz = data[o + 2] - z, far = r + s[0] + s[1];
           if (dx * dx + dz * dz > far * far) continue;
@@ -180,6 +217,13 @@ export class Scatter implements Solids {
           const b = (this.pool[this.turn] ??= { x: 0, z: 0, hx: 0, hz: 0, angle: 0, y0: 0, y1: 0 });
           this.turn = (this.turn + 1) % 512;
           (b.x = data[o]), (b.z = data[o + 2]), (b.angle = data[o + 3]), (b.hx = s[0]), (b.hz = s[1]), (b.y0 = data[o + 1] - 0.3), (b.y1 = data[o + 1] + s[2]);
+          b.streetProp = prop.fragile ? m : undefined;
+          b.parkedCar = prop.parked ? m : undefined;
+          if (prop.parked) {
+            const size = SIZE[data[o + 5]];
+            b.hx = size.len / 2; b.hz = size.hw;
+            b.y1 = data[o + 1] + size.h;
+          }
           out[n++] = b;
         }
       }

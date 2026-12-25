@@ -421,7 +421,20 @@ vec3 facade(vec3 wp, vec3 n, vec3 v) {
       }
       #endif
       vec3 gl = inside * (1.0 - fr) + mirrored(reflect(v, n), up, canyon, seed) * fr + sunSpec(n, v, 0.06, 0.05, sun);
-      col = mix(col, mix(gl, frame * lit(n, wp, ao, sun), bars * gx), pane);
+      vec3 metalLight = lit(n, wp, ao, sun);
+      col = mix(col, mix(gl, frame * metalLight, bars * gx), pane);
+      #ifndef LOW
+      if (door > 0.0 && at.y < 1.75 && max(px.x, px.y) < 0.08) {
+        // A 42 cm pull with stand-offs and a brushed kick plate, in metres across the door leaf.
+        float handleX = dx + (r.x < 0.5 ? -0.43 : 0.43);
+        float handle = line(sx, handleX, 0.016, px.x) * line(at.y, 1.04, 0.21, px.y);
+        float mounts = line(sx, handleX, 0.026, px.x) * line(abs(at.y - 1.04), 0.18, 0.025, px.y);
+        float kick = line(sx, dx, 0.55, px.x) * line(at.y, 0.145, 0.11, px.y);
+        vec3 steel = metalLight * vec3(0.34, 0.35, 0.35) + mirrored(reflect(v, n), up, canyon, seed) * 0.27;
+        col = mix(col, steel * 0.78, kick * (1.0 - smoothstep(0.035, 0.08, max(px.x, px.y))));
+        col = mix(col, steel * (1.0 + line(sx, handleX - 0.006, 0.004, px.x)), max(handle, mounts) * (1.0 - smoothstep(0.035, 0.08, max(px.x, px.y))));
+      }
+      #endif
     }
     #ifndef NEAR
     col = mix(col, afar, gone);

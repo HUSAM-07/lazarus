@@ -43,7 +43,7 @@ Left: the ship is ~300 draw calls (merge by material in `shipModel.ts`), the ref
 
 # The Earth at full resolution
 
-Same pixel budget as space (3024×1890 on a MacBook) and `adaptive.ts` is not fed there, so dropped frames never soften it.
+Earth defaults to the same fixed pixel budget as space (3024×1890 on the reference MacBook). The optional **Adapt Earth resolution for smoother play** setting adjusts only the 3D buffer after sustained slow frames. The map, text and controls retain their display resolution.
 Checked in the live loop: 20 s over the city with 98 % of frames late, still 3024×1890. At 1.6× lit windows blur into the
 facade; at 2× they are separate lights (`scripts/earth-ab.mjs`).
 
@@ -56,6 +56,20 @@ city 1.0. With Blender running it took 23 s: time it only on a quiet Mac. The fi
 After changing `layout.ts`, `terrain/` or `car/`, run `node scripts/build-earth.mjs`.
 
 **The station:** 13.9–15.4 ms a frame at the same resolution, of which the rooms are 4–8 ms. `node scripts/bench-station.mjs`.
+
+### Water under Manhattan
+
+The deep-water and shallows passes share one mesh of concentric rings. Terrain tile minima give a conservative dry radius around the camera. Both passes start drawing at the first ring that could reach water. Rivers and lakes have their own geometry.
+
+At Café Meridian on an M4, this skipped 153,792 submitted triangles per frame. With the same camera, 3024×1890 and 2× MSAA, two 30-frame batches per setting measured 19.1 ms median with culling and 20.1–20.3 ms with the full grid. The open-water view used the full mesh. Frozen-frame comparisons of terrain and water in four views found zero changed pixels at 1000×650.
+
+### Street-level benchmark
+
+Run `npm run dev -- --config scripts/vite.test.config.ts` and then `node scripts/bench-plaza.mjs` in a second terminal. The benchmark walks from a car parked on Seventh Avenue toward Café Meridian. It reports the rendered pixel count, distance walked, average fps, median and 95th-percentile frame times. For a 1920×1080 Windows display at 100% scaling, use `node scripts/bench-plaza.mjs 1920 1080 1`. The browser harness uses Chrome's native GPU backend on Windows and Metal on macOS.
+
+On the local M4, an 11-second run covered 10.7 m at each resolution. In the Times Square release, 3024×1890 averaged 40.7 fps (median 23.8 ms, p95 29.8 ms). At 1920×1080 it averaged 60.0 fps (median 16.7 ms, p95 18.1 ms). Earlier runs on this revision ranged down to 39.6 and 55.8 fps respectively. These are fixed-resolution measurements of the café walk. These figures include the player, car, city and HUD. Windows hardware measurements remain open.
+
+The parked car reuses its shadow texture while its rigid silhouette stays at the same world transform. Turning or moving the car refreshes the map. The articulated ship keeps its existing shadow pass.
 
 ## The old city, before New York
 

@@ -1,3 +1,4 @@
+import { createPerson, type Person } from "./person";
 import "./ui/styles.css";
 import {
   AmbientLight,
@@ -157,6 +158,9 @@ function boot() {
   const tilt = new ShipTilt();
   const chase = new ChaseCamera(camera);
   // The Lazarus flight deck (built the first time you look from the seat).
+  let cabinPilot: Person | null = null;
+  let loadingPilot = false;
+  let pilotRetryAt = 0;
   const cockpit = ship.crew ? new Cockpit(chase.cockpitEye, ship.crew) : null;
   if (cockpit) ship.root.add(cockpit.group);
   const cockpitUp = new Vector3();
@@ -204,7 +208,7 @@ function boot() {
   });
   sky.bake(renderer);
   const composer = createPostFX(renderer, scene, camera, sky.sun);
-  /** Same resolution in both, but only space lowers it when frames drop: the Earth stays sharp. */
+  /** Both worlds start at the native pixel budget. Adaptive scaling on Earth is a player preference. */
   let place: Place = "space";
   /** Render at this pixel ratio, with post-processing to suit it. */
   const setRatio = (ratio: number) => {
@@ -213,7 +217,12 @@ function boot() {
     composer.setQuality(postQualityFor(innerWidth, innerHeight, ratio, place));
   };
   const ratioCeiling = () => maxPixelRatio(innerWidth, innerHeight, devicePixelRatio, quality);
-  const fitRatio = () => adaptive.setMax(ratioCeiling());
+  let adaptiveEarth = save.settings.adaptiveEarth;
+  const fitRatio = () => {
+    const max = ratioCeiling();
+    if (place === "earth" && adaptiveEarth) adaptive.setMax(max, Math.max(.65, max * .6), 19);
+    else adaptive.setMax(max);
+  };
   const adaptive = new AdaptiveResolution(setRatio, ratioCeiling());
   setRatio(adaptive.ratio);
   // Dev measurements need a fixed resolution.
@@ -338,6 +347,7 @@ function boot() {
         renderer, camera, composer, space: scene, ship, chase, hudRoot, quality, crew: crewHooks,
         shipEnv: () => (quality === "high" ? { texture: reflections.texture, intensity: 1 } : { texture: env.texture, intensity: 0.7 }),
         audioOut: () => audio.effects,
+        cannon: () => { audio.cannon("nose"); chase.addShake(.022); },
         toast: (t, sub, big) => hud.toast(t, sub ?? "", big),
         damage: (points, shake) => {
           audio.impact(6 + points);
@@ -608,6 +618,7 @@ function boot() {
   const aboard = new Aboard(harbor, document.getElementById("hud")!, {
     toast: (t, sub, big) => hud.toast(t, sub ?? "", big),
     sound: (k) => (k === "click" ? audio.ui("click") : audio.event(k)),
+    hardware: (kind, strength) => audio.hardware(kind, strength),
     shake: (a) => chase.addShake(a),
   });
   missionEnv.harbor = { dock: harborDock, aboard };
@@ -644,8 +655,9 @@ function boot() {
     input.invertY = s.invertY;
     audio.setVolumes({ master: s.volume, sfx: s.sfxVolume, music: s.musicVolume });
     const high = s.quality === "high";
-    if (quality !== s.quality) {
+    if (quality !== s.quality || adaptiveEarth !== s.adaptiveEarth) {
       quality = s.quality;
+      adaptiveEarth = s.adaptiveEarth;
       fitRatio();
     }
     rtUniforms.rtEnabled.value = high ? 1 : 0;
@@ -787,6 +799,18 @@ function boot() {
     abort: toMenu,
     retry: () => launch(currentId),
     next: () => {
+      if (currentId === "m11" && runner.state === "complete" && onEarth()) {
+        currentId = "free";
+        runner.start(missionById("free")!, missionEnv);
+        endTimer = -1;
+        menus.show(null);
+        hud.show(true);
+        mode = "flying";
+        lockGrace = 1.5;
+        input.requestLock();
+        hud.toast("Café Meridian", "Park, press G to get out, and meet Mara at the striped coffee counter.");
+        return;
+      }
       const i = MISSIONS.findIndex((m) => m.id === currentId);
       const next = MISSIONS[i + 1];
       if (next) menus.openBriefing(next);
@@ -1125,7 +1149,7 @@ function boot() {
   if (import.meta.env.DEV) Object.assign(window, { __hitches: hitches });
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
-    if (adaptiveOn && place === "space" && warming === 0 && warp === 1) adaptive.sample(now - last);
+    if (adaptiveOn && (place === "space" || (adaptiveEarth && mode === "flying")) && warming === 0 && warp === 1) adaptive.sample(now - last);
     last = now;
     if (warming > 0) return void requestAnimationFrame(frame);
     const t0 = import.meta.env.DEV ? performance.now() : 0;
@@ -1562,6 +1586,7 @@ function boot() {
       mode,
       active,
       vehicle,
+      listener: aboard.inside ? "station" : eva.active || (onEarth() && earthSide!.walk.active) ? "outside" : "cockpit",
       throttle: craft.throttle,
       boosting: craft.boosting,
       manoeuvre: vehicle === "lazarus" && active ? Math.hypot(flight.strafeInput, flight.liftInput) : 0,
@@ -1588,8 +1613,8 @@ function boot() {
     const { air, tele, walk } = earthSide!;
     if (walk.active) return; // on foot: the walk has the keys
     if (input.justPressed("KeyG")) {
-      if (!tele.landed) hud.toast("Not up here", "Land first, then G lets you out");
-      else if (tele.surface === "water") hud.toast("Afloat", "The ramp opens under water · land on solid ground to walk");
+      if (tele.afloat) walk.exit(true);
+      else if (!tele.landed) hud.toast("Not up here", "Land or settle on water to step outside");
       else walk.exit();
     }
     if (input.justPressed("KeyL")) {
@@ -1607,7 +1632,7 @@ function boot() {
         hud.toast("Manual control", "Autopilot off");
       }
       audio.ui("click");
-    } else if (air.autopilot !== "off" && (input.down(...FLY_KEYS) || Math.hypot(input.look.x, input.look.y) > 0.05)) {
+    } else if (air.autopilot !== "off" && (input.down(...FLY_KEYS) || (!input.freeLook && Math.hypot(input.look.x, input.look.y) > 0.05) || Math.hypot(input.pad.x, input.pad.y) > .2)) {
       air.autopilot = "off";
       hud.toast("Manual control", "Autopilot off");
     }
@@ -1650,7 +1675,7 @@ function boot() {
       wasOnFoot = true; // stepping out eases, it doesn't cut
     } else if (e.walk.onFoot && mode !== "menu") {
       e.walk.cameraPose(evaCam);
-      followOnFoot(dt, 0.3, 50); // a car's door or a shop window is nearer than a metre
+      followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, 50); // a car's door or a shop window is nearer than a metre
     } else if (mode === "flying" || mode === "paused") {
       if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, air);
@@ -1691,6 +1716,18 @@ function boot() {
       }
       context.update(contextState(lastAltitude));
     }
+    if (cockpit?.active && !down && !loadingPilot && !cabinPilot && time >= pilotRetryAt) {
+      loadingPilot = true;
+      const pilot = createPerson({ earth: false });
+      void pilot.ready.then(() => {
+        pilot.setEnvMap(cabinEnv);
+        cabinPilot = pilot;
+      }).catch(() => {
+        pilot.dispose();
+        pilotRetryAt = time + 60;
+      }).finally(() => { loadingPilot = false; });
+    }
+    cockpit?.seatPilot(cockpit.active ? (down ? earthSide!.pilot : cabinPilot) : null, dt, chase.headTurn);
     if (mode === "flying" && !down) {
       const m = mapState;
       m.mode = aboard.floating ? "station" : eva.active || lazSim.landed || lastAltitude < 4000 ? "surface" : "orbit";
@@ -1754,7 +1791,13 @@ function boot() {
     // Waypoint: on screen → diamond; off screen or behind → arrow on an ellipse.
     let waypoint: HudState["waypoint"] = null;
     const from = aboard.floating ? camera.position : eva.onFoot ? eva.astro.position : earthStatus.outside ? earthSide!.walk.position : craft.position;
-    const wp = runner.waypoint(wpWorld, from) || (vehicle === "lazarus" && harborDock.engaged && !harborDock.docked && !!harborDock.waypoint(wpWorld)) || (onEarth() && !earthStatus.landed && (earthStatus.target(wpWorld, from), true));
+    let wp = runner.waypoint(wpWorld, from);
+    if (!wp && onEarth() && runner.isFreeFlight) wp = earthSide!.counterWaypoint(wpWorld);
+    if (!wp && vehicle === "lazarus" && harborDock.engaged && !harborDock.docked) wp = !!harborDock.waypoint(wpWorld);
+    if (!wp && onEarth() && !earthStatus.landed) {
+      earthStatus.target(wpWorld, from);
+      wp = true;
+    }
     mapState.waypoint = wp ? wpWorld : null;
     if (wp) {
       const v = tmp.copy(wpWorld).project(camera);
@@ -1859,8 +1902,9 @@ function boot() {
     station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Take · use"], ["V", "1st · 3rd person"]],
     stationHeld: [["Click", "Use it"], ["R", "Look closer"], ["Q E", "Turn it"], ["X", "Other hand"], ["T", "Toss"], ["Right click", "Let go"], ["F", "Put back"]],
     ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Rudder · sidestep"], ["Q E", "Roll"], ["B", "Brake to hover"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
-    walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["G", "Board (at ramp)"], ["V", "1st · 3rd person"]],
+    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Rudder · sidestep"], ["Q E", "Roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
+    walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Talk · use"], ["G", "Drive · board"], ["J", "Show map"], ["U", "Next destination"], ["V", "1st · 3rd person"]],
+    swim: [["W A S D", "Swim"], ["Shift", "Faster stroke"], ["Mouse", "Look"], ["V", "1st · 3rd person"]],
     airLanded: [["Space", "Lift off (hold)"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     none: [],
   };
@@ -1872,9 +1916,11 @@ function boot() {
     if (dead) ctxState.keys = KEYS.none;
     else if (onEarth()) {
       const walk = earthSide!.walk;
-      ctxState.keys = walk.active ? (walk.onFoot ? KEYS.walk : KEYS.none) : earthStatus.landed ? KEYS.airLanded : KEYS.air;
+      const climbing = walk.state === "ladderUp" || walk.state === "ladderDown";
+      const onFootKeys = climbing ? KEYS.none : walk.astro.swimming ? KEYS.swim : KEYS.walk;
+      ctxState.keys = walk.active ? (walk.onFoot ? onFootKeys : KEYS.none) : earthStatus.landed ? KEYS.airLanded : KEYS.air;
       if (walk.active) ctxState.prompt = walk.prompt;
-      else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: earthSide!.tele.afloat ? "Hold to lift off" : "Hold to lift off  ·  G  step outside" };
+      else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: earthSide!.tele.afloat ? "Hold to lift off  ·  G  water ladder" : "Hold to lift off  ·  G  step outside" };
     }
     else if (aboard.inside) {
       ctxState.keys = aboard.floating ? (aboard.holding ? KEYS.stationHeld : KEYS.station) : KEYS.none;

@@ -22,6 +22,7 @@ const SHADOW = 1024, REACH = 2.62;
 /** Everything about the car that can be seen to move. */
 export interface CarPose {
   /** Front wheels' angle (rad, + right), and the turn of the steering wheel (rad, + right). */
+  dents: Float32Array;
   steer: number;
   helm: number;
   /** Per wheel (FL, FR, RL, RR): how far the hub hangs below its place at rest (m), and the angle it has rolled (rad). */
@@ -47,7 +48,7 @@ export interface CarPose {
   /** 0 on a road .. 1 on grass: what the flanks mirror. */
   grass: number;
 }
-export const restPose = (): CarPose => ({ steer: 0, helm: 0, drop: [0, 0, 0, 0], roll: [0, 0, 0, 0], door: 0, blurred: false, road: 0, pitch: 0, bank: 0, head: 0, day: 0, stop: 0, reverse: 0, left: 0, right: 0, tail: 0, dash: 0, grass: 0 });
+export const restPose = (): CarPose => ({ dents: new Float32Array(4), steer: 0, helm: 0, drop: [0, 0, 0, 0], roll: [0, 0, 0, 0], door: 0, blurred: false, road: 0, pitch: 0, bank: 0, head: 0, day: 0, stop: 0, reverse: 0, left: 0, right: 0, tail: 0, dash: 0, grass: 0 });
 
 /** Beyond this from its nearest panel (m) the coarser car is 1 pixel wrong at 3024 x 1890; and how much nearer before it changes back. */
 const FAR = 2.3, BACK = 0.15;
@@ -96,6 +97,7 @@ export class CarModel {
       ...earthUniforms, ...indoorUniforms,
       uBoxA: { value: Array.from({ length: BOXES }, () => new Vector4()) }, uBoxB: { value: Array.from({ length: BOXES }, () => new Vector4(1, 0, 0, 0)) }, uBoxes: { value: 0 },
       uCarA: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarB: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCarC: { value: Array.from({ length: CARS }, () => new Vector4()) }, uCars: { value: 0 },
+      uDents: { value: this.pose.dents },
       uOrigin: { value: new Vector3() }, uNose: { value: new Vector2(0, -1) }, uRoad: { value: new Vector3(0.07, 0.07, 0.068) }, uRoadY: { value: 0 }, uSpin: { value: 0 }, uAjar: { value: 0 },
       uSelf: { value: d }, uSelfAt: { value: new Matrix4() }, uLamps: { value: new Vector4() }, uTurn: { value: new Vector4() }, uScreen: { value: screen }, uNoise: { value: grain() }, uFade: { value: 1 },
     };
@@ -111,10 +113,10 @@ export class CarModel {
     const mesh = await this.mesh;
     await ctx.breathe();
     const taps = ctx.quality === "low" ? 4 : 8;
-    const make = (part: Matrix4, fragmentShader: string, glass = false, hall = false, far = false) => {
+    const make = (part: Matrix4, fragmentShader: string, glass = false, hall = false, far = false, panel = false) => {
       const light = `${EARTH_LIGHT_GLSL}\n${hall ? INDOOR_GLSL : OUTDOORS_GLSL}\n`;
       return new ShaderMaterial({
-        uniforms: { ...this.shared, uPart: { value: part } }, vertexShader: EARTH_LIGHT_GLSL + VERTEX, fragmentShader: light + MIRROR_GLSL + fragmentShader, defines: { SELF_TAPS: taps, ...(far ? { FAR: 1 } : {}) }, side: glass ? DoubleSide : FrontSide,
+        uniforms: { ...this.shared, uPart: { value: part } }, vertexShader: EARTH_LIGHT_GLSL + VERTEX, fragmentShader: light + MIRROR_GLSL + fragmentShader, defines: { SELF_TAPS: taps, ...(panel ? { PANEL: 1 } : {}), ...(far ? { FAR: 1 } : {}) }, side: glass ? DoubleSide : FrontSide,
         ...(glass ? { transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor } : {}),
       });
     };
@@ -127,7 +129,8 @@ export class CarModel {
       o.name = `car ${id}`;
       // Before the street behind it, nearest parts first: what it hides needn't be shaded.
       o.renderOrder = order;
-      const fine: [ShaderMaterial, ShaderMaterial] = [make(o.matrix, kind, glass), make(o.matrix, kind, glass, true)];
+      const panel = ["shell", "glass", "door", "doorGlass"].includes(id);
+      const fine: [ShaderMaterial, ShaderMaterial] = [make(o.matrix, kind, glass, false, false, panel), make(o.matrix, kind, glass, true, false, panel)];
       let shadow: Mesh | null = null;
       if (!glass) {
         shadow = new Mesh(geometry(far), dark);
@@ -137,7 +140,7 @@ export class CarModel {
         this.shadows.add(shadow);
       }
       o.material = fine[0];
-      this.parts.push({ mesh: o, shape: { near: geometry(near), far: geometry(far), seat: seat && geometry(seat) }, paint: { near: fine, far: [make(o.matrix, kind, glass, false, true), make(o.matrix, kind, glass, true, true)] }, shadow });
+      this.parts.push({ mesh: o, shape: { near: geometry(near), far: geometry(far), seat: seat && geometry(seat) }, paint: { near: fine, far: [make(o.matrix, kind, glass, false, true, panel), make(o.matrix, kind, glass, true, true, panel)] }, shadow });
       this.meshes[id] = o;
       this.object.add(o);
     };
@@ -145,6 +148,7 @@ export class CarModel {
     outline.setAttribute("position", new BufferAttribute(mesh.outline.p, 3));
     outline.setIndex(new BufferAttribute(mesh.outline.i, 1));
     this.caster.add(new Mesh(outline, dark));
+    this.caster.userData.rigidShadow = true;
     add("helm", "helm", "farHelm", "helm", -13.3);
     add("door", "door", "farDoor", "seatDoor", -13.2);
     add("shell", "shell", "farShell", "seatShell", -13.1);

@@ -89,6 +89,7 @@ export function createEntryFx(ship: Object3D, opts: EntryFxOptions = {}) {
       ship.updateWorldMatrix(true, false);
       for (const f of feet) wash.touch(p.copy(f).applyMatrix4(ship.matrixWorld), velocity, Math.abs(sink), kind);
     },
+    waterImpact: wash.waterImpact,
     splash(sink: number, velocity: Vector3) {
       wash.splash(v.setFromMatrixPosition(ship.matrixWorld), velocity, Math.abs(sink));
     },

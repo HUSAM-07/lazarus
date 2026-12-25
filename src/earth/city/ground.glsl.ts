@@ -280,6 +280,15 @@ void main() {
     col = mix(vec3(0.33, 0.32, 0.3), col, step(abs(vRoad.x), 0.94));
   }
   #endif
+  #ifndef AFAR
+  if (kind < 2.5 && px < 0.035) {
+    // Polished patches in the cement and exposed chips in the asphalt break the raking sun up.
+    float grain = fnoise(p * 39.0, px * 39.0);
+    float micro = (1.0 - smoothstep(0.009, 0.035, px)) * (grain - 0.5);
+    rough = clamp(rough - 0.43 * micro, 0.28, 0.94);
+    col *= 1.0 + micro * (kind < 0.5 ? 0.19 : 0.27);
+  }
+  #endif
   col = col * lit(n, vWp, ao, sun) + sunSpec(n, v, rough, 0.035, sun) * 0.7;
   #ifndef ROADS
   // Shop windows spill onto the pavement in the shade of the streets.

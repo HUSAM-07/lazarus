@@ -21,8 +21,9 @@ const OFF: Hint = ["off", "Space", "Hold to lift off", "Space"];
 const OUT: Hint = ["out", "G", "Step outside", "KeyG"];
 const TAKE: Hint = ["take", "Mouse", "Take over", ""];
 const MODE: Hint = ["mode", "T", "Point and fly instead", "KeyT"];
-const FAST = [STEER, SPEED, TURN, STOP, LAND, BURN, LOOK, MODE];
-const SLOW = [STEER, SPEED, RISE, HERE, SLIDE, LOOK, MODE];
+const FIRE: Hint = ["pulse", "X", "Fire nose guns", "KeyX"];
+const FAST = [STEER, SPEED, TURN, STOP, LAND, BURN, FIRE, LOOK, MODE];
+const SLOW = [STEER, SPEED, RISE, HERE, SLIDE, FIRE, LOOK, MODE];
 /** The same while pointing and flying. */
 const pointing = (set: readonly Hint[]) => [POINT, ...set.slice(1, -1)];
 const FAST_POINT = pointing(FAST), SLOW_POINT = pointing(SLOW);

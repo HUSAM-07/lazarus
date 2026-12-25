@@ -11,9 +11,11 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { rolldown } from "rolldown";
 
 const root = fileURLToPath(new URL("..", import.meta.url)), check = process.argv.includes("--check"), only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+// Escape native paths before embedding them in the virtual JavaScript module.
+const source = (file) => JSON.stringify(join(root, file));
 const JOBS = {
-  land: `import { packLand, solveLandscape } from "${root}src/earth/terrain/landscape"; export const make = (made) => packLand(solveLandscape(), made);`,
-  car: `import { buildCar } from "${root}src/earth/car/build"; import { packCar } from "${root}src/earth/car/mesh"; export const make = (made) => packCar(buildCar(), made);`,
+  land: `import { packLand, solveLandscape } from ${source("src/earth/terrain/landscape")}; export const make = (made) => packLand(solveLandscape(), made);`,
+  car: `import { buildCar } from ${source("src/earth/car/build")}; import { packCar } from ${source("src/earth/car/mesh")}; export const make = (made) => packCar(buildCar(), made);`,
 };
 mkdirSync(join(root, "public/earth"), { recursive: true });
 let old = false;

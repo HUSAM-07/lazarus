@@ -2,16 +2,22 @@ import { CustomBlending, DataTexture, LinearFilter, LinearMipmapLinearFilter, On
 import { mulberry32 } from "../../engine/noise";
 import { CITY_VERTEX } from "../city/glsl";
 import { EARTH_LIGHT_GLSL, earthUniforms } from "../light";
-import { PAINT_GLSL, Shape } from "./mesh";
-import { Scatter } from "./scatter";
+import { Crowd, PAINT_GLSL, Shape } from "./mesh";
+import { ITEM, Scatter } from "./scatter";
+
+const puffs = (n: number) => {
+  const s = new Shape();
+  for (let i = 0; i < n; i++) s.quad([-1, -1, i / n], [1, -1, i / n], [1, 1, i / n], [-1, 1, i / n]);
+  return s;
+};
+
+/** Use the street's existing steam shader, uniforms and noise texture for leaking radiators. */
+export function engineSteam(street: Scatter, low: boolean) {
+  return new Crowd(puffs(5).geometry(), street.meshes[0].material as ShaderMaterial, low ? 4 : 8, ITEM, "radiator-steam", 8);
+}
 
 /** Steam from stacks and manholes: soft puffs that rise, spread, lean with the wind and thin out. */
 export async function createSteam(spots: readonly { x: number; y: number; z: number; force: number }[], share: number, breathe: () => Promise<void>): Promise<Scatter> {
-  const puffs = (n: number) => {
-    const s = new Shape();
-    for (let i = 0; i < n; i++) s.quad([-1, -1, i / n], [1, -1, i / n], [1, 1, i / n], [-1, 1, i / n]);
-    return s;
-  };
   const material = new ShaderMaterial({
     uniforms: { ...earthUniforms, tPuff: { value: billows() } }, vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false,
     blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,

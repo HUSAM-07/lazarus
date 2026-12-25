@@ -20,7 +20,7 @@ export class CarHud {
   private v = new Vector3();
   private text = new Map<HTMLElement, string>();
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, private sharedMap = false) {
     this.root.className = "car-hud";
     this.root.innerHTML = `
       <div class="car-drive" data-k="drive">
@@ -37,6 +37,7 @@ export class CarHud {
       <div class="car-mark" data-k="mark"><span data-k="far"></span></div>`;
     for (const e of this.root.querySelectorAll<HTMLElement>("[data-k]")) this.el[e.dataset.k!] = e;
     this.g = (this.el.map as HTMLCanvasElement).getContext("2d")!;
+    this.g.canvas.hidden = sharedMap;
     parent.append(this.root);
     this.layout();
     addEventListener("resize", this.layout);
@@ -88,7 +89,7 @@ export class CarHud {
     this.el.revs.classList.toggle("hot", t.rev > 0.92);
     const px = this.g.canvas.width;
     // Faster: more road ahead.
-    if (chart) chart.draw(this.g, 0, 0, px, 380 + Math.min(1, t.mph / 120) * 260, p, TIMES_SQUARE);
+    if (chart && !this.sharedMap) chart.draw(this.g, 0, 0, px, 380 + Math.min(1, t.mph / 120) * 260, p, TIMES_SQUARE);
   }
 
   /** On foot: a mark over the car, held inside the window's edge. Null: none. */
