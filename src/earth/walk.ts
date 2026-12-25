@@ -245,9 +245,9 @@ export class EarthWalk {
     const near = this.state === "walking" && (ladderOut ? atLadder : this.toWalk(this.belly.rampFoot(this.tmp)).distanceTo(a.position) < 5 || this.onRamp(a.position));
     const available = !near && this.state === "walking" && !a.swimming;
     if (available && this.helicopter?.near(this.position)) {
-      this.prompt = {key:"G",text:"Board the Sable H4"};
+      this.prompt = {key:"G",text:"Board the Black Hawk"};
       if (input?.justPressed("KeyG")) {
-        this.helicopter.board(); this.state = "helicopter"; this.prompt = null;
+        this.boardHelicopter();
       }
       return;
     }
@@ -268,6 +268,12 @@ export class EarthWalk {
       a.scripted = true;
       this.state = "boarding";
     }
+  }
+
+  boardHelicopter() {
+    const h=this.helicopter!;
+    h.board(); this.state="helicopter"; this.prompt=null;
+    this.position.copy(h.flight.position);
   }
 
   private leaveHelicopter(h: Helicopter) {

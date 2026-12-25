@@ -710,11 +710,12 @@ function boot() {
     // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
     scars.reset();
     harborDamage.restore();
-    const def = missionById(id);
+    const rooftopStart = id === "rooftop";
+    const def = missionById(rooftopStart ? "free" : id);
     if (!def) return;
     earthSide?.leave();
     spacePayload(0);
-    if (def.earth) loadEarth();
+    if (def.earth || rooftopStart) loadEarth();
     homeward = 0;
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
@@ -775,13 +776,14 @@ function boot() {
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
+    if (rooftopStart) return wakeOnPad("Times Square rooftop flight","Idlewild hangar",true);
     if (spawn.home) return wakeOnPad(def.title, def.code);
     hud.toast(def.title, def.id === "free" ? "Free flight" : def.code, true);
   }
 
   /** Start on the pad at Idlewild. The city may still be building: a black screen says so, and the clock waits. */
   let homeward = 0;
-  function wakeOnPad(title: string, code: string) {
+  function wakeOnPad(title: string, code: string, rooftopStart = false) {
     const turn = (homeward = ++wakes);
     mode = "paused";
     hud.show(false);
@@ -800,6 +802,7 @@ function boot() {
       // Nose to the hangar, feet on the concrete.
       const feet = Math.min(...ship.belly!.feet.map((f) => f.y));
       goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
+      earthSide!.startInTransport = rooftopStart;
       shipPrev.copy(craft.position);
       mode = "flying";
       lockGrace = 1.5;

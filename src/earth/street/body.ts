@@ -181,6 +181,9 @@ vec3 cloth(float r, float j) {
 void main() {
   vec3 p = position, n = normal.xyz;
   float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, role = mod(floor(aSet.w / 8.0), 8.0), hands = mod(aSet.w, 8.0);
+#ifdef TRANSPORT_CREW
+  hands = 0.; role = 0.;
+#endif
   bool carrying = aSet.w >= 64.0;
   float woman = role == 0.0 ? step(0.5, hash(seed, 1.0)) : (role == 2.0 || role == 3.0 || role == 4.0 ? 1.0 : 0.0), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
   float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
@@ -277,11 +280,26 @@ void main() {
   p.y -= drop;
   if (go < 0.05) p.x += 0.006 * sin(eTime * 1.7 + seed * 30.0) * p.y;
   p *= tall;
+#ifdef TRANSPORT_CREW
+  gone = bone == 7.0 || bone == 9.0 || bone == 10.0 || slot >= 7.0;
+  float seated = clamp(aSet.w,0.0,1.0);
+  if (seated > 0.) {
+    if (bone == 1.0 || bone == 2.0) {
+      if (position.y < .49) turn(p,n,vec2(.012,.49)*tall,-1.4*seated);
+      turn(p,n,vec2(0.,.9)*tall,1.4*seated);
+    }
+    p.y -= .88*tall*seated;
+  }
+#endif
   if (gone) p = vec3(0.0, 1.0, 0.0);
 
   float c = cos(aPos.w), s = sin(aPos.w);
   vWp = aPos.xyz + vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
   vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
+#ifdef TRANSPORT_CREW
+  vWp = (modelMatrix * vec4(vWp,1.0)).xyz;
+  vN = mat3(modelMatrix) * vN;
+#endif
   vP = position;
   float r1 = hash(seed, 11.0), r2 = hash(seed, 12.0), tone = hash(seed, 13.0), hair = hash(seed, 14.0);
   // Keep the delivery pair visually distinct at the same window, down to their exposed hands.
@@ -315,6 +333,11 @@ void main() {
     vCol = bone == 7.0 ? vec3(.032, .16, .14) : vec3(.69, .59, .45);
     if (bone == 0.0) slot = -1.0; // Torso under the barista's bib, cut per pixel.
   }
+#ifdef TRANSPORT_CREW
+  if (slot == 0.0 || slot == 1.0 || slot == 5.0 || slot == 6.0)
+    vCol = mix(vec3(.076,.086,.052),vec3(.155,.150,.094),r2) * (slot == 5.0 ? .64 : 1.);
+  if (slot == 3.0) vCol = vec3(.051,.040,.030);
+#endif
   vHow = vec2(slot, seed);
   air(vWp);
   gl_Position = cityClip(vWp);

@@ -1,4 +1,4 @@
-// Flight envelope for the H4: start interlock, roll-out, governor, hover hold, coordinated controls and return to the wheels.
+// Utility transport flight envelope: start interlock, roll-out, governor, hover hold, coordinated controls and return to the wheels.
 import assert from "node:assert/strict";
 import {fileURLToPath} from "node:url";
 import {rolldown} from "rolldown";
@@ -49,4 +49,57 @@ function test(fps) {
 }
 const results=[24,60,120].map(test);
 assert.ok(Math.max(...results)-Math.min(...results)<.65);
-console.log("PASS H4 hangar tow, rotor clearance, spool, powered takeoff, hover braking, cyclic, anti-torque, manual collective, landing and rotor strike at 24/60/120 Hz",results.map(n=>n.toFixed(2)));
+console.log("PASS transport hangar tow, rotor clearance, spool, powered takeoff, hover braking, cyclic, anti-torque, manual collective, landing and rotor strike at 24/60/120 Hz",results.map(n=>n.toFixed(2)));
+
+function transportEnvelope(hz) {
+  const box={x:7300,z:2100,hx:22,hz:18,y0:8,y1:124,angle:0};
+  let beam;
+  const solids={query(x,z,r,out){
+    let n=0;
+    if(Math.abs(x-box.x)<=box.hx+r && Math.abs(z-box.z)<=box.hz+r)out[n++]=box;
+    if(beam && Math.abs(x-beam.x)<=r+beam.hx && Math.abs(z-beam.z)<=r+beam.hz)out[n++]=beam;
+    return n;
+  }};
+  const floor=new Ground({heightAt:()=>8,normalAt:(_x,_z,v)=>v.set(0,1,0)},solids);
+  const h=new HelicopterFlight(floor,solids);
+  const keys=new Set();
+  let edge="";
+  const input={down:k=>keys.has(k),justPressed:k=>edge===k,stick:{x:0,y:0},freeLook:false};
+  const step=(sec,...buttons)=>{keys.clear();for(const k of buttons)keys.add(k);for(let i=0;i<Math.round(sec*hz);i++){h.update(1/hz,input);edge="";}};
+  h.place(new Vector3(box.x,box.y1,box.z+box.hz-2),0);
+  step(.3);assert.equal(h.supportedWheels,2,"tail wheel has no roof beneath it");
+  assert.ok(!h.safeExit,"two wheels cannot approve a pilot exit");
+  edge="KeyR";step(.12);assert.ok(!h.engineOn);
+  h.place(new Vector3(box.x,box.y1,box.z),0);
+  step(.5);assert.equal(h.supportedWheels,3);assert.ok(h.safeExit);
+  beam={x:box.x+.39,z:box.z+9.89,hx:.15,hz:.12,y0:box.y1+4,y1:box.y1+4.2,angle:0};
+  edge="KeyR";step(.12);assert.ok(!h.engineOn && h.notice.includes("clearance"),"tail rotor catches the beam beyond the main disk");
+  beam.x+=.83;
+  edge="KeyR";step(.12);assert.ok(h.engineOn,"a nearby beam parallel to the tail disk remains clear");
+  beam=undefined;
+  h.place(new Vector3(box.x,box.y1,box.z),0);
+  // A power-off hard landing must register impact even when the gear hits the roof first.
+  h.position.y+=7;h.grounded=false;h.velocity.y=-9;step(2);
+  assert.ok(h.grounded && h.damage===1 && h.notice.includes("Hard landing"));
+  h.place(new Vector3(box.x,box.y1,box.z),0);
+  edge="KeyR";step(12);step(4,"Space");
+  for(let n=0;n<hz*20 && !h.grounded;n++)step(1/hz,"KeyC");
+  assert.ok(h.grounded && h.supportedWheels===3);
+  step(1);edge="KeyR";step(10);
+  assert.ok(h.safeExit && h.agl<.02,"releasing descent on the contact tick leaves all wheels planted during shutdown");
+  h.place(new Vector3(site.apronX,8,site.apronZ),site.heading);
+  edge="KeyR";step(12);step(30,"Space");step(100,"KeyW");
+  const cruise=Math.hypot(h.velocity.x,h.velocity.z),predicted=h.stoppingDistance;
+  const brakingStart=h.position.clone();step(25);
+  const braking=h.position.distanceTo(brakingStart);
+  assert.ok(cruise>68 && cruise<100,"sustained fictional transport cruise");
+  assert.ok(braking>60 && braking<=predicted,"hover assist stops within the displayed approach distance");
+  assert.ok(Math.hypot(h.velocity.x,h.velocity.z)<.1);
+  const slope=new Ground({heightAt:(_x,z)=>8+.075*(z-site.apronZ),normalAt:(_x,_z,v)=>v.set(0,1,-.075).normalize()},solids);
+  const graded=new HelicopterFlight(slope,solids);
+  graded.place(new Vector3(site.apronX,8,site.apronZ),0);
+  for(let n=0;n<hz*2;n++)graded.update(1/hz,null);
+  assert.ok(graded.safeExit && Math.abs(graded.pitch+Math.atan(.075))<.005,"gear settles on a gentle incline");
+  return {hz,cruise:cruise.toFixed(1),braking:braking.toFixed(1),predicted:predicted.toFixed(1)};
+}
+console.log("PASS transport cruise, braking estimate, three-wheel roof support and hard impact", [24,60,120].map(transportEnvelope));

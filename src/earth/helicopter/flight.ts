@@ -3,7 +3,7 @@ import { atmosphere } from "../flight/air";
 import { Ground } from "../ground";
 import { EARTH } from "../layout";
 import type { GroundKind, SolidBox, Solids } from "../types";
-import { HELICOPTER_DIMENSIONS as DIM, rotorClearOfHangar } from "./site";
+import { HELICOPTER_DIMENSIONS as DIM, NOMINAL_OMEGA, rotorClearOfHangar } from "./site";
 
 export interface HelicopterInput {
   down(code: string): boolean;
@@ -11,7 +11,9 @@ export interface HelicopterInput {
   readonly stick: { x: number; y: number };
   readonly freeLook: boolean;
 }
-const MASS = 2240, SHAFT_WATTS = 495000, NOMINAL_OMEGA = 38.2;
+// Game tuning for the commuter transport. Mass includes its regular passenger and fuel load.
+const MASS = 4280, SHAFT_WATTS = 1160000;
+const HOVER_BRAKING = 4.4;
 const clamp = (x:number,lo:number,hi:number) => Math.max(lo,Math.min(hi,x));
 const smooth = (rate:number,dt:number) => 1-Math.exp(-rate*dt);
 const tau = 2*Math.PI;
@@ -42,8 +44,23 @@ export class HelicopterFlight {
   private pilotLift = false;
   private floor = Ground.hit();
   private tyre = Ground.hit();
+  private wheel = new Vector3();
+  private wheelFloors = new Float64Array(3);
+  private nearRoof = false;
+  supportedWheels = 3;
+  private gradePitch = 0;
+  private gradeBank = 0;
+  /** The lift disk needs time to pitch back before it can arrest the translation. */
+  get stoppingDistance() {
+    const speed = Math.hypot(this.velocity.x,this.velocity.z);
+    const braking=HOVER_BRAKING+.040*speed; // Conservative mean drag over the flare.
+    return speed*1.15 + speed*speed/(2*braking);
+  }
   private air = {density:1.225, temperature:288.15, sound:340};
   private direction = new Vector3();
+  private hub = new Vector3();
+  private tailHub = new Vector3();
+  private tailAxis = new Vector3();
   private orient = new Euler(0,0,0,"YXZ");
   private boxes: SolidBox[] = [];
   private count = 0;
@@ -51,7 +68,7 @@ export class HelicopterFlight {
 
   constructor(private ground:Ground,private solids:Solids) {}
 
-  get safeExit() { return this.grounded && !this.engineOn && this.rotor<.065 && this.velocity.lengthSq()<.14; }
+  get safeExit() { return this.grounded && this.supportedWheels === 3 && !this.engineOn && this.rotor<.065 && this.velocity.lengthSq()<.14; }
 
   place(position:Vector3,heading:number) {
     this.position.copy(position);
@@ -61,7 +78,10 @@ export class HelicopterFlight {
     this.engineOn=this.pilotLift=false; this.grounded=this.assist=true; this.notice="";
     const floor=this.ground.at(position.x,position.z,position.y-.7,this.floor);
     this.position.y=this.holdingAltitude=floor.y; this.surface=floor.kind;
+    this.supportedWheels=3; this.gradePitch=this.gradeBank=0;
     this.attitude();
+    const support=this.support();
+    this.position.y=this.holdingAltitude=support.y; this.surface=support.kind;
   }
 
   private attitude() { this.quaternion.setFromEuler(this.orient.set(this.pitch,-this.heading,-this.bank)); }
@@ -76,33 +96,60 @@ export class HelicopterFlight {
   private discClear() {
     const p=this.position;
     if (!rotorClearOfHangar(p)) return false;
-    const r=DIM.radius, y=p.y+DIM.hubHeight, edge=r*Math.sin(Math.max(Math.abs(this.pitch),Math.abs(this.bank)))+.25;
+    const hub=this.hub.set(0,DIM.hubHeight,DIM.mainHubZ).applyQuaternion(this.quaternion).add(p);
+    const tail=this.tailHub.set(DIM.tailHubX,DIM.tailHubY,DIM.tailHubZ).applyQuaternion(this.quaternion).add(p);
+    const axis=this.tailAxis.set(Math.cos(DIM.tailRotorTilt),Math.sin(DIM.tailRotorTilt),0).applyQuaternion(this.quaternion);
+    const r=DIM.radius,tr=DIM.tailRotorRadius;
+    const edge=r*Math.sqrt(1-(Math.cos(this.pitch)*Math.cos(this.bank))**2)+.16;
     for (let i=0;i<this.count;i++) {
       const b=this.boxes[i];
-      if (b.y1>y-edge && b.y0<y+edge && this.boxDistance(p.x,p.z,b)<r*r) return false;
+      if (b.y1>hub.y-edge && b.y0<hub.y+edge && this.boxDistance(hub.x,hub.z,b)<r*r) return false;
+      const dy=Math.max(b.y0-tail.y,tail.y-b.y1,0);
+      if (dy>=tr || this.boxDistance(tail.x,tail.z,b)+dy*dy>=tr*tr) continue;
+      // The tail disk is nearly vertical. A parallel wall beside the disk must not trip its interlock.
+      const c=Math.cos(b.angle),s=Math.sin(b.angle),halfY=(b.y1-b.y0)*.5;
+      const thickness=.08+b.hx*Math.abs(axis.x*c-axis.z*s)+b.hz*Math.abs(axis.x*s+axis.z*c)+halfY*Math.abs(axis.y);
+      const separation=(b.x-tail.x)*axis.x+((b.y0+halfY)-tail.y)*axis.y+(b.z-tail.z)*axis.z;
+      if (Math.abs(separation)<thickness) return false;
     }
     if (this.agl < 8) {
-      // The edge can reach a steep bank while all three tyres are still over open ground.
       const floor = this.ground.height;
-      if (Math.max(floor.heightAt(p.x-r,p.z),floor.heightAt(p.x+r,p.z),floor.heightAt(p.x,p.z-r),floor.heightAt(p.x,p.z+r)) > y-edge) return false;
+      if (Math.max(floor.heightAt(hub.x-r,hub.z),floor.heightAt(hub.x+r,hub.z),floor.heightAt(hub.x,hub.z-r),floor.heightAt(hub.x,hub.z+r)) > hub.y-edge ||
+          floor.heightAt(tail.x,tail.z)>tail.y-tr) return false;
     }
     return true;
   }
 
   private support() {
     const p=this.position,g=this.ground.at(p.x,p.z,p.y-.9,this.floor);
-    if (p.y > g.y+3.5) return g;
-    const ex=Math.sin(this.heading), ez=-Math.cos(this.heading);
-    this.tyreHeight(ex,ez,2.1,0);
-    this.tyreHeight(ex,ez,-1.1,-DIM.wheelTrack);
-    this.tyreHeight(ex,ez,-1.1,DIM.wheelTrack);
+    this.supportedWheels = 0;
+    if (p.y>g.y+4 && !this.nearRoof) return g;
+    // Sample the actual gear, not the cabin centre. A tail wheel hanging over a roof edge is unsupported.
+    this.tyreHeight(0,-DIM.wheelTrack,DIM.mainWheelZ);
+    this.tyreHeight(1,DIM.wheelTrack,DIM.mainWheelZ);
+    this.tyreHeight(2,0,DIM.tailWheelZ);
+    const floors=this.wheelFloors, best=Math.max(floors[0],floors[1],floors[2]);
+    for(let i=0;i<3;i++) if (best-floors[i]<.30 && p.y-floors[i]<.35) this.supportedWheels++;
+    // Each tyre has a little suspension travel. Let the hull settle parallel to a gentle grade.
+    const cross=Math.atan2(floors[0]-floors[1],2*DIM.wheelTrack);
+    const along=Math.atan2(.5*(floors[0]+floors[1])-floors[2],DIM.tailWheelZ-DIM.mainWheelZ);
+    if (Math.abs(cross)<.26 && Math.abs(along)<.26) {
+      this.gradeBank=clamp(this.bank+cross,-.20,.20);
+      this.gradePitch=clamp(this.pitch+along,-.20,.20);
+    } else { this.gradeBank=this.bank; this.gradePitch=this.pitch; }
+    g.y=best;
     return g;
   }
 
-  private tyreHeight(ex:number,ez:number,fore:number,side:number) {
-    const p=this.position, g=this.floor;
-    const tyre=this.ground.at(p.x+ex*fore-ez*side,p.z+ez*fore+ex*side,p.y-.9,this.tyre);
-    if (tyre.y>g.y) { g.y=tyre.y; g.normal.copy(tyre.normal); g.kind=tyre.kind; }
+  private tyreHeight(index:number, side:number, z:number) {
+    const p=this.position;
+    const offset=this.wheel.set(side,0,z).applyQuaternion(this.quaternion);
+    const tyre=this.ground.at(p.x+offset.x,p.z+offset.z,p.y+offset.y-.9,this.tyre);
+    this.wheelFloors[index]=tyre.y-offset.y;
+    if (!index || this.wheelFloors[index]>=Math.max(this.wheelFloors[0],this.wheelFloors[index-1])) {
+      this.floor.kind=tyre.kind;
+      this.floor.normal.copy(tyre.normal);
+    }
   }
 
   /** Three overlapping circles span the cabin, nose, and tail boom. The roof of a building can carry the wheels. */
@@ -121,9 +168,11 @@ export class HelicopterFlight {
   update(dt:number,input:HelicopterInput|null) {
     if (!(dt>0)) return;
     const p=this.position;
-    this.count=this.solids.query(p.x,p.z,11+this.velocity.length()*Math.min(dt,.15),this.boxes);
+    this.count=this.solids.query(p.x,p.z,Math.max(DIM.tail,DIM.radius)+1.5+this.velocity.length()*Math.min(dt,.15),this.boxes);
+    this.nearRoof=false;
+    for(let i=0;i<this.count;i++) if (Math.abs(p.y-this.boxes[i].y1)<5) { this.nearRoof=true; break; }
     if (input?.justPressed("KeyR")) {
-      if (!this.grounded || this.velocity.lengthSq()>.22) this.notice="Come to a full stop on firm ground";
+      if (!this.grounded || this.supportedWheels!==3 || this.velocity.lengthSq()>.22) this.notice="Stop with all three wheels on firm ground";
       else if (this.engineOn) { this.engineOn=false; this.collective=0; this.pilotLift=false; this.notice="Engine off · wait for the rotor brake"; }
       else if (this.damage>=1 || this.surface==="water") this.notice="Aircraft disabled";
       else if (!this.discClear()) this.notice="Rotor clearance · tow outside with the arrow keys";
@@ -164,7 +213,12 @@ export class HelicopterFlight {
     const g=this.support();
     if (g.kind==="water" || g.normal.y<.94 || Math.abs(g.y-oldY)>.32 || !this.hullClear()) {
       p.set(oldX,oldY,oldZ);this.heading=oldHeading;this.dollySpeed=0;this.velocity.set(0,0,0);
-    } else { p.y=g.y; this.surface=g.kind; }
+      this.support();
+    } else {
+      p.y=g.y; this.surface=g.kind;
+      this.pitch+=(this.gradePitch-this.pitch)*smooth(8,h);
+      this.bank+=(this.gradeBank-this.bank)*smooth(8,h);
+    }
     this.holdingAltitude=p.y;this.agl=0;this.attitude();
   }
 
@@ -179,11 +233,13 @@ export class HelicopterFlight {
     if (lift>0 && this.engineOn && this.rotor>.79) this.pilotLift=true;
     if (this.grounded && lift<0) this.pilotLift=false;
     let target=0;
-    if (this.engineOn && (!this.grounded || this.pilotLift)) {
+    // A few centimetres of suspension rebound after landing must not re-arm altitude hold.
+    if (this.engineOn && (this.pilotLift || (!this.grounded && this.agl>.35))) {
       if (this.assist) {
         if (lift) this.holdingAltitude=p.y;
-        const descent=Math.min(3,.65+.65*this.agl);
-        const climb=lift ? lift*(lift>0?5:descent) : clamp((this.holdingAltitude-p.y)*.75,-2.1,2.1);
+        const descent=Math.min(5.8+Math.min(3,speed*.07),.66+Math.sqrt(1.25*this.agl));
+        const ascent=5+3*Math.min(1,this.agl/45);
+        const climb=lift ? lift*(lift>0?ascent:descent) : clamp((this.holdingAltitude-p.y)*.75,-2.1,2.1);
         const demand=MASS*(EARTH.g+clamp((climb-v.y)*1.8,-4,5));
         target=clamp(demand/(Math.max(.7,Math.cos(this.pitch)*Math.cos(this.bank))*Math.max(available,1)),0,1);
       } else target=clamp(this.collective+lift*.24*h,0,1);
@@ -192,8 +248,8 @@ export class HelicopterFlight {
     else this.collective+=(target-this.collective)*smooth(3.8,h);
     const level=this.assist?1:0, authority=clamp((this.rotor-.28)/.66,0,1);
     const slow=this.grounded?0:1;
-    const wantPitch=slow*clamp(.44*pitch+level*(1-Math.abs(pitch))*.034*forward,-.48,.48);
-    const wantBank=slow*clamp(.46*bank-level*(1-Math.abs(bank))*.038*lateral,-.5,.5);
+    const wantPitch=this.grounded ? this.gradePitch : clamp(.57*pitch+level*(1-Math.abs(pitch))*.040*forward,-.59,.49);
+    const wantBank=this.grounded ? this.gradeBank : clamp(.47*bank-level*(1-Math.abs(bank))*.045*lateral,-.51,.51);
     this.pitchRate+=((wantPitch-this.pitch)*8.5-this.pitchRate*4.5)*h*authority;
     this.bankRate+=((wantBank-this.bank)*9.7-this.bankRate*4.8)*h*authority;
     this.pitch+=this.pitchRate*h;this.bank+=this.bankRate*h;
@@ -203,25 +259,36 @@ export class HelicopterFlight {
     const thrust=available*this.collective/MASS;
     v.addScaledVector(this.direction,thrust*h);
     v.y-=EARTH.g*h;
-    const drag=(.055+.00081*speed)*h;
-    v.x-=v.x*drag;v.z-=v.z*drag;v.y-=v.y*(.053+.003*Math.abs(v.y))*h;
+    // Wider broadside than nose-on. Parasite drag rises with dynamic pressure and falls in thinner air.
+    const rho=this.air.density/1.225, drag=(.025+rho*.00069*speed)*h;
+    const crosswind=lateral*(.042+rho*.0004*Math.abs(lateral))*h;
+    v.x-=v.x*drag+cs*crosswind; v.z-=v.z*drag+sn*crosswind;
+    v.y-=v.y*(.053+.003*Math.abs(v.y))*h;
     p.addScaledVector(v,h);
-    const g=this.support();
-    this.surface=g.kind;
+    let g=this.support();
     if (!this.hullClear()) {
       p.x=oldX;p.z=oldZ;this.damage=Math.min(1,this.damage+Math.max(0,speed-1.8)*.065);
       v.x=v.z=0;
+      g=this.support();
       if (this.damage>=1 && this.engineOn) {
         this.engineOn=this.pilotLift=false;this.collective=0;this.notice="Airframe damaged · engine stopped";
       }
     }
+    this.surface=g.kind;
     if (this.engineOn && this.rotor>.3 && !this.discClear()) {
       this.engineOn=this.pilotLift=false;this.damage=1;this.collective=0;this.notice="Rotor strike · engine stopped";
     }
     if (p.y<=g.y+.012 && v.y<=0) {
       const touchdown=!this.grounded;
-      const impact=Math.max(0,-v.y-2.6);
-      if (!this.grounded && impact>0) this.damage=Math.min(1,this.damage+impact*.14+.012*speed);
+      if (touchdown) {
+        // The landing closes the previous takeoff request. Residual rotor lift must not pop us
+        // back into hover when the pilot releases descent immediately after wheel contact.
+        if (lift<=0) { this.pilotLift=false; this.holdingAltitude=g.y; }
+        const hardSink=Math.max(0,-v.y-2.6);
+        const sideLoad=Math.max(0,Math.abs(lateral)-4);
+        const overrun=Math.max(0,speed-22);
+        this.damage=Math.min(1,this.damage+hardSink*.14+sideLoad*.062+overrun*.024);
+      }
       p.y=g.y; v.y=0;
       const friction=Math.exp(-3.3*h);
       v.x*=friction; v.z*=friction;

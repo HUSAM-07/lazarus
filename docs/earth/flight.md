@@ -65,8 +65,10 @@ In Free Flight, O commands a bounded insertion burn near the globe. Gravity foll
 
 On the wing in direct assist, Q and E command a bank of up to 42°. Lift turns the flight path and releasing the key levels the wings. Raw mode retains roll-rate control. The pilot can still use vertical thrust to hover.
 
-## Sable H4
+## Black Hawk game transport
 
-The H4 uses a wheel-plane origin and a 6.25 m rotor radius. Four-blade rotor thrust depends on shaft power, rotor speed and density, with ground effect and translational lift. Space/C command climb rate in hover assist and collective in manual mode. Cyclic tilts the rotor thrust vector and the pedals control yaw. The helicopter checks wheel contact, rotor-disc clearance and impact speed independently of the Lazarus. The airport opening accommodates the aircraft on its electric taxi wheels, with a rotor-start interlock inside the hangar.
+The original game model references the exterior in the [U.S. Army photo gallery](https://www.army.mil/article/137588/uhhh_60_black_hawk_helicopter). The flight controller models rotor inertia, density, induced lift, bank, drag and load transfer at the three wheel contact points. Hover assist brakes translation and reduces commanded descent close to the surface. The handling envelope, six-seat passenger service and energy pulse are game systems.
 
-Run `node scripts/test-helicopter.mjs` for flight envelopes at 24, 60 and 120 Hz. `node scripts/test-helicopter-game.mjs` checks device input, boarding, taxi, flight, both cameras, shutdown and exit in M-11. `node scripts/test-earth-orbit.mjs` checks orbital energy, manual thrust and deorbit.
+On startup the rooftop route surveys buildings and terrain along the marked leg and computes a clearance altitude. The pilot sees deck-relative height on final approach and a braking cue based on current closing speed. The rooftop uses the existing tower collider. Its exterior lift carries the walking controller through the same scene to the street.
+
+Run `node scripts/test-helicopter.mjs` for flight physics and the wheel-contact cases. `node scripts/test-helicopter-game.mjs` exercises boarding, passenger service and firing. `node scripts/test-rooftop-trip.mjs` flies the trip and follows the player to the street.

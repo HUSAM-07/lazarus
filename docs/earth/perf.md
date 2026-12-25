@@ -110,3 +110,15 @@ References
 - [O'Neil, Accurate Atmospheric Scattering](https://developer.nvidia.com/gpugems/GPUGems2/gpugems2_chapter16.html), GPU Gems 2 ch. 16.
 
 The build with airport traffic, the parkable city fleet and the Sable H4 measured 60.0 fps on the M4 during a 10.7 m walk near Café Meridian at 1920 × 1080. The median frame was 16.7 ms and the 95th percentile was 17.7 ms. This is the street walk benchmark; helicopter flight, Retina resolution and Windows have different rendering loads.
+
+## Idlewild to the Times Square helipad
+
+Apple M4, Chrome with Metal, 1440 × 900. The flight regression runs from the main menu, flies the route, unloads six passengers and walks the pilot into the lift. Each scene below uses 30 warm-up frames and 45 timed frames with a GPU readback. Times include simulation and rendering.
+
+| Scene | Median frame | 95th-percentile frame |
+| --- | ---: | ---: |
+| Cross-city cruise | 16.4 ms | 19.5 ms |
+| Parked on the helipad | 16.3 ms | 19.5 ms |
+| Seventh Avenue lift exit | 17.3 ms | 20.8 ms |
+
+The route survey runs once as the city loads. The helicopter drops cockpit and exterior detail with distance, the six passengers share instanced geometry, and the lift updates its moving colliders only during a trip. A physical Windows frame-time measurement is still open.

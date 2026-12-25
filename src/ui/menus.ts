@@ -58,6 +58,7 @@ export class Menus {
     on("menu", {
       missions: () => this.show("missions"),
       free: () => h.launch("free"),
+      rooftop: () => h.launch("rooftop"),
       settings: () => this.openSettings("menu"),
     });
     on("missions", { back: () => this.show("menu") });

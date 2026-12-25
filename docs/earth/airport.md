@@ -45,4 +45,4 @@ Three of the aircraft share runway 9L/27R. The narrow-body, wide-body and freigh
 - The runway's ends face land on our map, so the approach-light pier into the bay serves the pad, from the south.
 - Beams ignore trusses and flags (the floor's sun patches don't). Hangar 2 and the terminal can't be entered. Ground service vehicles remain parked.
 
-The Sable H4 parks inside the hangar beside the landing pad, facing the wide east door. Its parked cabin blocks pedestrians and cars. Its flight instruments are visible at close range. The cabin fittings, registration marks and aircraft drop out at successively longer distances.
+The Black Hawk transport parks inside the hangar beside the landing pad, facing the wide east door. Its parked cabin blocks pedestrians and cars. Its flight instruments are visible at close range. The cabin fittings, registration marks and aircraft drop out at successively longer distances.

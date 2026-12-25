@@ -455,3 +455,5 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .rotor-panel strong, .rotor-panel span { display: block; white-space: pre-wrap; }
 .rotor-panel strong { font-variant-numeric: tabular-nums; }
 .rotor-panel span { color: #ced9d6; font-size: 11px; }
+
+.rotor-panel .rotor-guidance { color: #ffda93; font-variant-numeric: tabular-nums; }

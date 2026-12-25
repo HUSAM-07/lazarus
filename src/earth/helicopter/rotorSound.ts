@@ -1,4 +1,7 @@
 import { filter, gain, noise } from "../../audio/synth";
+import { MAIN_BLADE_COUNT, NOMINAL_OMEGA } from "./site";
+
+const bladePassHz = NOMINAL_OMEGA * MAIN_BLADE_COUNT / (2 * Math.PI);
 
 /** Blade-passage pressure pulses modulate a broad downwash band. The turbine spools with the rotor. */
 export function rotorSound(ctx: AudioContext, out: AudioNode) {
@@ -11,7 +14,7 @@ export function rotorSound(ctx: AudioContext, out: AudioNode) {
   return {
     update(rpm: number, load: number, inside: boolean) {
       const t = ctx.currentTime;
-      pulse.frequency.setTargetAtTime(Math.max(1, 24 * rpm), t, .08);
+      pulse.frequency.setTargetAtTime(Math.max(0, bladePassHz * rpm), t, .08);
       turbine.frequency.setTargetAtTime(85 + 585 * rpm, t, .12);
       air.frequency.setTargetAtTime((inside ? 490 : 1120) * (.5 + rpm), t, .12);
       mix.gain.setTargetAtTime(rpm * (.20 + .32 * load) * (inside ? .72 : 1), t, .12);

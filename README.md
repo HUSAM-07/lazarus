@@ -21,18 +21,24 @@ To take a car with you, land on level, clear ground. Stand beside the striped fr
 
 In Times Square, step up to Len at the newsstand, Inez at the flower stall, or one of the walking regulars. Press **F** to talk and use the numbered replies. Mara serves espresso at Café Meridian.
 
-### Fly the Sable H4
+### Fly the Black Hawk to Times Square
 
-The helicopter is inside the hangar beside the Idlewild landing pad. Cycle **U** to the H4 on the map, walk to the right-hand cockpit door and press **G**. Use the **up arrow** to taxi through the wide east door. Stop on the open apron and press **R** to start the turbine. Watch the rotor gauge spin up before lifting off.
+Choose **Times Square rooftop flight** on the main menu to start in the cockpit at Idlewild. In M‑11, you can also walk to the right cockpit door and press **G**. Hold **↑** to roll through the east hangar door. Stop on the open apron, press **R** and let the rotor spin up.
+
+Follow the amber line on the map to the square **H**. Climb above the apron to the indicated cruise altitude (MSL). The display gives bearing, distance and a braking cue as you approach Manhattan. Bring horizontal drift nearly to zero over the rooftop H, line up with the deck arrow, and descend. The AGL readout measures clearance directly below the wheels.
 
 | Control | Helicopter action |
 | --- | --- |
-| Space / C | Climb or descend with hover assist, or raise and lower collective in manual mode |
-| W / S, A / D, or mouse | Tilt the rotor forward, back, left or right |
-| Q / E | Turn with the pedals |
+| Space / C | Climb or descend with hover assist, or adjust collective in manual mode |
+| W / S, A / D, or mouse | Pitch and bank |
+| Q / E | Yaw |
 | H | Toggle hover assist |
-| V | Switch between cockpit and chase views |
-| R, then G | Shut down after landing, wait for the rotor to stop, then step out |
+| V / Alt + mouse | Switch cameras / look around the cockpit |
+| Click or X | Fire the fictional arcade pulse while airborne |
+| Y | Unload six uniformed passengers after shutdown, or collect them again nearby |
+| R, then G | Shut down on the pad, wait for the rotor and step out |
+
+Follow the marked bridge into the exterior lift. Press **F** inside and walk onto Seventh Avenue when the street gate opens. The same lift takes you back to the aircraft.
 
 In the Lazarus, use **Q/E** to bank through atmospheric turns. In **Free Flight**, approach Earth or climb back out of its atmosphere. When **Circularize Earth orbit** appears, press **O** to perform the insertion burn. The ship then coasts under gravity. **W/S** changes the orbit, **B** starts a deorbit burn, and **O** returns to flight assist. Orbital distances and speeds follow the game's scaled globe.
 

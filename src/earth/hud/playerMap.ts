@@ -1,3 +1,4 @@
+import { HELICOPTER_SITE } from "../helicopter/site";
 import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
@@ -26,9 +27,11 @@ export class PlayerMap {
   private carAboard = false;
   private flyingHelicopter = false;
   private helicopter?: P2;
+  private roof?: P2;
   private residents: readonly SquareActor[] = [];
 
   private selectable(i: number, view: View) {
+    if (i === destinations.length + this.residents.length + 2) return !!this.roof;
     if (i === 2 && this.flyingHelicopter) return true;
     if (i === 1 && this.carAboard) return false;
     if (i < destinations.length) return available(i, view);
@@ -52,14 +55,14 @@ export class PlayerMap {
   }
 
   next(view: View) {
-    do { this.target = (this.target + 1) % (destinations.length + this.residents.length + 2); }
+    do { this.target = (this.target + 1) % (destinations.length + this.residents.length + 3); }
     while (!this.selectable(this.target, view));
     this.since = 1;
   }
 
   hide() { this.root.hidden = true; this.since = 1; }
 
-  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly SquareActor[] = [], helicopter?: P2, flyingHelicopter = false) {
+  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly SquareActor[] = [], helicopter?: P2, flyingHelicopter = false, roof?: P2) {
     this.residents = residents;
     if (!save.settings.earthMap) { this.hide(); return; }
     this.root.hidden = false;
@@ -68,6 +71,8 @@ export class PlayerMap {
     this.since = 0;
     this.root.style.opacity = String(save.settings.mapOpacity);
     this.carAboard = car.suspended;
+    this.roof = roof;
+    if (flyingHelicopter && !this.flyingHelicopter && roof) this.target = destinations.length + this.residents.length + 2;
     this.flyingHelicopter = flyingHelicopter;
     this.helicopter = flyingHelicopter ? undefined : helicopter;
     this.cityCar = view === "driving" ? undefined : car.nearestCityCar(p);
@@ -76,10 +81,12 @@ export class PlayerMap {
     const cityCarIndex = places.length;
     places.push(this.cityCar ?? p);
     const helicopterIndex = places.length;
-    if (this.helicopter) places.push(this.helicopter);
+    places.push(this.helicopter ?? p);
+    const roofIndex = places.length;
+    if (roof) places.push(roof);
     const goal = places[this.target];
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
-    const name = this.target === helicopterIndex ? "Sable H4" : this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : this.target === cityCarIndex ? this.cityCar!.name : destinations[this.target] ?? residents[this.target - destinations.length].name;
+    const name = this.target === roofIndex ? "Times Square helipad" : this.target === helicopterIndex ? "Black Hawk" : this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : this.target === cityCarIndex ? this.cityCar!.name : destinations[this.target] ?? residents[this.target - destinations.length].name;
     this.label.textContent = name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
     g.setTransform(2, 0, 0, 2, 0, 0);
@@ -107,6 +114,11 @@ export class PlayerMap {
       for (let i = 2; i < car.route.length; i += 2) g.lineTo(mid + (car.route[i] - cx) * scale, mid + (car.route[i+1] - cz) * scale);
       g.stroke();
     }
+    if (roof && flyingHelicopter && this.target === roofIndex) {
+      g.save(); g.strokeStyle="#f6c97e"; g.setLineDash([3,3]); g.lineWidth=1.4;
+      g.beginPath(); g.moveTo(x({x:HELICOPTER_SITE.apronX,z:HELICOPTER_SITE.apronZ}),y({x:HELICOPTER_SITE.apronX,z:HELICOPTER_SITE.apronZ}));
+      g.lineTo(x(roof),y(roof)); g.stroke(); g.restore();
+    }
     g.font = "bold 10px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
     for (let n = 1; n <= places.length; n++) {
       const i = (this.target + n) % places.length;
@@ -117,8 +129,13 @@ export class PlayerMap {
       dx *= Math.min(1, rim); dy *= Math.min(1, rim);
       const mx = mid + dx, my = mid + dy;
       g.fillStyle = i === this.target ? "#f0bb73" : "#b5cacc";
+      if (i === roofIndex) {
+        g.fillStyle = "#113d3d"; g.strokeStyle = i===this.target ? "#ffce78" : "#8ee8c7";
+        g.lineWidth = 1.6; g.fillRect(mx-6,my-6,12,12); g.strokeRect(mx-6,my-6,12,12);
+        g.fillStyle="#fff"; g.fillText("H",mx,my+.3); continue;
+      }
       g.beginPath(); g.arc(mx, my, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#14242b"; g.fillText(i === helicopterIndex ? "H" : i === 0 && !cafeOpen ? "T" : i === cityCarIndex ? "P" : letters[i] ?? residents[i - destinations.length].name.charAt(0), mx, my + .3);
+      g.fillStyle = "#14242b"; g.fillText(i === helicopterIndex ? "✦" : i === 0 && !cafeOpen ? "T" : i === cityCarIndex ? "P" : letters[i] ?? residents[i - destinations.length].name.charAt(0), mx, my + .3);
     }
     g.save();
     g.translate(Math.min(size-5, Math.max(5, x(p))), Math.min(size-5, Math.max(5, y(p))));

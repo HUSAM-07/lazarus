@@ -6,6 +6,9 @@ import type { SolidBox, Solids } from "../types";
 import { HelicopterFlight } from "./flight";
 import { createHelicopterModel } from "./model";
 import { HELICOPTER_SITE } from "./site";
+import type { Rooftop } from "../square/rooftop";
+import { cruiseAltitude, approachCue } from "./route";
+import { Passengers } from "./passengers";
 import { rotorSound } from "./rotorSound";
 
 const seated: PersonPose = {mode: "sit", speed: 0, phase: 0, turn: 0, steer: 0, look: {yaw: 0,pitch: 0}};
@@ -14,6 +17,7 @@ const up = new Vector3(0,1,0);
 export class Helicopter {
   readonly flight: HelicopterFlight;
   readonly model = createHelicopterModel();
+  readonly passengers: Passengers;
   inside = false;
   private occupied = false;
   private hull: SolidBox = {x:0,z:0,hx:1.08,hz:2.58,y0:0,y1:0,angle:0};
@@ -27,18 +31,23 @@ export class Helicopter {
   private detailLevel = -1;
   private groundHit = Ground.hit();
   private readout = document.createElement("aside");
+  cruiseAltitude = 0;
+  private roof?: Rooftop;
+  private guidance = document.createElement("span");
   private instruments = document.createElement("strong");
   private controls = document.createElement("span");
   private refresh = 1;
   private sound?: ReturnType<typeof rotorSound>;
 
-  constructor(scene: Scene, private ground: Ground, solids: Solids, host: HTMLElement, private pilot: Person,
-    private audio: () => {ctx: AudioContext; out: AudioNode} | null, private toast: (title: string, text?: string) => void) {
+  constructor(scene: Scene, private ground: Ground, private solids: Solids, host: HTMLElement, private pilot: Person,
+    private audio: () => {ctx: AudioContext; out: AudioNode} | null, private toast: (title: string, text?: string) => void, low = false) {
     this.flight = new HelicopterFlight(ground, solids);
     scene.add(this.model.object);
+    this.passengers = new Passengers(this.model,scene,ground,solids,low);
     this.readout.className = "rotor-panel";
     this.readout.setAttribute("aria-label", "Helicopter instruments");
-    this.readout.append(this.instruments, this.controls);
+    this.guidance.className = "rotor-guidance";
+    this.readout.append(this.instruments, this.guidance, this.controls);
     host.append(this.readout);
     this.reset();
   }
@@ -50,8 +59,14 @@ export class Helicopter {
     return 1;
   }
 
+  setDestination(roof: Rooftop) {
+    this.roof = roof;
+    if (roof.available) this.cruiseAltitude = cruiseAltitude(this.ground,this.solids,roof.center.y);
+  }
+
   reset() {
     this.leave();
+    this.passengers.reset();
     const h = HELICOPTER_SITE;
     this.occupied = true;
     this.flight.place(this.eye.set(h.x,h.y,h.z),h.heading);
@@ -64,6 +79,7 @@ export class Helicopter {
   board() {
     this.inside = this.occupied = true;
     this.model.object.visible = true;
+    this.passengers.detail(0);
     this.cameraFresh = true; this.lookYaw = this.lookPitch = 0;
     const pilot = this.pilot;
     this.model.anchors.seat.add(pilot.root);
@@ -71,7 +87,7 @@ export class Helicopter {
     pilot.root.quaternion.identity();
     pilot.root.visible = true; pilot.reset(); pilot.setArms(true); pilot.setHeadVisible(false);
     this.readout.hidden = false;
-    this.toast("Sable H4", this.flight.position.distanceToSquared(this.eye.set(HELICOPTER_SITE.x,HELICOPTER_SITE.y,HELICOPTER_SITE.z)) < 30**2 ? "Use the up arrow to roll out through the open hangar door" : "Press R to start the turbine");
+    this.toast("Black Hawk", this.flight.position.distanceToSquared(this.eye.set(HELICOPTER_SITE.x,HELICOPTER_SITE.y,HELICOPTER_SITE.z)) < 30**2 ? "Use the up arrow to roll out through the open hangar door" : "Press R to start the turbine");
   }
 
   leave() {
@@ -86,9 +102,11 @@ export class Helicopter {
   }
 
   parkedDetail(camera: PerspectiveCamera) {
+    this.passengers.groundDetail(camera.position);
     if (this.occupied) return;
     const d = camera.position.distanceTo(this.flight.position);
     const level = d > 1800 ? 0 : d >= 250 ? 1 : d >= 145 ? 2 : d >= 42 ? 3 : 4;
+    this.passengers.detail(d);
     if (level === this.detailLevel) return;
     this.detailLevel = level;
     this.model.object.visible = level > 0;
@@ -99,7 +117,7 @@ export class Helicopter {
     const f = this.flight, p = f.position;
     this.hull.x = p.x; this.hull.z = p.z; this.hull.angle = -f.heading;
     this.hull.y0 = p.y + .36; this.hull.y1 = p.y + 2.85;
-    this.model.update(dt, {x:p.x,y:p.y,z:p.z,quaternion:f.quaternion,rpm:f.rotor,groundSpeed:f.velocity.x*Math.sin(f.heading)-f.velocity.z*Math.cos(f.heading),grounded:f.grounded,agl:f.agl,cameraDistance});
+    this.model.update(dt, {x:p.x,y:p.y,z:p.z,quaternion:f.quaternion,rpm:f.rotor,rotorAngle:f.rotorAngle,groundSpeed:f.velocity.x*Math.sin(f.heading)-f.velocity.z*Math.cos(f.heading),grounded:f.grounded,agl:f.agl,cameraDistance});
   }
 
   update(dt: number, input: Input | null) {
@@ -119,10 +137,11 @@ export class Helicopter {
       this.lookYaw *= ease; this.lookPitch *= ease;
     }
     const f = this.flight;
-    f.update(dt,input);
+    if (input.justPressed("KeyY")) this.toast("Black Hawk",this.passengers.toggle(f.safeExit && f.damage<1,f.position.y));
+    if (!this.passengers.moving) f.update(dt,input);
     this.pose(dt);
     this.pilot.pose(seated,dt);
-    if (f.notice) { this.toast("Sable H4",f.notice); f.notice = ""; }
+    if (f.notice) { this.toast("Black Hawk",f.notice); f.notice = ""; }
     if ((this.refresh += dt) < .1) return;
     this.refresh = 0;
     if (f.rotor > .005) {
@@ -130,9 +149,10 @@ export class Helicopter {
       if (!this.sound && bus) this.sound = rotorSound(bus.ctx,bus.out);
       this.sound?.update(f.rotor,f.collective,this.inside);
     } else if (this.sound) { this.sound.stop(); this.sound = undefined; }
-    this.instruments.textContent = `SABLE H4    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
-    this.controls.textContent = f.grounded && !f.engineOn ? "Arrows · ground dolly     R · start on apron     G · exit when stopped     V · view"
-      : `Space / C · raise / lower collective     W A S D or mouse · cyclic     Q / E · pedals     H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look${f.grounded ? "     R · shut down" : ""}`;
+    this.guidance.textContent = this.roof?.available ? approachCue(f,this.roof.center,this.cruiseAltitude) : "Times Square helipad unavailable";
+    this.instruments.textContent = `BLACK HAWK    ${Math.round(f.position.y)} m MSL    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
+    this.controls.textContent = f.grounded && !f.engineOn ? "Arrows · ground dolly     R · start outside     G · exit     Y · passengers     V · view"
+      : `Space / C · raise / lower collective     W A S D or mouse · cyclic     Q / E · pedals     H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look     X · pulse${f.grounded ? "     R · shut down" : ""}`;
   }
 
   camera(camera: PerspectiveCamera, dt: number) {

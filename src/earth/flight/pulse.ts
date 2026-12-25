@@ -12,6 +12,7 @@ const SPEED = 820;
 const RANGE = 1200;
 const INTERVAL = 0.23;
 const LIFE = 1.7;
+const SHIP_MOUNT = new Vector3(5.82,1.08,-50.16);
 const NOSE = new Vector3(0, 0, -1);
 const TRAIL = new Vector3(0.62, 0.62, 6);
 
@@ -67,13 +68,13 @@ export class EarthPulses<T> {
     this.mesh.material.dispose();
   }
 
-  private fire(position: Vector3, orientation: Quaternion, velocity: Vector3) {
+  private fire(position: Vector3, orientation: Quaternion, velocity: Vector3, mount = SHIP_MOUNT) {
     if (this.count === this.pool.length) return;
     const pulse = this.pool[this.count++], barrel = this.barrel, side = barrel ? 1 : -1;
     this.barrel = 1 - barrel;
     // The nose barrels flank the canopy. Both point toward the centreline ahead of the hull.
-    pulse.position.set(side * 5.82, 1.08, -50.16).applyQuaternion(orientation).add(position);
-    this.direction.set(-side * 5.82, -1.08, -550).normalize().applyQuaternion(orientation);
+    pulse.position.copy(mount).setX(side * mount.x).applyQuaternion(orientation).add(position);
+    this.direction.set(-side * mount.x, -mount.y, -550).normalize().applyQuaternion(orientation);
     pulse.velocity.copy(this.direction).multiplyScalar(SPEED).add(velocity);
     const speed = pulse.velocity.length();
     if (speed > 0) this.direction.copy(pulse.velocity).divideScalar(speed);
@@ -138,11 +139,11 @@ export class EarthPulses<T> {
     return true;
   }
 
-  update(dt: number, trigger: boolean, position: Vector3, orientation: Quaternion, velocity: Vector3) {
+  update(dt: number, trigger: boolean, position: Vector3, orientation: Quaternion, velocity: Vector3, mount = SHIP_MOUNT) {
     if (dt <= 0) return;
     const due = this.cooldown;
     this.cooldown = Math.max(0, due - dt);
-    const born = trigger && due < dt ? this.fire(position, orientation, velocity) : undefined;
+    const born = trigger && due < dt ? this.fire(position, orientation, velocity, mount) : undefined;
     if (born) this.cooldown = Math.max(0, INTERVAL - (dt - due));
     if (!this.count) return;
     let drawn = 0;

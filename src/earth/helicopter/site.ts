@@ -1,9 +1,14 @@
 import { HANGAR } from "../layout";
 import { Y } from "../airport/plan";
 
-/** The H4 stands on three wheels. Its local origin is on the tyre-contact plane, nose towards -Z. */
+/** At full governor speed the flight model, blade animation and audio use the same shaft speed (rad/s). */
+export const NOMINAL_OMEGA = 29.6, MAIN_BLADE_COUNT = 4;
+
+/** The Black Hawk transport stands on two side wheels and a tailwheel. Its local origin is on the tyre-contact plane, nose towards -Z. */
 export const HELICOPTER_DIMENSIONS = {
-  radius: 6.25, hubHeight: 3.65, tail: 7.35, nose: 3.35, halfWidth: 1.18, wheelTrack: 1.32,
+  radius: 8.05, hubHeight: 3.92, tail: 10.25, nose: 4.05, halfWidth: 1.37, wheelTrack: 1.71,
+  mainWheelZ: -1.18, tailWheelZ: 6.65, mainHubZ: -.36,
+  tailHubX: .39, tailHubY: 4.12, tailHubZ: 8.83, tailRotorRadius: 1.42, tailRotorTilt: -.29,
 } as const;
 
 /** Just off the yellow tow line. The east door is 60 m wide and has 15 m overhead clearance. */

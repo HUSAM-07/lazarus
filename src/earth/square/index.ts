@@ -6,6 +6,7 @@ import { withEarthLight } from "../light";
 import { Shape } from "../street/mesh";
 import type { EarthCtx, EarthFrame, HeightField, SolidBox } from "../types";
 import { BARISTA, PLAZAS } from "./plan";
+import { Rooftop } from "./rooftop";
 
 type Plaza = typeof PLAZAS[number];
 const stone = "#89827d", brass = "#b69b69", enamel = "#eee0bd", steel = "#373b3b", wood = "#a76741";
@@ -353,6 +354,8 @@ export class TimesSquare {
   readonly name = "square";
   readonly object = new Group();
   readonly vendor = new Vector3(BARISTA.x, 0, BARISTA.z);
+  readonly rooftop = new Rooftop();
+  private rooftopBoxes: SolidBox[] = [];
   private grid = new SolidGrid();
   private blocks: ReturnType<typeof build>[] = [];
   private furniture = new WeakMap<SolidBox, ReturnType<typeof build>["pieces"][number]>();
@@ -360,7 +363,11 @@ export class TimesSquare {
   private material = surfaceFinish(false);
   private height?: HeightField;
   readonly solids = {
-    query: this.grid.query.bind(this.grid),
+    query: (x:number,z:number,r:number,out:SolidBox[]) => {
+      const n=this.grid.query(x,z,r,out), more=this.rooftop.query(x,z,r,this.rooftopBoxes);
+      for(let i=0;i<more;i++)out[n+i]=this.rooftopBoxes[i];
+      return n+more;
+    },
     deckAt: (x: number, z: number, y: number) => {
       if (!this.height || Math.abs(x - this.vendor.x) > 150 || Math.abs(z - this.vendor.z) > 150) return -Infinity;
       const p = toGrid(x, z);
@@ -380,6 +387,8 @@ export class TimesSquare {
       await ctx.breathe();
     }
     this.grid.build();
+    this.rooftop.init(ctx);
+    this.object.add(this.rooftop.object);
   }
   stallOpen(index: number) { return this.blocks[index]?.pieces[0].intact ?? false; }
   get cafeOpen() { return this.stallOpen(1); }
@@ -395,6 +404,7 @@ export class TimesSquare {
     if (cup) cup.visible = ready;
   }
   update(f: EarthFrame) {
+    this.rooftop.update(f.camera.position);
     for (const block of this.blocks) {
       const d = block.root.position.distanceToSquared(f.camera.position);
       block.root.visible = d < 550 ** 2;
@@ -402,6 +412,7 @@ export class TimesSquare {
     }
   }
   dispose() {
+    this.rooftop.dispose();
     for (const b of this.blocks) b.dispose();
     this.material.map?.dispose();
     this.material.dispose();

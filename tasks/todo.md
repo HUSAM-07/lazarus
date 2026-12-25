@@ -570,3 +570,11 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Drive onto the freight lift, secure the car, carry it through ascent and unload it on firm ground.
 - [x] Add the Sable H4 in the pad-side hangar with ground handling, a first-person cockpit, cyclic, collective, pedals and a landing sequence.
 - [x] Allow circularization, unpowered coasting and deorbit in Free Flight. Coordinate banked turns with aerodynamic lift in the atmosphere.
+
+## Times Square rooftop flight
+
+- [x] Start inside the Idlewild transport from the main menu or walk to the cockpit door in M-11.
+- [x] Add a Black Hawk exterior, six uniformed passengers, sliding doors and synchronized rotor motion and sound.
+- [x] Mark the 18 m rooftop pad on the player map and show bearing, terrain clearance, braking and final approach cues.
+- [x] Support a rooftop touchdown on three wheels, rotor shutdown and on-foot exit.
+- [x] Connect the roof to the Seventh Avenue sidewalk by a guarded bridge and a working two-stop lift.
