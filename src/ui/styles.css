@@ -442,3 +442,6 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 
 .street-dialogue { position: absolute; bottom: 23%; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(85vw, 48ch); padding: .55em .9em; border-radius: 4px; background: rgba(9,18,24,.78); color: #faf9f3; font: 500 clamp(14px, 1.25vw, 20px)/1.45 system-ui, sans-serif; text-align: center; }
 .street-dialogue strong { color: #efc58d; font-weight: 650; margin-right: .6em; }
+
+.street-topics:not(:empty) { display: flex; justify-content: center; flex-wrap: wrap; gap: .4em 1.1em; padding-top: .5em; margin-top: .45em; border-top: 1px solid #ffffff36; font-size: .82em; }
+.street-topics kbd { display: inline-block; margin-right: .4em; padding: 0 .35em; border: 1px solid #ffffff70; border-radius: 3px; color: #f6d6aa; }

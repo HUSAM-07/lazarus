@@ -554,4 +554,11 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Swim from shore and recover from an afloat ship using the side ladder.
 - [x] Earth nose guns, crash damage for road vehicles, breakable street furniture and staged city building damage.
 - [ ] Benchmark the street walk on a physical Windows machine.
-- [ ] Build the planned character roster, passengers and enterable café interior.
+- [ ] Finish the remaining 45 planned characters and the enterable café interior.
+
+## Times Square people
+
+- [x] Give Mara, Len, Inez, Jo and Dev fixed appearances and routines across the three plazas.
+- [x] Add player conversations, two overheard exchanges and follow-up questions that carry between people.
+- [x] Mark the regulars on the walking map and show seated drivers and riders in moving traffic.
+- [ ] Connect individual traffic riders to the wider named roster as it grows.

@@ -1,6 +1,7 @@
 import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
+import type { SquareActor } from "../square/regulars";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 
 const size = 176;
@@ -21,6 +22,13 @@ export class PlayerMap {
   private span = 0;
   private since = 1;
   private target = 0;
+  private residents: readonly SquareActor[] = [];
+
+  private selectable(i: number, view: View) {
+    if (i < destinations.length) return available(i, view);
+    const actor = this.residents[i - destinations.length];
+    return view === "walking" && actor?.visible && actor.id !== "mara";
+  }
 
   constructor(host: HTMLElement) {
     this.root.className = "player-map";
@@ -36,24 +44,25 @@ export class PlayerMap {
   }
 
   next(view: View) {
-    do { this.target = (this.target + 1) % destinations.length; }
-    while (!available(this.target, view));
+    do { this.target = (this.target + 1) % (destinations.length + this.residents.length); }
+    while (!this.selectable(this.target, view));
     this.since = 1;
   }
 
   hide() { this.root.hidden = true; this.since = 1; }
 
-  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean) {
+  update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly SquareActor[] = []) {
+    this.residents = residents;
     if (!save.settings.earthMap) { this.hide(); return; }
     this.root.hidden = false;
 
     if ((this.since += dt) < 0.12) return;
     this.since = 0;
     this.root.style.opacity = String(save.settings.mapOpacity);
-    if (!available(this.target, view)) this.target = 0;
-    const places = [cafe, car.position, ship, FIELD.pad], goal = places[this.target];
+    if (!this.selectable(this.target, view)) this.target = 0;
+    const places = [cafe, car.position, ship, FIELD.pad, ...residents], goal = places[this.target];
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
-    const name = this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : destinations[this.target];
+    const name = this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : destinations[this.target] ?? residents[this.target - destinations.length].name;
     this.label.textContent = name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
     g.setTransform(2, 0, 0, 2, 0, 0);
@@ -84,7 +93,7 @@ export class PlayerMap {
     g.font = "bold 10px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
     for (let n = 1; n <= places.length; n++) {
       const i = (this.target + n) % places.length;
-      if (!available(i, view)) continue;
+      if (!this.selectable(i, view)) continue;
       let dx = x(places[i]) - mid, dy = y(places[i]) - mid;
       const rim = (mid - 9) / Math.max(1, Math.abs(dx), Math.abs(dy));
       if (rim < 1 && i !== this.target) continue;
@@ -92,7 +101,7 @@ export class PlayerMap {
       const mx = mid + dx, my = mid + dy;
       g.fillStyle = i === this.target ? "#f0bb73" : "#b5cacc";
       g.beginPath(); g.arc(mx, my, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#14242b"; g.fillText(i === 0 && !cafeOpen ? "T" : letters[i], mx, my + .3);
+      g.fillStyle = "#14242b"; g.fillText(i === 0 && !cafeOpen ? "T" : letters[i] ?? residents[i - destinations.length].name.charAt(0), mx, my + .3);
     }
     g.save();
     g.translate(Math.min(size-5, Math.max(5, x(p))), Math.min(size-5, Math.max(5, y(p))));

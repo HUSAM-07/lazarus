@@ -1149,6 +1149,12 @@ function boot() {
   if (import.meta.env.DEV) Object.assign(window, { __hitches: hitches });
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
+    // The Idlewild loading screen is opaque. Give the GPU to the terrain bake until the pad is ready.
+    if (homeward) {
+      last = now;
+      input.endFrame(dt);
+      return void requestAnimationFrame(frame);
+    }
     if (adaptiveOn && (place === "space" || (adaptiveEarth && mode === "flying")) && warming === 0 && warp === 1) adaptive.sample(now - last);
     last = now;
     if (warming > 0) return void requestAnimationFrame(frame);

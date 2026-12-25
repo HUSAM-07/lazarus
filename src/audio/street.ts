@@ -1,3 +1,4 @@
+import { regularVoiceCues, type RegularCue, type RegularVoiceId } from "./regularVoiceCues";
 import { burst, filter, gain, thump } from "./synth";
 
 /** The crowd bed is decoded once per audio context, only when there are people within earshot. */
@@ -41,15 +42,33 @@ export class StreetAudio {
   }
 
   speak(line: "order" | "serve" | "return") {
-    const cue = ++this.cue;
-    this.voice?.stop();
-    void recording(this.ctx, "mara-" + line).then(buffer => {
+    this.play("mara-" + line);
+  }
+
+  regular(id: RegularVoiceId, line: RegularCue) {
+    const [start, duration] = regularVoiceCues[id][line];
+    this.play("voices/" + id, start, duration);
+    return duration;
+  }
+
+  stageDoor() {
+    const [start, duration] = regularVoiceCues.len.door;
+    this.play("voices/len", start, duration);
+    return duration;
+  }
+
+  hush() { this.cue++; this.voice?.stop(); }
+
+  private play(name: string, start = 0, duration?: number) {
+    this.hush();
+    const cue = this.cue;
+    void recording(this.ctx, name).then(buffer => {
       if (!this.active || !this.live || cue !== this.cue) return;
       const source = this.voice = this.ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(this.speaker);
       source.onended = () => { source.disconnect(); if (this.voice === source) this.voice = null; };
-      source.start();
+      source.start(0, start, duration ?? buffer.duration);
     }).catch(() => {}); // The on-screen line stays available if decoding fails.
   }
 

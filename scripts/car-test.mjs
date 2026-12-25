@@ -14,6 +14,9 @@ const bundle = await rolldown({
     name: "entry",
     resolveId: (id) => (id === ENTRY ? id : null),
     load: (id) => id === ENTRY ? `export { CarBody, STEP } from ${source("src/earth/car/physics.ts")};
+      export { CLOSE } from ${source("src/earth/street/closeup.ts")};
+      export { Shape } from ${source("src/earth/street/mesh.ts")};
+      export { Skin } from ${source("src/earth/street/coach.ts")};
       export { Scatter } from ${source("src/earth/street/scatter.ts")};
       export { Traffic } from ${source("src/earth/street/traffic.ts")};
       export { boxFraction, crashDamage } from ${source("src/earth/car/damage.ts")};
@@ -26,7 +29,7 @@ const bundle = await rolldown({
   }],
 });
 const { output } = await bundle.generate({ format: "esm" });
-const { CarBody, Traffic, Scatter, boxFraction, crashDamage, SPEC, SEAT, Roads, TIMES_SQUARE, roomFor, Ground, layout, Vector3 } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
+const { CarBody, Traffic, Scatter, CLOSE, Shape, Skin, boxFraction, crashDamage, SPEC, SEAT, Roads, TIMES_SQUARE, roomFor, Ground, layout, Vector3 } = await import("data:text/javascript;base64," + Buffer.from(output[0].code).toString("base64"));
 const { BRIDGES, bridgeDeck, HIGHWAY, GATE_ROAD, CAR_BAY, fromGrid } = layout;
 
 const args = process.argv.slice(2), TRACE = args.includes("--trace"), only = args.find((a) => !a.startsWith("--"));
@@ -93,6 +96,22 @@ function test(name, fn) {
 
 // ---------------------------------------------------------------- the tests
 const flat = world();
+test("traffic cabin seats", (check) => {
+  const expected = [4, 4, 2, 2, 10];
+  for (const [model, pieces] of CLOSE.entries()) {
+    const shell = new Shape(), seats = new Map();
+    for (const add of pieces) add(shell);
+    for (let i = 0; i < shell.size; i++) {
+      if (shell.kind[i] !== Skin.Face || shell.uv[2 * i] < 0) continue;
+      const seat = Math.floor(shell.uv[2 * i + 1] / 2);
+      seats.set(seat, shell.pos[3 * i + 2]);
+    }
+    check(`model ${model} faces`, seats.size, expected[model], expected[model]);
+    check(`model ${model} driver on left`, +(seats.get(0) < 0), 1, 1);
+    if (model < 2) check("fare on curb side", +(seats.get(2) > 0), 1, 1);
+    if (model === 4) check("exit door clear", +!seats.has(6), 1, 1);
+  }
+});
 test("stands still", (check) => {
   const car = drive(flat, 4, () => ({}));
   check("moved (mm)", hyp(car.position.x - X0, car.position.z - Z0) * 1000, 0, 2);

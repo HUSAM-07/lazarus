@@ -71,6 +71,20 @@ On the local M4, an 11-second run covered 10.7 m at each resolution. In the Time
 
 The parked car reuses its shadow texture while its rigid silhouette stays at the same world transform. Turning or moving the car refreshes the map. The articulated ship keeps its existing shadow pass.
 
+### Five regulars and occupied traffic
+
+M4 Mac, Chrome/Metal, high graphics. Each run walks the same 10.7 m toward Café Meridian for 11 seconds. The 3024×1890 runs used the full 2× backing buffer throughout.
+
+| Walk | Reference | With the cast | With the cast, median / p95 |
+|---|---:|---:|---:|
+| 1920×1080 | 60.1 fps | 60.0 fps | 16.6 / 17.6 ms |
+| 3024×1890, initial session | 50.5 fps | 55.1 fps | 17.3 / 22.1 ms |
+| 3024×1890, later back-to-back comparison | 21.2 fps | 21.2 fps | 48.2 / 58.6 ms |
+
+The later reference used the published street code from `f6cec6d` with the same opaque loading screen optimization. Its median and p95 were 47.7 and 57.4 ms. Other updated full-resolution runs measured 20.5 and 27.2 fps. Both versions showed considerable variation on the same machine. In the slower session, enabling adaptive Earth resolution in Settings gave 31.8 fps (31.1 ms median, 46.6 ms p95), ending at 1814×1134 rendered pixels on the same Retina display. Windows hardware remains unmeasured.
+
+Each car and its occupants share an instanced draw. Across the five close vehicle models, sharing vertex buffers between the vehicle and its glass lowered their combined vertex attribute storage from 2,761,216 to 1,541,728 bytes. This count excludes indices and instance data. The four per-speaker voice files total 867,401 bytes and load on first use.
+
 ## The old city, before New York
 
 `node scripts/bench-earth.mjs --ratio 2,1.6`, the real game, 2026-12-23. **The Mac was running slow that day** (cause not

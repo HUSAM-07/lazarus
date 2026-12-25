@@ -306,6 +306,140 @@ const cases = {
     check("Café: audible local crowd on effects bus", true);
     await p.shot(out + "/counter.png");
   }),
+  regulars: () => session("Times Square regulars", "mission=m11", async (p) => {
+    await ready(p);
+    await p.until("__saad.earthSide.tele.landed", 30);
+    await sleep(700);
+    await activateAudio(p);
+    await tap(p, "KeyG");
+    await p.until('__saad.earthSide.walk.state === "walking"', 30);
+    const panel = 'document.querySelector(".street-dialogue")';
+    const scene = "__saad.earthSide";
+    // Use the normal walking input from each approach to the people. Skip the travel between blocks.
+    const approach = (id, offset = 1.8) => p.ev(`(async () => {
+      const { GRID } = await import("/src/earth/layout.ts");
+      const e = __saad.earthSide, w = e.walk, a = e.world.street.people.regulars.actors.find(a => a.id === "${id}");
+      const shift = a.id === "dev" || a.id === "jo" ? 0 : -.62;
+      const at = w.position.clone().set(a.x - ${offset} * GRID.cos + shift * GRID.sin, a.y + 1e7, a.z - ${offset} * GRID.sin - shift * GRID.cos);
+      const to = at.clone().set(a.x, at.y, a.z);
+      w.astro.place(at, to); w.astro.firstPerson = true; w.astro.camPitch = .015;
+    })()`);
+    const talk = async (id) => {
+      await approach(id);
+      const name = id.charAt(0).toUpperCase() + id.slice(1);
+      await p.until(`${scene}.walk.prompt?.text === "Talk to ${name}"`, 6);
+      await tap(p, "KeyF");
+      await p.until(`!${panel}.hidden && ${panel}.querySelector("strong").textContent === "${name}" && ${panel}.querySelectorAll("kbd").length >= 2`, 4);
+    };
+    const portrait = async (id) => {
+      // The normal camera eases across our test-only teleport. Wait until the actor really is in frame.
+      await p.until(`(() => {
+        const s = __saad, w = s.earthSide.walk, a = s.earthSide.world.street.people.regulars.actors.find(a => a.id === "${id}");
+        const face = w.position.clone().set(a.x, a.y + 1.57, a.z).project(s.camera);
+        return Math.hypot(s.camera.position.x - w.position.x, s.camera.position.z - w.position.z) < .30 &&
+          Math.abs(face.x) < .65 && Math.abs(face.y) < .85 && face.z > -1 && face.z < 1;
+      })()`, 8);
+      await p.shot(out + "/" + id + ".png");
+    };
+    const goodbye = async () => {
+      await tap(p, "KeyF");
+      await p.until(`${panel}.hidden`, 3);
+    };
+    const contains = line => p.until(`${panel}.textContent.includes(${JSON.stringify(line)})`, 4);
+    await talk("len");
+    await tap(p, "Digit2");
+    await contains("Inez has my pencil");
+    await p.until(`${scene}.streetAudio.voice?.buffer?.duration > 8`, 8);
+    check("Len offers the crossword lead and plays recorded speech", true);
+    await portrait("len");
+    await goodbye();
+    await talk("inez");
+    await contains("Len sent me about a pencil");
+    await tap(p, "Digit3");
+    await contains("the answer is asters");
+    await tap(p, "Digit2");
+    await contains("Jo always buys");
+    await portrait("inez");
+    await goodbye();
+    await talk("len");
+    await tap(p, "Digit3");
+    await contains("Six letters");
+    check("A conversation heard at the flower stand changes Len’s reply", true);
+    await goodbye();
+    await talk("jo");
+    await tap(p, "Digit3");
+    await contains("A straight stem");
+    await tap(p, "Digit2");
+    await contains("spare tape");
+    await portrait("jo");
+    await goodbye();
+    await talk("dev");
+    await tap(p, "Digit3");
+    await contains("The tape made it");
+    await portrait("dev");
+    await tap(p, "Digit2");
+    await contains("entrance stays open");
+    await goodbye();
+    await talk("len");
+    await tap(p, "Digit3");
+    await contains("Follow the flower buckets");
+    check("Dev’s directions unlock the stage door topic with Len", true);
+    await approach("len", 8);
+    await p.until(`${panel}.hidden && !${scene}.streetAudio.voice`, 4);
+    check("All four regulars can talk; leaving ends the conversation and voice", true);
+    for (let i = 0; i < 3; i++) await tap(p, "KeyU");
+    await p.until('document.querySelector(".player-map").textContent.includes("Len")', 4);
+    check("On-foot map can guide the player to a regular", true);
+    const routine = await p.ev(`(async () => {
+      const { SquareRegulars } = await import("/src/earth/square/regulars.ts");
+      const result = [];
+      for (const [vendor, guest] of [["len","dev"],["inez","jo"]]) {
+        const roster = new SquareRegulars(__saad.earthSide.world.terrain, true);
+        const owner = roster.actors.find(a => a.id === vendor), visitor = roster.actors.find(a => a.id === guest);
+        const eye = {...owner, y: owner.y + 1.6}, calls = [], acts = new Set();
+        let error = 0, closest = Infinity, furthest = 0;
+        roster.onExchange = (a,b) => calls.push(a.id + "-" + b.id);
+        for (let i = 0; i < 80 * 30; i++) {
+          const x = visitor.x, z = visitor.z;
+          roster.update(1/30, eye);
+          const dist = Math.hypot(visitor.x-owner.x, visitor.z-owner.z);
+          error = Math.max(error, Math.hypot(visitor.x-x, visitor.z-z));
+          closest = Math.min(closest, dist); furthest = Math.max(furthest, dist);
+          acts.add(visitor.activity);
+        }
+        result.push({vendor, guest, calls, acts: [...acts], closest, furthest, maxStep: error});
+      }
+      return result;
+    })()`);
+    for (const r of routine) {
+      check(r.guest + ": finishes a walking round and exchanges both lines", r.acts.length >= 4 && r.closest < 3 && r.furthest > 15 && r.maxStep < .1 &&
+        r.calls.includes(r.vendor+"-"+r.guest) && r.calls.includes(r.guest+"-"+r.vendor), JSON.stringify(r));
+    }
+  }),
+  exchange: () => session("Overheard street exchange", "mission=m11", async p => {
+    await ready(p);
+    await p.until("__saad.earthSide.tele.landed", 30);
+    await sleep(700);
+    await activateAudio(p);
+    await tap(p, "KeyG");
+    await p.until('__saad.earthSide.walk.state === "walking"', 30);
+    await p.ev(`(async () => {
+      const { GRID } = await import("/src/earth/layout.ts");
+      const e = __saad.earthSide, w = e.walk, regulars = e.world.street.people.regulars;
+      regulars.reset();
+      const a = regulars.actors.find(a => a.id === "len"), at = w.position.clone().set(a.x-4.6*GRID.cos, a.y+1e7, a.z-4.6*GRID.sin);
+      w.astro.place(at, at.clone().set(a.x, at.y, a.z)); w.astro.firstPerson = true;
+    })()`);
+    const says = (id, words) => `(() => {
+      const panel = document.querySelector(".street-dialogue");
+      return !panel.hidden && !panel.querySelector("kbd") && panel.querySelector("strong").textContent === "${id}" && panel.textContent.includes("${words}") &&
+        __saad.earthSide.streetAudio.voice?.buffer.duration > 8;
+    })()`;
+    await p.until(says("Len","evening bundles"), 30);
+    await p.until(says("Dev","Got it"), 12);
+    check("Standing near the newsstand plays both sides of the delivery without pressing Talk", true);
+    await p.shot(out + "/delivery.png");
+  }),
   // Fire from the flight controls, then exercise repeatable trajectories against the real game world.
   damage: () => session("Earth damage", "autostart&earth=5000,700,6500,65", async (p) => {
     await ready(p);

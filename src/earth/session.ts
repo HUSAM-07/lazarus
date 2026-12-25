@@ -20,6 +20,7 @@ import { Fragments } from "./fx/fragments";
 import { createEntryFx } from "./fx";
 import { PlayerMap } from "./hud/playerMap";
 import { save } from "../game/save";
+import { StreetDialogue } from "./square/dialogue";
 import { BARISTA } from "./square/plan";
 import { createAirHud } from "./hud";
 import { Ground } from "./ground";
@@ -135,13 +136,7 @@ export class EarthSession {
     });
     this.tele = this.air.tele;
     this.map = new PlayerMap(host.hudRoot);
-    this.subtitle.className = "street-dialogue";
-    this.subtitle.hidden = true;
-    this.subtitle.setAttribute("role", "status");
-    const speaker = document.createElement("strong");
-    speaker.textContent = "Mara";
-    this.subtitle.append(speaker, this.reply);
-    host.hudRoot.append(this.subtitle);
+    this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
     this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
     this.car = createCar({
       scenery: box => {
@@ -208,7 +203,11 @@ export class EarthSession {
       .then(() => {
         this.world.scene.add(this.car.object);
         this.walk.car = this.car;
-        if (this.world.street.people) this.world.street.people.stallOpen = i => this.world.square.stallOpen(i);
+        const people = this.world.street.people;
+        if (people) {
+          people.stallOpen = i => this.world.square.stallOpen(i);
+          people.regulars.onExchange = (a, b) => { if (this.audibleSteps) this.dialogue.exchange(a, b, this.walk); };
+        }
         return this.warm();
       });
     return this.built;
@@ -313,16 +312,7 @@ export class EarthSession {
 
   private coffee: "new" | "brewing" | "served" = "new";
   private brewTime = 0;
-  private subtitle = document.createElement("div");
-  private reply = document.createElement("span");
-  private subtitleTimer = 0;
-  private say(cue: "order" | "serve" | "return", line: string) {
-    this.streetAudio?.speak(cue);
-    window.clearTimeout(this.subtitleTimer);
-    this.reply.textContent = line;
-    this.subtitle.hidden = false;
-    this.subtitleTimer = window.setTimeout(() => { this.subtitle.hidden = true; }, 5200);
-  }
+  private dialogue: StreetDialogue;
   get servedCoffee() { return this.coffee === "served"; }
 
   counterWaypoint(out: Vector3) {
@@ -344,18 +334,19 @@ export class EarthSession {
     if (Math.abs(p.y - v.y) > 1 || p.distanceToSquared(v) > 2.8 ** 2) return;
     if ((p.x - v.x) * GRID.cos + (p.z - v.z) * GRID.sin > -0.8) return;
     this.walk.prompt = this.coffee === "new" ? ORDER : this.coffee === "served" ? CHAT : this.brewTime > 0 ? BREW : COLLECT;
-    if (!input.justPressed("KeyF")) return;
+    if (!input.justPressed("KeyF") || this.dialogue.active) return;
+    this.world.street.people?.regulars.engage("mara", p, 3);
     if (this.coffee === "new") {
       this.coffee = "brewing";
       this.streetAudio?.coffee();
       this.brewTime = 3;
-      this.say("order", "You came over the bridge? Let me put a coffee on.");
+      this.dialogue.counter("order", "You came over the bridge? Let me put a coffee on.");
     } else if (this.coffee === "brewing" && this.brewTime === 0) {
       this.coffee = "served";
       this.world.square.setCoffeeReady(false);
-      this.say("serve", "Here you go. The red steps are just up the block.");
+      this.dialogue.counter("serve", "Here you go. The red steps are just up the block.");
     } else if (this.coffee === "served") {
-      this.say("return", "Back already? Try the flower stall by the steps.");
+      this.dialogue.counter("return", "Back already? Try the flower stall by the steps.");
     }
   }
 
@@ -370,8 +361,8 @@ export class EarthSession {
     this.world.square.resetDamage();
     this.world.city.resetDamage();
     this.map.hide();
-    window.clearTimeout(this.subtitleTimer);
-    this.subtitle.hidden = true;
+    this.dialogue.reset();
+    this.world.street.people?.regulars.reset();
     this.walk.reset();
     if (this.pilot.root.parent === ship.root) this.pilot.root.removeFromParent();
     this.coffee = "new";
@@ -410,13 +401,19 @@ export class EarthSession {
     // Out for a walk: the ship stands on its gear, locked.
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
-      if (live) this.visitCounter(dt, input);
+      const regulars = this.world.street.people?.regulars;
+      if (live) {
+        this.visitCounter(dt, input);
+        const p = this.walk.prompt;
+        if (regulars) this.dialogue.update(dt, input, this.walk, regulars, p === ORDER || p === BREW || p === COLLECT || p === CHAT);
+      }
     }
     else if (live) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
       for (let i = 0; i < belly.feet.length; i++) belly.reach(i, air.legReach[i]);
     }
+    if (!live || !this.walk.active) this.dialogue.close();
     // Turbulence inside clouds, buffet near the stall and through Mach 1: small, so it reads as air, not as damage.
     const d = this.world.clouds.densityAt?.(air.position.x, air.position.y, air.position.z) ?? 0;
     this.inCloud += (Math.min(1, d * 1.5) - this.inCloud) * (1 - Math.exp(-3 * dt));
@@ -445,8 +442,9 @@ export class EarthSession {
 
     const view = this.walk.driving ? "driving" : this.walk.onFoot ? "walking" : "flight";
     const people = this.world.street.people;
+    if (people) people.regularsDt = live ? dt : 0;
     const cam = host.camera, right = cam.matrixWorld.elements;
-    this.streetAudio?.placeSpeaker(BARISTA.x - cam.position.x, BARISTA.z - cam.position.z, right[0], right[2]);
+    this.dialogue.locate(cam.position, right[0], right[2]);
     this.audibleSteps = live && view === "walking";
     if (people && this.streetAudio) people.footfall = this.passerby;
     this.streetAudio?.update(people?.crowdLevel ?? 0, view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
@@ -457,7 +455,7 @@ export class EarthSession {
     if (live && input.justPressed("KeyU")) this.map.next(view);
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : air.quaternion);
     const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : air.position;
-    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen);
+    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, people?.regulars.actors);
     else this.map.hide();
 
     const x = this.hudExtra;

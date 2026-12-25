@@ -28,6 +28,10 @@ const enum Slot {
   Hair = 4,
   Bag = 5,
   Hat = 6,
+  Paper = 7,
+  Bundle = 8,
+  Stem = 9,
+  Bloom = 10,
 }
 
 /** An oval slice of a limb: height, middle (x forwards, z right), radii. */
@@ -85,6 +89,24 @@ export function body(level: 0 | 1 | 2): Shape {
     as(d < 0 ? Bone.ArmL : Bone.ArmR, Slot.Skin);
     loft(thin([[0.7, 0.03, d * 0.223, 0.022, 0.012], [0.745, 0.026, d * 0.223, 0.036, 0.017], [0.81, 0.016, d * 0.223, 0.038, 0.019], [0.88, 0.01, d * 0.222, 0.026, 0.023]], [0, 2, 3]), pick(6), false, true);
   }
+  if (level < 2) {
+    // A folded call sheet or manifest tucked against the right palm while reading.
+    as(Bone.ArmR, Slot.Paper);
+    s.quad([.03, .61, .133], [.03, .80, .133], [.03, .80, .273], [.03, .61, .273]);
+    s.quad([.032, .61, .273], [.032, .80, .273], [.032, .80, .133], [.032, .61, .133]);
+    // Delivery props move with the left hand and disappear with distance.
+    as(Bone.ArmL, Slot.Bundle);
+    s.box(-.018, .64, -.34, .050, .92, -.113, "");
+    as(Bone.ArmL, Slot.Stem);
+    s.bar([.015, .80, -.225], [.22, .68, -.245], .0035, .0025, 3);
+    as(Bone.ArmL, Slot.Bloom);
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5, cy = .68, cz = -.245;
+      s.quad([.212, cy, cz], [.224, cy + .025 * Math.cos(a - .58), cz + .025 * Math.sin(a - .58)],
+        [.230, cy + .041 * Math.cos(a), cz + .041 * Math.sin(a)],
+        [.224, cy + .025 * Math.cos(a + .58), cz + .025 * Math.sin(a + .58)]);
+    }
+  }
   // Neck, jaw, cheeks, brow, crown.
   as(Bone.Head, Slot.Skin);
   if (level < 2) loft([[1.42, -0.015, 0, 0.052, 0.054], [1.52, -0.008, 0, 0.05, 0.05]], pick(8));
@@ -120,7 +142,7 @@ export function body(level: 0 | 1 | 2): Shape {
   return s;
 }
 
-/** Per person: place and heading; stride phase, how much of a stride (0 stands), seed, what the hands do (0 swing, 1 telephone, 2 in pockets, 3 working the espresso counter). */
+/** Per person: place and heading; stride phase, how much of a stride (0 stands), seed, 64 if carrying a delivery + role × 8 + hand pose. */
 export const PERSON = { aPos: 4, aSet: 4 };
 /** Legs reach this far apart: metres walked per full cycle (two steps) at full stride, for somebody 1.76 m tall. */
 export const STRIDE = 1.42;
@@ -158,10 +180,20 @@ vec3 cloth(float r, float j) {
 }
 void main() {
   vec3 p = position, n = normal.xyz;
-  float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, hands = aSet.w;
-  float woman = hands > 2.5 ? 1.0 : step(0.5, hash(seed, 1.0)), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
+  float bone = aPaint.a, slot = floor(aPaint.r + 0.5), seed = aSet.z, ph = aSet.x, go = aSet.y, role = mod(floor(aSet.w / 8.0), 8.0), hands = mod(aSet.w, 8.0);
+  bool carrying = aSet.w >= 64.0;
+  float woman = role == 0.0 ? step(0.5, hash(seed, 1.0)) : (role == 2.0 || role == 3.0 || role == 4.0 ? 1.0 : 0.0), coat = hash(seed, 2.0), stout = hash(seed, 3.0), tall = (woman > 0.5 ? 0.94 : 1.0) * (0.95 + 0.1 * hash(seed, 4.0));
   float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
-  bool gone = bone == 8.0 && bag > 0.22 || bone == 9.0 && (bag < 0.22 || bag > 0.5) || bone == 10.0 && (woman < 0.5 || hash(seed, 6.0) > 0.62) || bone == 11.0 && hash(seed, 7.0) > 0.16 || bone == 7.0 && longCoat == 0.0;
+  // The florist keeps a tote; the courier carries a delivery pack. Len wears a flat cap.
+  if (role > 0.0) {
+    bag = role == 5.0 ? .12 : role == 3.0 ? .42 : .8;
+    if (role == 2.0 || role == 3.0) longCoat = .55;
+  }
+  bool cap = role == 1.0 || (role == 0.0 && hash(seed, 7.0) <= .16);
+  bool gone = bone == 8.0 && bag > 0.22 || bone == 9.0 && (bag < 0.22 || bag > 0.5) || bone == 10.0 && (woman < 0.5 || hash(seed, 6.0) > 0.62) || bone == 11.0 && !cap || bone == 7.0 && longCoat == 0.0;
+  if (slot == 7.0) gone = (role != 4.0 && role != 5.0) || hands != 1.0;
+  if (slot == 8.0) gone = !carrying || role != 5.0;
+  if (slot >= 9.0) gone = !carrying || role != 4.0;
   // Build: shoulders, hips, belly.
   float wide = 0.92 + 0.26 * stout * stout;
   if (bone < 0.5 || bone == 7.0) {
@@ -175,7 +207,7 @@ void main() {
   else if (bone < 4.5) p.z += sign(p.z) * (wide * mix(1.0, 0.93, woman) - 1.0) * 0.18;
   if (bone == 7.0) { p.y = 0.96 - (0.96 - p.y) * (longCoat < 0.9 ? 0.5 : 1.0); p.xz *= mix(vec2(1.0), vec2(1.17, 1.08), smoothstep(0.96, 0.75, position.y)); }
   // Everybody's hair falls its own way.
-  if (bone == 6.0 && hash(seed, 7.0) <= 0.16) p = vec3((p.x + 0.01) * 0.9 - 0.01, min(p.y, 1.72), p.z * 0.9); // under a hat
+  if (bone == 6.0 && cap) p = vec3((p.x + 0.01) * 0.9 - 0.01, min(p.y, 1.72), p.z * 0.9); // under a hat
   else if (bone == 6.0) p.xyz += vec3(p.x + 0.01, max(p.y - 1.66, 0.0) * 1.6, p.z) * (hash(seed, 9.0) - 0.25) * 0.14;
 
   float A = 0.43 * go, phL = ph, phR = ph + 3.14159;
@@ -200,12 +232,26 @@ void main() {
     float lean = (0.037 + 0.024 * hash(seed, 21.0)) * go, twist = (0.078 + 0.042 * hash(seed, 22.0)) * go * sin(ph);
     if (bone == 3.0 || bone == 4.0) {
       float q = bone < 3.5 ? phR : phL, swing = go * (0.42 * sin(q) + 0.05), bend = 0.18 + go * (0.22 + 0.18 * sin(q));
-      float phone = hands > 0.5 && hands < 1.5 && bone > 3.5 ? 1.0 : 0.0, pocket = step(1.5, hands);
+      float phone = hands > 0.5 && hands < 1.5 && bone > 3.5 ? 1.0 : 0.0, pocket = hands == 2.0 ? 1.0 : 0.0;
       swing = mix(mix(swing, 0.35, phone), -0.12, pocket);
       bend = mix(mix(bend, 1.75, phone), 0.55, pocket);
-      if (hands > 2.5) {
+      if (hands == 3.0) {
         swing = 0.31 + 0.13 * sin(eTime * 1.8 + bone);
         bend = 0.85 + 0.25 * sin(eTime * 1.8 + bone);
+      }
+      if (hands == 4.0) {
+        // One hand steadies the work, the other reaches and draws back.
+        float reach = .5 + .5 * sin(eTime * (role == 3.0 ? 1.6 : 1.15) + seed * 8.0);
+        swing = bone == 3.0 ? .29 : .24 + .29 * reach;
+        bend = bone == 3.0 ? 1.0 : 1.2 - .5 * reach;
+      } else if (hands == 5.0 && bone == 4.0) {
+        float beat = max(0.0, sin(eTime * 1.6 + seed * 9.0)) * (.5 + .5 * sin(eTime * .61));
+        swing = .08 + .23 * beat;
+        bend = .48 + .61 * beat;
+      }
+      if (carrying && bone == 3.0) {
+        swing = .24 + .04 * go * sin(q);
+        bend = role == 5.0 ? 1.27 : .66;
       }
       if (hands < 2.5 && bone < 3.5 && bag >= 0.22 && bag < 0.3) bend = 1.3; // a cup of coffee
       turn(p, n, vec2(0.0, 1.13), bend * smoothstep(1.2, 1.06, position.y));
@@ -217,6 +263,8 @@ void main() {
       float a = 0.35 * sin(eTime * 0.37 + seed * 50.0) * sin(eTime * 0.23 + seed * 90.0) - twist, c = cos(a), s = sin(a);
       p.xz = vec2(p.x * c - p.z * s, p.x * s + p.z * c);
       n.xz = vec2(n.x * c - n.z * s, n.x * s + n.z * c);
+      if (hands == 4.0) turn(p, n, vec2(-0.02, 1.5), -.17);
+      if (hands == 5.0) turn(p, n, vec2(-0.02, 1.5), .05 * sin(eTime * 2.2 + seed * 40.0));
       if (hands > 0.5 && hands < 1.5) turn(p, n, vec2(-0.02, 1.5), -0.38);
     }
     if (bone == 9.0) turn(p, n, vec2(0.0, 1.4), 0.1 * go * sin(phL));
@@ -236,7 +284,10 @@ void main() {
   vN = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
   vP = position;
   float r1 = hash(seed, 11.0), r2 = hash(seed, 12.0), tone = hash(seed, 13.0), hair = hash(seed, 14.0);
-  if (hands > 2.5) tone = 0.85;
+  // Keep the delivery pair visually distinct at the same window, down to their exposed hands.
+  if (role == 1.0) tone = .31;
+  else if (role == 2.0) tone = .85;
+  else if (role == 5.0) tone = .63;
   vFaceId = woman > 0.5 ? (tone > 0.55 ? 0.0 : 2.0) : (tone > 0.5 ? 1.0 : 3.0);
   vec3 skin = tone < 0.4 ? mix(vec3(0.56, 0.33, 0.23), vec3(0.44, 0.25, 0.16), tone * 2.5) : tone < 0.72 ? mix(vec3(0.38, 0.2, 0.115), vec3(0.24, 0.12, 0.066), (tone - 0.4) * 3.1) : mix(vec3(0.15, 0.072, 0.042), vec3(0.075, 0.037, 0.023), (tone - 0.72) * 3.5);
   vCol = slot < 0.5 ? cloth(r1, r2)
@@ -245,7 +296,22 @@ void main() {
     : slot < 3.5 ? (r1 > 0.7 ? vec3(0.55) : r1 > 0.55 ? vec3(0.16, 0.08, 0.035) : vec3(0.04))
     : slot < 4.5 ? (hair < 0.4 || tone > 0.6 ? vec3(0.026, 0.021, 0.019) : hair < 0.72 ? vec3(0.075, 0.042, 0.024) : hair < 0.86 ? vec3(0.27, 0.17, 0.075) : hair < 0.94 ? vec3(0.32, 0.31, 0.3) : vec3(0.16, 0.045, 0.015))
     : slot < 5.5 ? cloth(hash(seed, 15.0), 0.5) : cloth(hash(seed, 16.0), 0.8);
-  if (hands > 2.5 && slot < 0.5) {
+  if (role == 1.0) {
+    if (slot == 0.0) vCol = vec3(.18, .095, .060);
+    if (slot == 4.0) vCol = vec3(.31, .29, .25);
+    if (slot == 6.0) vCol = vec3(.12, .105, .085);
+  } else if (role == 3.0 && slot == 0.0) {
+    vCol = bone == 7.0 ? vec3(.055, .12, .065) : vec3(.22, .295, .16);
+  } else if (role == 4.0 && slot == 0.0) {
+    vCol = vec3(.044, .047, .063);
+  } else if (role == 5.0) {
+    if (slot == 0.0) vCol = vec3(.49, .14, .043);
+    if (slot == 5.0) vCol = vec3(.047, .12, .17);
+  }
+  if (slot == 7.0 || slot == 8.0) vCol = vec3(.67, .63, .53);
+  if (slot == 9.0) vCol = vec3(.085, .16, .064);
+  if (slot == 10.0) vCol = vec3(.71, .16, .082);
+  if (role == 2.0 && slot < 0.5) {
     vCol = bone == 7.0 ? vec3(.032, .16, .14) : vec3(.69, .59, .45);
     if (bone == 0.0) slot = -1.0; // Torso under the barista's bib, cut per pixel.
   }
@@ -270,6 +336,13 @@ void main() {
   if (dot(n, v) > 0.0) n = -n;
   vec3 smoothN = n;
   float slot = max(vHow.x, 0.0), seed = vHow.y, w = length(fwidth(p)), near = 1.0 - smoothstep(0.004, 0.012, w), sheen = 0.0;
+  if (slot == 8.0) {
+    a *= 1.0 - .75 * (1.0 - smoothstep(.008, .013 + w, abs(p.z + .224)));
+    if (p.x > .049 && p.y > .79 && p.y < .87 && abs(p.z + .224) < .086) a *= .33;
+  }
+  if (slot == 7.0 && p.y > .63 && p.y < .775 && abs(p.z - .202) < .05) {
+    a *= 1.0 - .53 * near * (1.0 - smoothstep(.15, .36, fract(p.y * 74.0)));
+  }
   if (slot < 0.5) {
     if (vHow.x < 0.0) {
       float edge = max(w, .001);

@@ -1,4 +1,5 @@
 import { BufferAttribute, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector4, type DataTexture } from "three";
+import { faceAtlas, FACE_GLSL } from "../../person/faceAtlas";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
 import { CLOSE } from "./closeup";
@@ -69,7 +70,7 @@ export class Fleet {
     });
     const state = [print.text("NEW YORK", 160, 24, "700 22px Arial, Helvetica, sans-serif"), print.text("EXCELSIOR", 160, 20, "600 17px Arial, Helvetica, sans-serif")];
     const uniforms = {
-      ...earthUniforms, uPrint: { value: null as DataTexture | null },
+      ...earthUniforms, ...faceAtlas(), uPrint: { value: null as DataTexture | null },
       uM: { value: MARKS.flatMap((m) => [0, 4, 8, 12].map((o) => new Vector4(m[o], m[o + 1], m[o + 2], m[o + 3]))) },
       uCell: { value: [taxi, route, ...firms, glyphs, ...state].map((c: Cell) => new Vector4(...c)) },
     };
@@ -97,8 +98,8 @@ export class Fleet {
       for (const add of pieces) add(s), await breathe();
       const g = s.geometry().setAttribute("aOf", new BufferAttribute(new Float32Array(s.size).fill(m), 1)), glass = s.idx.filter((v) => s.kind[v] === Skin.Cabin || s.kind[v] === Skin.Bus);
       this.close.push(new Crowd(g, this.bodyMaterial, this.next.most, LAYOUT, `cars-next-${m}`));
-      // Seen through each other, so after everything solid; before the glass of the player's own car (4).
-      this.panes.push(new Crowd(g.clone().setIndex(glass), this.paneMaterial, this.next.most, LAYOUT, `cars-glass-${m}`, 3.5));
+      // Crowd retains the original index. The panes share its vertex buffers and use only their own index.
+      this.panes.push(new Crowd(g.setIndex(glass), this.paneMaterial, this.next.most, LAYOUT, `cars-glass-${m}`, 3.5));
     }
   }
   get meshes() {
@@ -174,10 +175,25 @@ export class Fleet {
   }
 }
 
+// The same stable seats appear in the detailed cabin and the cheaper window silhouettes.
+const OCCUPANCY = /* glsl */ `
+bool occupied(float model, float seed, float cab, float seat) {
+  if (seat < 0.5) return true;
+  float pick = fract(seed * (17.3 + seat * 3.7) + seat * 0.38197);
+  if (model > 3.5) return seat == 1.0 || pick < 0.57;
+  if (cab > 0.5) return seat == 2.0 || (seat == 3.0 && pick < 0.27);
+  if (seat == 1.0) return pick < (model < 1.5 ? 0.56 : 0.20);
+  return pick < (seat == 2.0 ? 0.24 : 0.14);
+}
+`;
+
 const VERTEX = /* glsl */ `
 ${CITY_VERTEX}
 ${AIR_VERTEX}
 ${PAINT_GLSL}
+#ifdef CLOSE
+${OCCUPANCY}
+#endif
 attribute vec4 aPos;
 #ifndef FAR
 attribute float aOf;
@@ -217,8 +233,16 @@ void main() {
   vec3 nn = normal;
   vMore = vec3(aSet.y / (model > 3.5 && model < 4.5 ? 0.49 : model > 2.5 && model < 3.5 ? 0.46 : 0.35), cab, mod(floor(aSet.w / 32.0), 16.0) / 15.0);
 #ifdef CLOSE
-  // Nobody sits in a parked car.
-  if ((kind == 7.0 || kind == 8.0 || kind == 14.0) && more - cab * 16.0 > 7.5) p = vec3(0.0, 0.5, 0.0);
+  bool person = kind == 7.0 || kind == 8.0 || kind == 14.0;
+  if (person) {
+    float seat = floor(aUv.y * 0.5);
+    if (more - cab * 16.0 > 7.5 || !occupied(model, seed, cab, seat)) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    // Each rider keeps their features, hair and outfit while the car changes traffic lights or level.
+    seed = fract(seed * 1.713 + seat * 0.38197);
+  }
   if (kind > 19.5) {
     vec4 W = uM[int(model) * 4];
     vec2 hub = vec2(p.x > 0.5 * (W.x + W.y) ? W.x : W.y, W.z);
@@ -248,9 +272,19 @@ void main() {
   vZ = right;
 #endif
   vUv = aUv;
+#ifdef CLOSE
+  if (person) vUv.y = mod(aUv.y, 2.0);
+#endif
   vHow = vec4(kind, model, seed, more - cab * 16.0);
   bool white = model > 1.5 && model < 4.0 && fract(seed * 7.7) < 0.75;
   vBody = cab > 0.5 && (kind < 1.5 || kind == 10.0) ? vec3(0.83, 0.42, 0.008) : kind < 1.5 || kind == 10.0 ? (white ? vec3(0.62, 0.62, 0.6) : coat(seed)) : kind == 7.0 ? paintOf() * coat(fract(seed * 5.3)) * 1.2 : kind == 8.0 ? mix(vec3(0.42, 0.25, 0.17), vec3(0.09, 0.045, 0.028), fract(seed * 9.1)) : paintOf();
+#ifdef CLOSE
+  if (kind == 7.0) {
+    float cloth = fract(seed * 13.7);
+    vec3 dye = cloth < 0.22 ? vec3(0.045, 0.085, 0.16) : cloth < 0.43 ? vec3(0.24, 0.12, 0.072) : cloth < 0.62 ? vec3(0.085, 0.18, 0.15) : cloth < 0.80 ? vec3(0.28, 0.33, 0.36) : vec3(0.39, 0.20, 0.20);
+    vBody = paintOf() * dye;
+  }
+#endif
 #ifdef FAR
   if (model > 3.5 && model < 4.5) vBody = vec3(0.32, 0.35, 0.42);
 #endif
@@ -263,6 +297,11 @@ void main() {
 const FRAGMENT = /* glsl */ `
 ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
+#if defined(CLOSE) && !defined(PANE)
+${FACE_GLSL}
+#elif !defined(FAR) && !defined(PANE)
+${OCCUPANCY}
+#endif
 uniform sampler2D uPrint;
 uniform vec4 uM[24];
 uniform vec4 uCell[9];
@@ -581,7 +620,11 @@ void main() {
   // Clear glass is a hole here: the pane comes later. Round its edge the frame stays.
   if (glass >= 0.99) discard;
   bool cabinet = kind == 7.0 || kind == 8.0 || kind == 13.0 || kind == 14.0;
-  if (cabinet) ao = 0.5;
+  if (cabinet) ao = kind == 13.0 ? 0.52 : 0.72;
+  if (kind == 8.0 && vUv.x > 0.0 && uFacesReady > 0.5) {
+    float weight = smoothstep(0.01, 0.16, vUv.x) * (1.0 - smoothstep(0.84, 0.99, vUv.x));
+    a = mix(a, portrait(floor(vHow.z * 4.0), vUv), 0.85 * weight * smoothstep(0.20, 0.59, dot(n, vX)));
+  }
   if (!gl_FrontFacing) {
     // From inside: head lining and door cards.
     n = -n;
@@ -595,6 +638,35 @@ void main() {
 #endif
   a = mix(a, vec3(0.028, 0.032, 0.034) + seat, glass);
   coat = mix(coat, 1.0, glass);
+#if !defined(CLOSE) && !defined(FAR)
+  // Past the cabin LOD, tint the ordinary glass with head and shoulder silhouettes. No extra geometry or passes.
+  if (!parked && glass > 0.01 && (kind == 1.0 || kind == 5.0) && dot(vWp-cameraPosition, vWp-cameraPosition) < 6400.0) {
+    bool bus = kind == 5.0;
+    float hips = bus ? 4.65 : vHow.y < 0.5 ? -0.12 : vHow.y < 1.5 ? -0.05 : vHow.y < 2.5 ? 0.95 : 2.75;
+    float cushion = bus ? 1.27 : vHow.y < 0.5 ? 0.56 : vHow.y < 1.5 ? 0.74 : vHow.y < 2.5 ? 0.86 : 1.02;
+    bool side = bus ? abs(p.x) < 5.85 : vUv.x > 1.0 && vUv.x < 2.0;
+    float seatId = step(0.0, p.z), across = side ? p.x-hips : p.z - (seatId-0.5) * (bus ? 1.24 : 0.76);
+    if (bus && side && p.x < 4.0) {
+      float row = clamp(floor((3.1 - p.x) / 1.84 + 0.5), 0.0, 4.0);
+      seatId += 1.0 + row * 2.0;
+      if (seatId == 6.0) seatId = -1.0; // middle doors
+      across = p.x - (3.1 - row * 1.84);
+      cushion = 1.20;
+    } else if (!bus && side && vHow.y < 1.5 && p.x < -0.54) {
+      seatId = 3.0 - seatId;
+      across = p.x + 0.85;
+      cushion -= 0.035;
+    } else if ((!side && p.x < 0.0) || (bus && seatId > 0.5)) seatId = -1.0;
+    if (seatId >= 0.0 && occupied(vHow.y, vHow.z, vMore.y, seatId)) {
+      vec2 q = vec2(across + (side ? 0.055 : 0.0), p.y - cushion);
+      float blur = max(w * 5.0, 0.07);
+      float head = 1.0 - smoothstep(0.85, 1.0 + blur, length(vec2(q.x / 0.095, (q.y - 0.667) / 0.126)));
+      float torso = 1.0 - smoothstep(0.85, 1.0 + blur, length(vec2(q.x / (side ? 0.14 : 0.21), (q.y - 0.32) / 0.23)));
+      a = mix(a, vec3(0.044, 0.064, 0.085), glass * torso);
+      a = mix(a, vec3(0.16, 0.095, 0.065), glass * head);
+    }
+  }
+#endif
   float sun = sunAt(vWp), nv = max(-dot(n, v), 0.0);
   vec3 col = a * lit(n, vWp, ao, sun);
 #ifdef PANE

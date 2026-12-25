@@ -53,7 +53,7 @@
 
 The three blocks east of Seventh Avenue have a newsstand, Café Meridian and a flower stall. The plaza lengths are 52.73 m, 28.96 m and 63.70 m from south to north. They use the city's published dimensions as a reference inside the game's compressed Manhattan grid. The stall and building placements are original. [NYC Times Square plazas](https://www.nyc.gov/site/cecm/permitting/times-square.page)
 
-After completing City Lights, choose **Explore Times Square**, stop the car and press **G**. The walking waypoint leads to Mara. **F** orders a coffee from the street side of the counter. Once the cup appears, **F** collects it. The other two vendors and their visitors are ambient characters.
+After completing City Lights, choose **Explore Times Square**, stop the car and press **G**. The walking waypoint leads to Mara. **F** orders a coffee from the street side of the counter. Once the cup appears, **F** collects it. The newsstand and flower stall have their own conversations and regular visitors.
 
 The north-up map follows the pilot in the ship, at the wheel and on foot. **J** toggles it, **U** selects the café, parked car, ship or landing pad according to travel mode, and Settings saves visibility and opacity. The blue line uses the driving route to Times Square. Nearby streets come from the collision and navigation plan. The air chart uses the coastline and airfield layout.
 
@@ -66,6 +66,20 @@ A single original portrait atlas adds close-range facial colour to the pilot and
 Mara serves coffee through the avenue-side window of Café Meridian. Her three recorded lines play from the counter with matching subtitles. Press F to order, wait for the cup and press F to collect it. The player's pilot uses the same articulated body on foot, at the wheel and in the pressurized cockpit. The crowd keeps its instanced bodies and draws face textures on nearby pedestrians. The crowd recording fades with distance and is filtered inside vehicles. Player and nearby pedestrian footfalls follow the walk cycle.
 
 The Earth navigation map marks the café, the player's car, Lazarus and the landing pad. J toggles it and U cycles destinations available in the current vehicle. Visibility and opacity are saved in Settings.
+
+## Times Square regulars
+
+| Where to look | Who works there | What happens on foot |
+|---|---|---|
+| Evening Edition, south plaza | Len sells papers. Dev delivers the bundles. | Len works on a crossword between returns. Listen for his instructions when Dev reaches the counter. |
+| Café Meridian, middle plaza | Mara makes espresso. | Order at the service window, watch for the cup and collect it. |
+| The Flower Line, north plaza | Inez trims flowers. Jo works at the theatre. | Jo checks a call sheet, collects a bent flower and carries it back toward the stage door. |
+
+Approach a person and press **F**. The numbered questions under their reply are selectable with the number keys. Leads can open a new question with another person during this Earth visit. Press **F** to say goodbye, or keep walking. On foot, **U** also cycles through the named regulars on the map. A selected person’s marker follows their route.
+
+The four new voices use 21 recorded lines, packed by speaker and decoded on first use. Their subtitles work with sound muted. The same stereo channel serves player conversations and overheard exchanges. The cast uses the existing three pedestrian detail levels. A pair’s route spans 80 seconds, pauses during the pause menu and samples distant positions once per second.
+
+Moving traffic uses repeatable seat assignments. Taxis carry a rear fare, other road vehicles vary their passengers, and buses have seated riders. Nearby riders have faces and clothes. Simpler shapes carry the occupied seats through the next detail level. The glass and body share vertex buffers, and occupants ride in the vehicle draw calls. Street characters and traffic occupants have separate identities.
 
 ## Damage
 

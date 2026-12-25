@@ -4,7 +4,7 @@ import { type Shape, type V3 } from "./mesh";
 /**
  * The vehicles next to the camera. The same outlines as further off (coach.ts), so that one can dissolve into the other, but with
  * what you see from the next lane: bumpers that stand out, wheel arches with a lip and a dark well behind it, wheels with
- * spokes in front of a disc, and behind the glass seats, a dashboard and somebody driving. 8 to 11 thousand triangles each.
+ * spokes in front of a disc, and behind the glass a furnished, occupied cabin.
  */
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -151,31 +151,63 @@ function pad(s: Shape, x: number, z: number, y0: number, y1: number, w: number, 
     return [x - lean * (y - y0) + bend(Math.cos(a)) * (d / 2) * k, y, z - bend(Math.sin(a)) * (w / 2) * (0.35 + 0.65 * k)];
   })));
 }
-/** Seat and driver; x: where the hips are, y: the cushion. The wheel is 0.62 m in front. */
-function driver(s: Shape, x: number, y: number, z: number) {
-  // Shirt or coat, then the head: jaw towards the road, hair behind and above.
-  s.as(Skin.Rider, [1, 1, 1]).skin([[0, 0.15, 0.17], [0.2, 0.13, 0.17], [0.36, 0.13, 0.2], [0.45, 0.11, 0.205], [0.5, 0.085, 0.15], [0.54, 0.055, 0.075]].map(([h, dx, dz]) => Array.from({ length: 14 }, (_, i): V3 => {
-    const a = (i / 14) * Math.PI * 2;
-    return [x + 0.03 - h * 0.22 + Math.cos(a) * dx, y + h, z - Math.sin(a) * dz];
-  })));
-  const nx = x - 0.075, ny = y + 0.52;
-  s.as(Skin.Face, [1, 1, 1]).lathe(nx, z, [[0.052, ny], [0.05, ny + 0.06]], 10);
-  const skull = (r: number, sx: number, sz: number, h0: number, h1: number, cx: number) => Array.from({ length: 8 }, (_, j) => Array.from({ length: 14 }, (_, i): V3 => {
-    const v = (j / 7 - 0.5) * Math.PI, a = (i / 14) * Math.PI * 2, c = Math.max(0.02, Math.cos(v));
-    // Narrower at the chin.
-    const slim = 0.78 + 0.22 * smooth(-0.9, 0.1, Math.sin(v));
-    return [cx + Math.cos(a) * c * sx * r * (0.9 + 0.1 * slim), (h0 + h1) / 2 + (Math.sin(v) * (h1 - h0)) / 2, z - Math.sin(a) * c * sz * r * slim];
+/** Seat zero is the driver. Other seats use a lower vertex count and a resting pose. */
+function occupant(s: Shape, x: number, y: number, z: number, seat: number, bus = false) {
+  const start = s.size, driving = seat === 0, sides = bus && !driving ? 8 : 14;
+  const rings = (rows: number[][], lean = 0) => rows.map(([h, dx, dz]) => Array.from({ length: sides }, (_, i): V3 => {
+    const a = i / sides * Math.PI * 2;
+    return [x + 0.03 - h * lean + Math.cos(a) * dx, y + h, z - Math.sin(a) * dz];
   }));
-  s.skin(skull(1, 0.098, 0.078, ny + 0.035, ny + 0.265, nx + 0.025));
-  s.bar([nx + 0.115, ny + 0.155, z], [nx + 0.137, ny + 0.125, z], 0.011, 0.016, 5, true);
-  s.as(Skin.Hair, [1, 1, 1]).skin(skull(1, 0.1, 0.087, ny + 0.115, ny + 0.285, nx - 0.002));
+  s.as(Skin.Rider).skin(rings([[0, 0.145, 0.17], [0.18, 0.13, 0.16], [0.36, 0.14, 0.195], [0.46, 0.10, 0.208], [0.52, 0.067, 0.084]], 0.2));
+  const nx = x - 0.053, ny = y + 0.51;
+  s.as(Skin.Face).lathe(nx, z, [[0.05, ny - 0.01], [0.053, ny + 0.075]], 8);
+  // The jaw, cheekbones and forehead have different depths. Map the existing face atlas only over the forward surface.
+  const headStart = s.size;
+  const face = [[0.04, 0.038, 0.036], [0.062, 0.080, 0.055], [0.105, 0.093, 0.073], [0.164, 0.098, 0.083], [0.22, 0.093, 0.078], [0.259, 0.067, 0.066], [0.273, 0.014, 0.018]];
+  s.as(Skin.Face).skin(face.map(([h, dx, dz]) => Array.from({ length: sides }, (_, i): V3 => {
+    const a = i / sides * Math.PI * 2;
+    return [nx + Math.cos(a) * dx + (h < 0.1 ? 0.014 : 0), ny + h, z - Math.sin(a) * dz];
+  })));
+  for (let i = headStart; i < s.size; i++) {
+    const at = i * 3;
+    s.uv[i * 2] = 0.5 - (s.pos[at + 2] - z) * 6.2;
+    s.uv[i * 2 + 1] = Math.max(0.01, Math.min(0.99, 0.3 + (ny + 0.163 - s.pos[at + 1]) * 6.3));
+  }
+  const headEnd = s.size;
+  s.bar([nx + 0.091, ny + 0.159, z], [nx + 0.112, ny + 0.123, z], 0.009, 0.014, 5, true);
+  // The hairline sits above the brows and drops behind the ears.
+  const longerHair = seat % 3 === 2;
+  s.as(Skin.Hair).skin([[0, 1], [0.48, 1.02], [0.82, 0.78], [1, 0.06]].map(([f, r]) => Array.from({ length: sides }, (_, i): V3 => {
+    const a = i / sides * Math.PI * 2, fringe = Math.cos(a);
+    const line = 0.15 + 0.065 * fringe - (longerHair ? 0.10 * (1 - smooth(-0.35, 0.65, fringe)) : 0);
+    return [nx - 0.007 + r * Math.cos(a) * 0.10, ny + line + f * (0.28 - line), z - r * Math.sin(a) * 0.085];
+  })));
   for (const d of [-1, 1]) {
-    // Eyes under their brows, and ears.
-    s.as(Skin.Hair, [1, 1, 1]).box(nx + 0.095, ny + 0.152, z + d * 0.033 - 0.013, nx + 0.112, ny + 0.16, z + d * 0.033 + 0.013, "").box(nx + 0.1, ny + 0.17, z + d * 0.034 - 0.018, nx + 0.116, ny + 0.177, z + d * 0.034 + 0.018, "");
-    s.as(Skin.Face, [1, 1, 1]).lathe(nx + 0.03, z + d * 0.079, [[0.004, ny + 0.125], [0.016, ny + 0.145], [0.004, ny + 0.175]], 5);
-    s.as(Skin.Rider, [1, 1, 1]).bar([x - 0.06, y + 0.43, z + d * 0.18], [x + 0.14, y + 0.24, z + d * 0.25], 0.055, 0.045, 8);
-    s.bar([x + 0.14, y + 0.24, z + d * 0.25], [x + 0.4, y + 0.36, z + d * 0.17], 0.045, 0.034, 8);
-    s.as(Skin.Face, [1, 1, 1]).bar([x + 0.39, y + 0.355, z + d * 0.172], [x + 0.47, y + 0.4, z + d * 0.158], 0.034, 0.03, 7, true);
+    s.as(Skin.Face).lathe(nx, z + d * 0.078, [[0.005, ny + 0.117], [0.014, ny + 0.143], [0.006, ny + 0.166]], 5);
+  }
+  // A passenger looks into the aisle or out of the window. Rotate the face, nose, ears and hair together about the neck.
+  const turn = driving ? 0 : Math.sin(seat * 2.3) * 0.44, c = Math.cos(turn), sn = Math.sin(turn);
+  for (let i = headStart; i < s.size; i++) {
+    const at = i * 3, dx = s.pos[at] - nx, dz = s.pos[at + 2] - z, normalX = s.nor[at], normalZ = s.nor[at + 2];
+    s.pos[at] = nx + c * dx + sn * dz;
+    s.pos[at + 2] = z - sn * dx + c * dz;
+    s.nor[at] = c * normalX + sn * normalZ;
+    s.nor[at + 2] = -sn * normalX + c * normalZ;
+  }
+  for (const d of [-1, 1]) {
+    const elbow: V3 = [x + (driving ? 0.14 : 0.055), y + (driving ? 0.24 : 0.18), z + d * 0.205];
+    const wrist: V3 = [x + (driving ? 0.39 : 0.23), y + (driving ? 0.35 : 0.14), z + d * (driving ? 0.17 : 0.085)];
+    s.as(Skin.Rider).bar([x - 0.055, y + 0.435, z + d * 0.17], elbow, 0.063, 0.047, 6).bar(elbow, wrist, 0.048, 0.033, 6);
+    s.as(Skin.Face).bar(wrist, [wrist[0] + 0.072, wrist[1] + (driving ? 0.042 : -0.008), wrist[2] - d * 0.022], 0.034, 0.027, 6, true);
+  }
+  if (!bus) {
+    const outside = Math.sign(z);
+    s.as(Skin.Rider, [0.085, 0.085, 0.085]).tube([[x - 0.035, y + 0.487, z + outside * 0.162], [x + 0.07, y + 0.342, z + outside * 0.08], [x + 0.15, y + 0.10, z - outside * 0.149]], 0.018, 4);
+  }
+  // The cabin mesh is instanced. Seat number and portrait coordinates fit in the existing UV attribute.
+  for (let i = start; i < s.size; i++) {
+    if (i < headStart || i >= headEnd) { s.uv[i * 2] = -1; s.uv[i * 2 + 1] = 0; }
+    s.uv[i * 2 + 1] += 2 * seat;
   }
 }
 function helm(s: Shape, x: number, y: number, z: number, r: number, tilt: number) {
@@ -210,7 +242,12 @@ function inside(s: Shape, f: Form, x: number, y: number, half: number, back: num
   s.as(Skin.Trim, [0.022, 0.022, 0.024]);
   pad(s, dash, 0, y - 0.05, along(f.top, dash) + f.crown[0] - 0.015, w * 2, 0.62);
   helm(s, x + 0.47, y + 0.36, -half, 0.185, 0.42);
-  driver(s, x, y, -half);
+  occupant(s, x, y, -half, 0);
+  occupant(s, x, y, half, 1);
+  if (back !== null) {
+    occupant(s, back + 0.16, y - 0.035, half, 2);
+    occupant(s, back + 0.16, y - 0.035, -half, 3);
+  }
   // The mirror in the middle of the windscreen.
   s.as(Skin.Trim, BLACK).box(f.roof.front - 0.02, f.y - 0.15, -0.12, f.roof.front + 0.02, f.y - 0.08, 0.12, "");
 }
@@ -361,6 +398,7 @@ function bus(): Piece[] {
         const x = 3.1 - i * 0.92;
         for (const d of [-1, 1]) {
           if (d > 0 && (i === 3 || i === 4)) continue;
+          if (i % 2 === 0) occupant(s, x, 1.2, d * 0.92, 1 + i + (d > 0 ? 1 : 0), true);
           s.as(Skin.Trim, [0.02, 0.07, 0.24]);
           s.box(x - 0.24, 1.18, d > 0 ? 0.32 : -1.16, x - 0.17, 1.78, d > 0 ? 1.16 : -0.32, "").box(x - 0.2, 1.1, d > 0 ? 0.32 : -1.16, x + 0.22, 1.2, d > 0 ? 1.16 : -0.32, "");
         }
@@ -372,7 +410,7 @@ function bus(): Piece[] {
       pad(s, 5.4, -0.55, 0.8, 1.35, 1.1, 0.5);
       s.as(Skin.Seat);
       pad(s, 4.45, -0.62, 1.1, 1.95, 0.5, 0.14, 0.15);
-      driver(s, 4.65, 1.27, -0.62);
+      occupant(s, 4.65, 1.27, -0.62, 0, true);
       helm(s, 5.1, 1.62, -0.62, 0.23, 0.95);
       // Mirrors like ears, wipers, bumpers.
       s.as(Skin.Trim, BLACK);
