@@ -1,3 +1,4 @@
+import {highwayClearance} from "./corridors";
 import {Color,DoubleSide,DynamicDrawUsage,Group,InstancedMesh,Object3D,PlaneGeometry,ShaderMaterial,Vector3,type BufferGeometry} from "three";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
 import {body,peopleMaterial,PERSON} from "../street/body";
@@ -44,26 +45,39 @@ function lamp(){
   s.as(0,[.12,.145,.149]).box(1.31,7.79,-.17,1.98,7.89,.17,"");
   s.as(0,[.88,.84,.63]).box(1.35,7.777,-.145,1.93,7.799,.145,"");return s.geometry();
 }
-function sedan(){
+export function sedan(){
   const s=new Shape();s.as(1,[.85,.85,.85]);
   const outline=(x:number,y:number,w:number):V3[]=>[[x,.36,-w],[x,y,-w],[x,y,w],[x,.36,w]];
   const sections=[outline(-2.12,.76,.72),outline(-1.62,.94,.88),outline(-.75,1.0,.88),outline(.93,.94,.88),outline(1.85,.79,.82),outline(2.2,.65,.71)];
-  for(let j=1;j<sections.length;j++)for(let i=0;i<4;i++){const a=sections[j-1],b=sections[j];s.quad(a[i],b[i],b[(i+1)%4],a[(i+1)%4]);}
-  for(const a of [sections[0],sections[sections.length-1]])s.quad(a[0],a[1],a[2],a[3]);
-  s.as(0,[.075,.15,.18]);
+  for(let j=1;j<sections.length;j++)for(let i=0;i<4;i++){const a=sections[j-1],b=sections[j];s.quad(a[i],a[(i+1)%4],b[(i+1)%4],b[i]);}
+  const rear=sections[0],nose=sections.at(-1)!;
+  s.quad(rear[3],rear[2],rear[1],rear[0]);s.quad(nose[0],nose[1],nose[2],nose[3]);
+  // Bumper, diffuser, plates and grille are shared by the two instanced fleets.
+  s.as(1,[.78,.77,.76]).box(-2.14,.246,-.762,-1.75,.49,.762);
+  s.as(0,[.11,.11,.12]).box(-2.156,.235,-.717,-2.134,.347,.717);
+  s.as(0,[.78,.78,.75]).box(-2.165,.447,-.227,-2.135,.559,.227);
+  s.as(0,[.08,.09,.106]).box(2.16,.338,-.419,2.218,.633,.419);
+  s.as(0,[.75,.76,.74]).box(2.207,.421,-.207,2.237,.531,.207);
+  s.as(0,[.16,.254,.298]);
   s.quad([-.91,.94,-.78],[-.56,1.48,-.65],[.52,1.49,-.65],[1.12,.92,-.76]);
   s.quad([-.91,.94,.78],[1.12,.92,.76],[.52,1.49,.65],[-.56,1.48,.65]);
   s.quad([.52,1.49,-.65],[.52,1.49,.65],[1.12,.92,.76],[1.12,.92,-.76]);
   s.quad([-.91,.94,-.78],[-.91,.94,.78],[-.56,1.48,.65],[-.56,1.48,-.65]);
   s.as(1,[.89,.89,.89]).quad([-.56,1.48,-.65],[-.56,1.48,.65],[.52,1.49,.65],[.52,1.49,-.65]);
   for(const side of [-1,1]){
-    s.as(0,[.10,.115,.12]).bar([-.065,.95,.77*side],[-.065,1.48,.65*side],.046,.039,5);
+    s.as(0,[.10,.115,.12]).bar([-.065,.95,.78*side],[-.065,1.48,.65*side],.046,.039,5);
+    s.as(1).bar([-.92,.95,.78*side],[-.56,1.48,.65*side],.048,.036,5);
+    s.bar([1.12,.93,.77*side],[.52,1.49,.65*side],.038,.03,5);
+    s.as(0,[.73,.75,.77]).bar([-.91,.987,.79*side],[1.1,.953,.78*side],.014,.014,4);
+    s.as(1).box(.744,.959,.9*side-.115,.869,1.038,.9*side+.115);
+    for(const x of [-.72,.16])s.as(0,[.54,.56,.57]).box(x,.83,.884*side-.014,x+.147,.862,.884*side+.014);
     for(const x of [-1.33,1.37]){
-      s.as(0,[.031,.034,.034]).bar([x,.38,side*.77],[x,.38,side*.92],.36,.36,10);
-      s.as(0,[.41,.42,.41]).bar([x,.38,side*.918],[x,.38,side*.934],.21,.20,8);
+      s.as(0,[.031,.034,.034]).bar([x,.38,side*.77],[x,.38,side*.92],.36,.36,12,true);
+      s.as(0,[.41,.42,.41]).bar([x,.38,side*.918],[x,.38,side*.934],.21,.20,10,true);
     }
     s.as(0,[.91,.91,.76]).box(2.16,.60,side*.53-.105,2.21,.71,side*.53+.105,"");
-    s.as(0,[.46,.041,.022]).box(-2.13,.63,side*.53-.13,-2.1,.73,side*.53+.13,"");
+    s.as(0,[.98,.099,.031]).box(-2.149,.621,side*.53-.165,-2.1,.74,side*.53+.165,"");
+    s.as(0,[.71,.32,.135]).box(-2.151,.604,side*.57-.081,-2.116,.634,side*.57+.081,"");
   }
   return s.geometry();
 }
@@ -162,6 +176,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
         const count=r.express?6:4;
         for(let k=0;k<count;k++)for(const side of [-1,1]){
           const u=(k+.5)/count,w=(r.wide+2.1)*side,x=r.ax+dx*u+nx*w,z=r.az+dz*u+nz*w;
+          if(highwayClearance(x,z,1))continue;
           if(Math.abs(x-COURTS[1].x)<16 && Math.abs(z-COURTS[1].z-24)<3)continue;
           const d=(p.x-x)**2+(p.z-z)**2+p.y*p.y,seed=noise(Math.floor(x),Math.floor(z));
           if(k%3===0&&d<280**2)add(lights,x,6.14,z,Math.atan2(nz*side,-nx*side),1);

@@ -1,4 +1,5 @@
 import {lakeEdge} from "./lakes";
+import {DESERT_ROAD_END,easternHeight} from "./desertHeight";
 // The game's coastal corridor. Coordinates are metres in the city's local landing frame.
 export const BLOCK=174,ROW=158;
 export const clamp=(v:number,a=0,b=1)=>Math.max(a,Math.min(b,v));
@@ -50,11 +51,13 @@ export function mainlandHeight(x:number,z:number) {
   if(lake<3)return Math.max(-5,lake*2);
   const d=shoreDistance(x,z);
   if(d<65)return Math.max(-32,Math.min(6,d*.112));
-  const inland=clamp((x-12500)/3700),beyond=clamp((Math.abs(z)-15300)/4500),ridge=Math.max(inland,beyond);
-  if(!ridge||airportSite(x,z,65))return 6;
+  if(airportSite(x,z,65))return 6;
+  const inland=x>DESERT_ROAD_END?easternHeight(x,z):6;
+  const ridge=clamp((Math.abs(z)-15300)/4500);
+  if(!ridge)return inland;
   const wave=.5+.5*Math.sin(x*.0049+z*.0012+1.8*Math.sin(z*.0028)+.7*Math.sin(x*.0022-z*.001));
   const dunes=(10+59*wave**2.5+44*(.5+.5*Math.sin((x+z*.38)*.0012))**3)*ridge*ridge;
-  return 6+dunes;
+  return Math.max(inland,6+dunes);
 }
 export function urban(x:number,z:number) {
   return x<3950+270*Math.sin(z/1600)&&Math.abs(z)<11000+930*Math.sin(x/810) && originalShore(x,z)>70;

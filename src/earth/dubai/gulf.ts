@@ -1,7 +1,10 @@
-import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide,Float32BufferAttribute, Group, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material} from "three";
+import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide, Group, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material} from "three";
 import type {EarthCtx,EarthFrame} from "../types";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
-import {clamp,mainlandHeight,shoreDistance} from "./layout";
+import {EARTH} from "../layout";
+import {clamp,coastX,mainlandHeight,shoreDistance} from "./layout";
+import {DESERT_ROAD_END,DUNE_COARSE_STEP,DUNE_EAST,DUNE_FINE_EAST,DUNE_NORTH,DUNE_SOUTH,DUNE_STEP,DUNE_WEST,sculptedSand} from "./desertHeight";
+import {desertScenery} from "./desertScenery";
 
 function axis(lo:number,hi:number,step:number,far:number){
   const a=[];for(let i=lo;i<=hi;i+=step)a.push(i);
@@ -11,41 +14,83 @@ function axis(lo:number,hi:number,step:number,far:number){
   a.unshift(-far);a.push(far);return a;
 }
 export async function groundMesh(ctx:EarthCtx,mat:Material){
-  const xs=axis(-1940,5200,32,128000).filter(x=>x<5200||x>22000);
-  for(let x=5210;x<=22100;x+=112)xs.push(x);xs.sort((a,b)=>a-b);
+  const xs=axis(-1940,5200,32,128000).filter(x=>x<5200||x>DUNE_EAST);
+  for(let x=5210;x<DUNE_WEST;x+=112)xs.push(x);
+  for(let x=DUNE_WEST;x<DUNE_FINE_EAST;x+=DUNE_STEP)xs.push(x);
+  for(let x=DUNE_FINE_EAST;x<=DUNE_EAST;x+=DUNE_COARSE_STEP)xs.push(x);
   // Only tighten grid spacing through the lake basins. Do not let an
   // adaptive seam cross the quay, even while airborne.
-  const zs=axis(-12700,15500,34,128000);
+  const zs=axis(-12700,15500,34,128000).filter(z=>z<DUNE_NORTH||z>DUNE_SOUTH);
+  for(let z=DUNE_NORTH;z<=DUNE_SOUTH;z+=DUNE_STEP)zs.push(z);
   for(let x=-18;x<207;x+=3)if(!xs.includes(x))xs.push(x);
   xs.sort((a,b)=>a-b);
   for(let z=6360;z<7510;z+=3)if((z<6670||z>7060)&&!zs.includes(z))zs.push(z);
   zs.sort((a,b)=>a-b);
-  const pos=new Float32Array(xs.length*zs.length*3),land=new Float32Array(xs.length*zs.length*2),ix=[];
+  const nx=xs.length,nz=zs.length,tileSize=20;
+  const pos=new Float32Array(nx*nz*3),land=new Float32Array(nx*nz*2),normals=new Float32Array(nx*nz*3);
+  const index=new Uint32Array((nx-1)*(nz-1)*6),buf=new BufferAttribute(index,1);
   for(let j=0;j<zs.length;j++){
-    const z=zs[j];for(let i=0;i<xs.length;i++){
-      const x=xs[i],n=j*xs.length+i,y=mainlandHeight(x,z);
+    const z=zs[j],coast=coastX(z),eastGrid=z>=DUNE_NORTH&&z<=DUNE_SOUTH;
+    for(let i=0;i<xs.length;i++){
+      const x=xs[i],n=j*nx+i,y=eastGrid&&x>=DUNE_WEST&&x<=DUNE_EAST?sculptedSand(x,z):mainlandHeight(x,z);
       pos[n*3]=x;pos[n*3+1]=y;pos[n*3+2]=z;
-      land[n*2]=shoreDistance(x,z);land[n*2+1]=clamp(Math.max((x-12500)/3500,(Math.abs(z)-15300)/5300));
-      if(i&&j){const p=n-xs.length;ix.push(p-1,n-1,p,p,n-1,n);}
+      land[n*2]=x>=5310?x-coast:shoreDistance(x,z);
+      land[n*2+1]=clamp(Math.max((x-DESERT_ROAD_END)/2080,(Math.abs(z)-15300)/5300));
     }
-    if(j%14===0)await ctx.breathe();
+    if(j%8===0)await ctx.breathe();
   }
-  const g=new BufferGeometry();g.setAttribute("position",new Float32BufferAttribute(pos,3));g.setAttribute("dLand",new Float32BufferAttribute(land,2));g.setIndex(ix);g.computeVertexNormals();g.computeBoundingSphere();
+  // A derivative based on each axis's actual step keeps the normal continuous
+  // across adaptive tiles and allows the large index and vertex buffers to be built once.
+  for(let j=0;j<nz;j++){
+    const a=Math.max(0,j-1),b=Math.min(nz-1,j+1),dz=zs[b]-zs[a];
+    for(let i=0;i<nx;i++){
+      const l=Math.max(0,i-1),r=Math.min(nx-1,i+1),offset=(j*nx+i)*3;
+      const gx=(pos[(j*nx+l)*3+1]-pos[(j*nx+r)*3+1])/(xs[r]-xs[l]);
+      const gz=(pos[(a*nx+i)*3+1]-pos[(b*nx+i)*3+1])/dz;
+      const inv=1/Math.sqrt(1+gx*gx+gz*gz);
+      normals[offset]=gx*inv;normals[offset+1]=inv;normals[offset+2]=gz*inv;
+    }
+    if(j%24===0)await ctx.breathe();
+  }
+  const g=new BufferGeometry();
+  g.setAttribute("position",new BufferAttribute(pos,3));g.setAttribute("dLand",new BufferAttribute(land,2));
+  g.setAttribute("normal",new BufferAttribute(normals,3));g.setIndex(buf);g.computeBoundingSphere();
   const mesh=new Mesh(g,mat);mesh.name="Gulf shoreline, creek, Marina and desert dunes";
+  const scenery=await desertScenery(ctx);
+  mesh.add(scenery.group);
   // The grid's entire height field is resident. Draw its full density near the player, with shared boundary
   // samples at every tile seam so changes in density cannot open cracks in the dunes or shore.
-  const index=new Uint32Array(ix.length),buf=new BufferAttribute(index,1);g.setIndex(buf);
-  const last=new Vector3(Infinity,0,0),nx=xs.length,nz=zs.length,tileSize=20;
+  const last=new Vector3(Infinity,0,0),lastView=new Vector3(),view=new Vector3();
+  let lastAperture=0;
+  const curve=1/(2*EARTH.curveRadius);
   function update(p:Vector3){
-    if(last.distanceToSquared(p)<225**2)return;last.copy(p);let count=0;
+    scenery.update(p);
+    const camera=ctx.camera;
+    camera.getWorldDirection(view);
+    const aperture=Math.atan(Math.tan(camera.getEffectiveFOV()*Math.PI/360)*Math.hypot(camera.aspect,1));
+    if(last.distanceToSquared(p)<225**2&&lastView.dot(view)>.977&&Math.abs(aperture-lastAperture)<.036)return;
+    last.copy(p);lastView.copy(view);lastAperture=aperture;
+    const margin=aperture+.28,cos=Math.cos(margin),sin=Math.sin(margin);
+    let count=0;
     for(let j=0;j<nz-1;j+=tileSize)for(let i=0;i<nx-1;i+=tileSize){
       const endX=Math.min(nx-1,i+tileSize),endZ=Math.min(nz-1,j+tileSize);
       const dx=Math.max(0,xs[i]-p.x,p.x-xs[endX]),dz=Math.max(0,zs[j]-p.z,p.z-zs[endZ]);
       const d=dx*dx+dz*dz+(p.y*.52)**2;
+      if(d>850**2&&margin<Math.PI*.5){
+        // Leave room for buffered movement and turning between updates.
+        const cx=(xs[i]+xs[endX])*.5-p.x,cz=(zs[j]+zs[endZ])*.5-p.z;
+        const horizontal=cx*cx+cz*cz,cy=39-p.y-horizontal*curve;
+        const r=Math.hypot((xs[endX]-xs[i])*.5,(zs[endZ]-zs[j])*.5,135)+226;
+        const along=cx*view.x+cy*view.y+cz*view.z;
+        const aside=Math.sqrt(Math.max(0,horizontal+cy*cy-along*along));
+        if(aside*cos-along*sin>r+(2*Math.sqrt(horizontal)*r+r*r)*curve)continue;
+      }
       const shore=(xs[i]<-1300&&xs[endX]>-1860)||(zs[j]<1350&&zs[endZ]>-8200&&xs[i]<5200)
         ||(zs[j]<8500&&zs[endZ]>5600&&xs[i]<-335);
       const lake=zs[j]<7550&&zs[endZ]>6300&&xs[i]<250&&xs[endX]>-60;
-      const step=lake||shore&&d<6700**2?1:d<(ctx.quality==="low"?850:1250)**2?1:d<4200**2?2:4;
+      const desert=xs[endX]>DUNE_WEST&&xs[i]<DUNE_EAST&&zs[j]<DUNE_SOUTH&&zs[endZ]>DUNE_NORTH;
+      const close=desert?2050:ctx.quality==="low"?850:1250;
+      const step=lake||shore&&d<6700**2||d<close**2?1:d<4200**2?2:d<8700**2?4:d<17200**2?10:20;
       for(let z=j;z<endZ;z+=step)for(let x=i;x<endX;x+=step){
         const x1=Math.min(x+step,endX),z1=Math.min(z+step,endZ);
         const a=z*nx+x,b=z1*nx+x,c=z1*nx+x1,e=z*nx+x1;

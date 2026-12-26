@@ -1,9 +1,10 @@
-import type {Group,PerspectiveCamera,Vector3} from "three";
+import type {Group,Object3D,PerspectiveCamera,Vector3} from "three";
 import type {Input} from "../../engine/input";
 import type {Person} from "../../person";
 
 export interface Excursion {
   readonly group:Group;
+  readonly shadowCaster?:Object3D;
   readonly position:Vector3;
   readonly velocity:Vector3;
   readonly heading:number; // radians clockwise from -Z

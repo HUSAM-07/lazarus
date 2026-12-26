@@ -27,6 +27,7 @@ import { save } from "../game/save";
 import { StreetDialogue } from "./square/dialogue";
 import { BARISTA } from "./square/plan";
 import { createAirHud } from "./hud";
+import { DXB_A380_GATE, DXB_GATE_PLAN } from "./dubai/gatePlan";
 import { Ground } from "./ground";
 import { EARTH, FIELD, GRID } from "./layout";
 import type { EarthFrame, GroundKind } from "./types";
@@ -75,7 +76,7 @@ export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
   walkStart?: {x:number; z:number; lookX?:number; lookZ?:number};
-  startExcursion?: "airliner" | "launch";
+  startExcursion?: "airliner" | "launch" | "patrol" | "buggy" | "e11";
   private instruments = document.createElement("div");
   private credit = document.createElement("span");
   readonly connection: IntercityFlight;
@@ -463,6 +464,8 @@ export class EarthSession {
     this.startExcursion = undefined;
     this.instruments.hidden = this.credit.hidden = true;
     if (!ascent && this.world.inDubai) {
+      this.world.dubaiDistrict?.patrol?.reset();
+      this.world.dubaiDistrict?.buggy?.reset();
       this.world.dubaiDistrict?.launch?.reset();
       this.world.dubaiDistrict?.airliner?.reset();
     }
@@ -585,9 +588,11 @@ export class EarthSession {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
       if (this.startExcursion && district && tele.landed) {
-        const vehicle = district[this.startExcursion];
+        const highway = this.startExcursion === "e11";
+        const vehicle = district[this.startExcursion === "e11" ? "patrol" : this.startExcursion];
         this.startExcursion = undefined;
         if (vehicle) this.walk.boardExcursion(vehicle,true);
+        if (highway) district.patrol?.startHighway();
       }
       if (this.walkStart && tele.landed) {
         const {x,z,lookX,lookZ} = this.walkStart;
@@ -618,7 +623,20 @@ export class EarthSession {
         this.walk.prompt = {key:"F",text:action};
         if (input.justPressed("KeyF")) host.toast(shops.use(p));
       }
-      const available = district.airliner?.prompt(p) ? district.airliner : district.launch;
+      const gate = district.gateBoardingPrompt(p);
+      if (gate && district.airliner) {
+        this.walk.prompt = {key:"F",text:gate};
+        if (input.justPressed("KeyF")) this.walk.boardExcursion(district.airliner,true);
+      }
+      if(!gate && Math.abs(p.z-DXB_A380_GATE.z)<4 && Math.abs(p.y-DXB_A380_GATE.y)<1.6){
+        const desk=DXB_GATE_PLAN.find(d=>d.id!=="A3"&&Math.abs(d.x-p.x)<6);
+        if(desk){
+          this.walk.prompt={key:"F",text:"Check departure at "+desk.id};
+          if(input.justPressed("KeyF")) host.toast(desk.flight+" · "+desk.city,desk.status+" · "+desk.time+" · Your A380 tour boards at A3");
+        }
+      }
+      const available = district.patrol?.prompt(p) ? district.patrol : district.buggy?.prompt(p) ? district.buggy :
+        district.airliner?.prompt(p) ? district.airliner : district.launch;
       const board = available?.prompt(p);
       if (board && available) {
         this.walk.prompt = {key:"G",text:board};
@@ -723,7 +741,7 @@ export class EarthSession {
     f.dt = dt;
     const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, heli = walk.state === "helicopter", away = foot || wheel || heli || !!walk.excursion;
     world.light.walker = foot ? walk.position : null;
-    world.light.shadowCaster = walk.excursion ? (walk.excursion === world.dubaiDistrict?.launch ? world.dubaiDistrict.launch.shadowCaster : walk.excursion.group) : heli ? this.helicopter.model.shadowCaster : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
+    world.light.shadowCaster = walk.excursion ? (walk.excursion.shadowCaster ?? walk.excursion.group) : heli ? this.helicopter.model.shadowCaster : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
     f.focus = away ? walk.position : this.air.position;
     f.velocity = away ? walk.velocity : this.air.velocity;
     f.agl = walk.excursion ? walk.excursion.agl : heli ? this.helicopter.flight.agl : away ? 0 : this.tele.agl;

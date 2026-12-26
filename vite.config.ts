@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import highways from "./src/earth/dubai/highways.json" with { type:"json" };
 import lakes from "./src/earth/dubai/lakes.json" with { type: "json" };
 import islets from "./src/earth/dubai/islets.json" with { type: "json" };
 
@@ -7,7 +8,7 @@ export default defineConfig({
   plugins: [{
     name: "dubai-shoreline-downloads",
     generateBundle() {
-      for (const [name, data] of Object.entries({lakes, islets}))
+      for (const [name, data] of Object.entries({lakes, islets, highways}))
         this.emitFile({type:"asset", fileName:"earth/dubai-"+name+".json", source:JSON.stringify(data)});
     },
   }],

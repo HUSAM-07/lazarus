@@ -27,9 +27,9 @@ try{
   await p.until(shown("menu"),60);await sleep(750);
   await shot("menu");
   for(const id of ids){
-    const jet=id==="airliner",boat=id==="launch",start=Date.now();
+    const jet=id==="airliner",boat=id==="launch",road=["patrol","e11","buggy"].includes(id),start=Date.now();
     await click('#menu [data-action="'+id+'"]');
-    await p.until(`${shown("hud")} && document.querySelector(".gulf-credit")?.hidden===false && ${id==="dubai"?"true":jet||boat?"!"+flight+".hidden":'document.querySelector("#hud").classList.contains("away")'}`,95);
+    await p.until(`${shown("hud")} && document.querySelector(".gulf-credit")?.hidden===false && ${id==="dubai"?"true":jet||boat||road?"!"+flight+".hidden":'document.querySelector("#hud").classList.contains("away")'}`,95);
     await sleep(2700);
     assert.equal(await p.ev(shown("pause")),false);
     const telemetry=()=>p.ev(flight+".innerText");
@@ -37,6 +37,53 @@ try{
       requestAnimationFrame(function sample(now){frames++;
         if(now-t<1150)requestAnimationFrame(sample);else resolve(Math.round(frames*1000/(now-t)));});})`);
     console.log(id,Date.now()-start,"ms incl. settle/sample",fps,"fps",await p.ev('document.querySelector(".player-map")?.innerText'));
+    if(road){
+      const buggy=id==="buggy";
+      assert.match(await telemetry(),buggy?/Dune buggy/:/Nissan Patrol/);
+      await shot(id+"-start");
+      await key("G");await p.until(flight+".hidden",6);
+      await sleep(540);await shot(id+"-outside");
+      await key("G");await p.until("!"+flight+".hidden",6);
+      if(!buggy){
+        if(id==="patrol"){
+          await key("U");await sleep(220);
+          assert.match(await p.ev('document.querySelector(".player-map").textContent'),/Dune buggy/);
+        }
+        await key("T");await sleep(2300);
+        assert.match(await telemetry(),/Cruise/);
+      }else await key("W",4600);
+      console.log(await telemetry());
+      const rolling=await p.ev(`new Promise(resolve=>{const t=performance.now();let n=0;
+        requestAnimationFrame(function measure(now){n++;
+          if(now-t>1400)resolve(Math.round(n*1000/(now-t)));else requestAnimationFrame(measure);
+        });
+      })`);
+      console.log(id,"in motion",rolling,"fps");
+      assert.match(await telemetry(),/[1-9]\d* km\/h/);
+      await shot(id+"-moving");await key("V");await sleep(530);await shot(id+"-driver");
+      await key("R");await sleep(400);
+      assert.match(await telemetry(),/ 0 km\/h/);
+    }
+    if(id==="gates"){
+      await shot("gates-inside");
+      const label=()=>p.ev('document.querySelector(".player-map").textContent');
+      for(const stop of ["A4","Exit","A1","A2","Gate A3"]){
+        await key("U");await sleep(75);
+        assert.ok((await label()).includes(stop),stop+" missing from terminal plan");
+      }
+      const down=type=>p.send("Input.dispatchKeyEvent",{type,code:"KeyW",key:"w",windowsVirtualKeyCode:87});
+      await p.send("Input.dispatchKeyEvent",{type:"keyDown",code:"ShiftLeft",key:"Shift",windowsVirtualKeyCode:16});
+      await down("keyDown");
+      try{await p.until('document.body.innerText.includes("Board the Emirates A380")',34);}
+      finally{
+        await down("keyUp");
+        await p.send("Input.dispatchKeyEvent",{type:"keyUp",code:"ShiftLeft",key:"Shift",windowsVirtualKeyCode:16});
+      }
+      await sleep(250);await shot("gates-a3");
+      await key("F");await p.until("!"+flight+".hidden",6);
+      assert.match(await telemetry(),/A380/);
+      await sleep(500);
+    }
     if(jet||boat){
       console.log(await telemetry());
       assert.match(await telemetry(),jet?/A380/:/Mina 07/);

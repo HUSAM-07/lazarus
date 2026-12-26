@@ -4,6 +4,7 @@
 import {BoxGeometry,Color,Group,InstancedMesh,Matrix4,PlaneGeometry,Vector3,type Material,type Mesh} from "three";
 import type {EarthCtx} from "../types";
 import type {CitySolids,Road} from "./city";
+import {highwayClearance} from "./corridors";
 import {airportSite,protectedSite,shoreDistance} from "./layout";
 import type {Address} from "./shops";
 
@@ -168,7 +169,7 @@ export class Survey {
     for(let i=links*6;i<(plots+links)*6;i+=6){
       if(i%3072===0)await ctx.breathe();
       const x=a[i]*.5,z=a[i+1]*.5,hx=a[i+2]/8,hz=a[i+3]/8,pad=Math.hypot(hx,hz);
-      if(handcrafted(x,z)||protectedSite(x,z,pad+5)||shoreDistance(x,z)<56+pad||a[i+4]<2)continue;
+      if(highwayClearance(x,z,pad)||handcrafted(x,z)||protectedSite(x,z,pad+5)||shoreDistance(x,z)<56+pad||a[i+4]<2)continue;
       const angle=bytes[i*2+10]*Math.PI/128,c=Math.cos(angle),s=Math.sin(angle);
       if(obstructs(x,z,hx,hz,c,s))continue;
       // Never strand a solid across a narrow lane after compressing the geography.

@@ -5,7 +5,7 @@ type AudioBus={ctx:AudioContext;out:AudioNode};
 type Motion={power:number;speed:number;agl:number};
 type Voice={update(t:number,motion:Motion):void;stop():void};
 
-function voice({ctx,out}:AudioBus,jet:boolean):Voice {
+function voice({ctx,out}:AudioBus,jet:boolean,road?:string):Voice {
   const sources:AudioScheduledSourceNode[]=[];
   const master=gain(ctx);
   master.connect(out);
@@ -27,7 +27,18 @@ function voice({ctx,out}:AudioBus,jet:boolean):Voice {
   };
 
   let update:Voice["update"];
-  if(jet){
+  if(road){
+    const buggy=road==="buggy",drive=oscillator("triangle",58,0,0),pulse=oscillator("sine",114,0,-.15);
+    const tyre=wash("pink",100,1300),intake=wash("brown",68,380);
+    update=(t,{power,speed,agl})=>{
+      const gear=buggy?1:1+Math.floor(speed/10);
+      const revs=(buggy?41:34)+speed*(buggy?4.8:6.8)/gear+power*31;
+      target(drive.frequency,revs,t,.085);target(pulse.frequency,revs*2.01,t,.06);
+      target(drive.volume,.031+.049*power,t);target(pulse.volume,.009+.024*power,t);
+      target(tyre.hi,550+speed*53,t);target(tyre.volume,agl>.1?0:Math.min(.25,speed*.009),t);
+      target(intake.hi,200+power*610,t);target(intake.volume,.12+.27*power,t);
+    };
+  }else if(jet){
     const bypass=wash("pink",46,490),core=wash("pink",310,2800,.04);
     const leftWind=wash("pink",180,1550,-.64),rightWind=wash("pink",180,1550,.64);
     const tyres=wash("brown",33,268);
@@ -117,7 +128,7 @@ export class Motors {
     if(this.vehicle!==vehicle||this.jet!==jet||this.audio?.ctx!==audio.ctx||this.audio.out!==audio.out){
       this.stop();
       this.audio=audio;this.vehicle=vehicle;this.jet=jet;
-      this.current=voice(audio,jet);
+      this.current=voice(audio,jet,"kind" in vehicle?String(vehicle.kind):undefined);
       this.sampleAt=audio.ctx.currentTime-.05;
       this.lastSpeed=this.longitudinal(vehicle);
       this.throttle=0;
@@ -127,7 +138,7 @@ export class Motors {
     const signed=this.longitudinal(vehicle),speed=Math.abs(signed);
     const explicit=vehicle.throttle;
     // Launch thrust changes before the wake catches up. Infer it from the speed response.
-    const desired=jet?(explicit??clamp01(speed/190)):clamp01((speed+(speed-Math.abs(this.lastSpeed))/dt*3.65)/29.5);
+    const desired="kind" in vehicle?(explicit??0):jet?(explicit??clamp01(speed/190)):clamp01((speed+(speed-Math.abs(this.lastSpeed))/dt*3.65)/29.5);
     this.throttle+=(desired-this.throttle)*(1-Math.exp(-dt*(jet?2.1:3.9)));
     this.current?.update(t,{power:this.throttle,speed,agl:vehicle.agl});
     this.lastSpeed=signed;this.sampleAt=t;

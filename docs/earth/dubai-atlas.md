@@ -1,9 +1,13 @@
 # Dubai map and playable visits
 
-Use **Explore Dubai** for the spaceship approach, or **New York to Dubai** for the automatic crossing. The A380 is a separate local flight around Dubai. The game menu also offers direct starts on foot and in both new vehicles.
+Use **Explore Dubai** for the spaceship approach, or **New York to Dubai** for the automatic crossing. The A380 is a separate local flight around Dubai. The game menu also offers direct starts on foot and in vehicles.
 
 | Start | Things to try |
 |---|---|
+| DXB gates | Walk forward to A3 and use F to board the A380. In the terminal U selects a gate or the exit. Check departure details at A1, A2 or A4 with F. The departures are scripted. |
+| Nissan Patrol | Start in the marked arrivals bay. Use W and S for drive and reverse, A and D for steering, Space to stop, V for driver view, G to park or reboard and R to recover. U changes the route between Marina Walk and the desert. Choose before the fork. T toggles cruise assist when near the route. Manual inputs cancel it. |
+| E11 | Join Sheikh Zayed Road near Downtown in the Patrol. This start is south of the Al Ain exit. Use T to continue toward Marina Walk. |
+| Dune buggy | Use the same manual driving controls as the Patrol. Follow the ruts and flags toward the camp. Leave the vehicle with G at a stop. |
 | Fly A380 | T starts takeoff assistance on 12L. Use W and S for throttle, down arrow to pull up, up arrow for nose down, left and right arrows to bank, Q and E for rudder, K for gear and B for brakes. L toggles return and approach assistance while airborne. V cycles views. Stop before using G to leave. R resets to the runway. |
 | Marina boat | W powers ahead, S reverses, A and D steer and Space brakes. V changes between helm and chase. U changes the highlighted dock. Follow the amber channel to the Palm, Royal or Creek. Use G in calm water at the dock under 6 knots. Walk to the end of the pontoon and press G to reboard. |
 | Fountain | The 48-second cycle repeats. F at the railing restarts the water show. |
@@ -19,6 +23,16 @@ The data comes from [OpenStreetMap contributors](https://www.openstreetmap.org/c
 The city's landing frame predates this data. Its north follows the coast. The transform in `scripts/dubai/projection.py` rotates the features around Downtown and compresses travel between anchor districts. The street data covers a clipped metropolitan window, including some bordering areas. The database excludes tunnels, restricted lanes, many paths, parking aisles and outlying roads. Long roads consist of many segments. Building records are oriented envelopes with inferred heights where map attributes are unavailable. Complex podiums, setbacks, interiors, and multi-level interchanges need individual work.
 
 The airport and the existing walkable districts use custom geometry and take precedence over the extract. The airport has parallel runways, scheduled traffic, terminal groups, freight stands and a custom landing circle and crew pickup. Its apron and concourses have been adjusted for clearance around the game's existing gate and taxi paths. The main shoreline, Marina, Palm, Creek and Water Canal use simplified game geometry. Three JLT lakes and 180 of The World's island outlines use simplified mapped rings. Only the dedicated play areas have scripted interactions. The shops and encounters are fictional. Driving directions use the through routes and local streets maintained by the game. Additional mapped roads can be driven freely, with nearest street names in the car. There is no turn-by-turn coverage of all new lanes. The boat guide follows one marked channel. It cannot plan a path around every obstacle if you leave it.
+
+## Expressways and desert
+
+The route control points in `src/earth/dubai/highways.json` are hand-fitted to the projected OSM roads and the game's airport, crossings and activity areas. Each entry stores x and z in local metres with an optional height above the road. The game publishes the data at [dubai-highways.json](/earth/dubai-highways.json). E11, E311, E611, E66 and E44 cover portions of those corridors. The airport feeder, junctions and desert spur are adapted for gameplay. This is not a navigation dataset. Real distances, exits, gates, traffic patterns and schedules differ.
+
+The two guided trips are outbound drives from DXB. Cruise follows a fixed driving line and disengages on an obstruction. It does not reroute through the full street network. The buggy uses four surface samples, changing traction and gravity at dune crests. A shared triangle grid supplies heights to the renderer and to the wheels near the marked loop. The trail, relief and camp are fictional.
+
+The [Nissan design release](https://global.nissannews.com/en/releases/240904-00-j), [local Patrol specifications](https://en.nissan-dubai.com/vehicles/new/allnewpatrol/specifications.html) and [Concourse A project](https://daep.gov.ae/en/our-airports/dubai-international-dxb/concourse-a/) informed the custom vehicle and terminal models. The models and handling are approximations.
+
+Run `node scripts/test-dubai-drive.mjs`, `node scripts/test-dubai-gates.mjs` and `node scripts/test-dubai-dunes.mjs` for road, boarding and terrain regressions. For menu, view, driving and gate checks, run `node scripts/test-dubai-visits.mjs gates patrol buggy e11` against a running game with GAME_URL set to the site origin. The development-only atlas test also checks guided trips against the city's collision grid.
 
 ## Rebuilding the data
 

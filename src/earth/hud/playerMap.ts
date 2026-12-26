@@ -5,6 +5,8 @@ import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
 import type { Neighbours } from "../dubai/neighbours";
 import { dubaiTimeLabel } from "../dubai/routines";
+import {BUGGY_BAY,DESERT_CAMP,DESERT_TRAIL} from "../dubai/desertPlan";
+import {DXB_A380_GATE,DXB_GATE_PLAN,DXB_GATE_HALL as H} from "../dubai/gatePlan";
 import { COURTS, STORES, DUBAI_SITES, GULF_VISITS } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 import { CITIES, ROUTE_LABEL, WorldMap, type City } from "./worldMap";
@@ -68,9 +70,14 @@ export class PlayerMap {
   }
 
   private boating = false;
+  private atGates=false;
+  private gateIndex=2;
+  private lastParked="";
   private coast?: ReturnType<typeof import("../dubai").createDubai>;
   setDubai(map?: HTMLCanvasElement, neighbours?: Neighbours, coast?: PlayerMap["coast"]) {
     this.boating = false;
+    this.atGates=false;
+    this.gateIndex=2;
     this.coast = coast;
     this.neighbours = neighbours;
     this.root.setAttribute("aria-label", map ? "Dubai navigation" : "Earth navigation");
@@ -112,6 +119,12 @@ export class PlayerMap {
 
   next(view: View) {
     if (this.gulf) {
+      if(this.atGates){this.gateIndex=(this.gateIndex+1)%5;this.since=1;return;}
+      const car=this.coast?.patrol;
+      if(car?.occupied){
+        car.route.select(car.position,1-car.route.target);
+        this.since=1;return;
+      }
       this.target = (this.target + 1) % this.gulfCount;
       this.since = 1;
       return;
@@ -245,13 +258,48 @@ export class PlayerMap {
     this.arrow(g, x(p), y(p), heading);
   }
 
+  /** Terminal floor plan follows the same gate centres and doorway as the 3D hall. */
+  private concourse(p:P2,heading:number){
+    const g=this.canvas.getContext("2d")!, k=(size-16)/(H.x1-H.x0);
+    const x=(u:number)=>8+(u-H.x0)*k,y=(z:number)=>42+(z-H.north)*k;
+    this.show(false);
+    const gate=DXB_GATE_PLAN[this.gateIndex];
+    const next=gate?{x:gate.x,z:DXB_A380_GATE.z}:{x:H.entrance,z:H.south};
+    const name=gate?gate.id==="A3"?"Gate A3 • A380":gate.id+" • "+gate.city:"Exit • Pickup";
+    this.label.textContent=name+" · "+Math.round(Math.hypot(p.x-next.x,p.z-next.z))+" m";
+    g.setTransform(2,0,0,2,0,0);g.fillStyle="#112738";g.fillRect(0,0,size,size);
+    g.fillStyle="#445765";g.fillRect(8,42,size-16,(H.south-H.north)*k);
+    g.fillStyle="#f0f1e6";g.font="600 10px system-ui";g.textAlign="center";
+    g.fillText("DXB    /    CONCOURSE  A",size*.5,21);
+    for(const [i,a] of DXB_GATE_PLAN.entries()){
+      g.fillStyle="#213d50";g.fillRect(x(a.x)-15,42,30,25);
+      g.fillStyle=i===this.gateIndex?"#ffcd76":"#e3ece9";
+      g.fillText(a.id,x(a.x),39);
+      g.fillRect(x(a.x)-5,47,10,3);
+    }
+    g.fillStyle=gate?"#c8dedf":"#ffcd76";
+    g.fillRect(x(H.entrance)-4,y(H.south)-2,8,6);g.fillText("Exit",x(H.entrance),y(H.south)+16);
+    g.setLineDash([3,3]);g.strokeStyle="#ffc469";g.lineWidth=1.6;g.beginPath();g.moveTo(x(p.x),y(p.z));
+    if(Math.abs(p.x-next.x)>6){g.lineTo(x(p.x),y(-4674));g.lineTo(x(next.x),y(-4674));}
+    g.lineTo(x(next.x),y(next.z));g.stroke();g.setLineDash([]);
+    this.arrow(g,x(p.x),y(p.z),heading);
+  }
+
   private drawDubai(view: View, p: P2, heading: number, altitude: number, car: Car, ship: P2) {
+    const indoor=view==="walking"&&p.x>=H.x0&&p.x<=H.x1&&p.z>=H.north&&p.z<=H.south;
+    if(indoor){
+      if(!this.atGates)this.gateIndex=2;
+      this.atGates=true;return this.concourse(p,heading);
+    }
+    this.atGates=false;
     const launch=this.coast?.launch;
     const boat=launch?.underway ? launch : undefined;
     if (this.boating !== !!boat) {
       this.boating = !!boat;
       if (boat) this.target = boat.nextPort;
     }
+    const rover=this.coast?.patrol?.occupied?this.coast.patrol:this.coast?.buggy?.occupied?this.coast.buggy:undefined;
+    const trip=rover?.kind==="patrol"?rover.route:undefined;
     const places = boat ? [...boat.ports] : [...gulfStops];
     const area = view === "walking" ? COURTS.findIndex(c => Math.hypot(c.x-p.x,c.z-p.z)<48) : -1;
     if (area >= 0 && this.neighbours) {
@@ -290,9 +338,24 @@ export class PlayerMap {
         places.push({name:"Emirates A380",mark:"✈",x:jet.x+15*Math.sin(a)+38*Math.cos(a),z:jet.z-15*Math.cos(a)+38*Math.sin(a)});
       }
     }
+    if(view==="walking"&&this.coast){
+      for(const r of [this.coast.patrol,this.coast.buggy])if(r){
+        places.push({name:r.name,mark:r.kind==="patrol"?"P":"B",x:r.position.x,z:r.position.z});
+        if(Math.hypot(p.x-r.position.x,p.z-r.position.z)<5&&this.lastParked!==r.name){this.target=places.length-1;this.lastParked=r.name;}
+      }
+      places.push({name:"Gate A3 • A380",mark:"A",...DXB_A380_GATE});
+    }else{this.lastParked="";}
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
     const abroad = { ...CITIES.newYork, ...beyond(p, NEW_YORK_BEARING) };
     if (!boat) places.push(abroad);
+    if(rover){
+      const camp={name:"Desert camp",mark:"C",...DESERT_CAMP};
+      places.length=0;
+      if(trip){
+        places.push({name:trip.name,mark:trip.target?"B":"M",x:trip.goal.x,z:trip.goal.z},camp);
+        this.target=0;
+      }else places.push(camp,{name:"Trailhead",mark:"T",...BUGGY_BAY});
+    }
     this.district = area;
     this.gulfCount = places.length;
     if (this.target >= places.length) this.target = 0;
@@ -302,8 +365,8 @@ export class PlayerMap {
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
     this.label.textContent = goal.name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
-    const overview = !boat && view === "flight" && (altitude > 180 || distance > 3200);
-    const span = boat ? (distance<210 ? 425 : 1600) : overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : area >= 0 ? 62 : 390;
+    const overview = !rover && !boat && view === "flight" && (altitude > 180 || distance > 3200);
+    const span = rover ? (trip?950:710) : boat ? (distance<210 ? 425 : 1600) : overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : area >= 0 ? 62 : 390;
     const k = size / span, mid = size / 2;
     const x = (at: P2) => mid + (at.x - (overview ? 0 : p.x)) * k;
     const y = (at: P2) => mid + (at.z - (overview ? 900 : p.z)) * k;
@@ -316,6 +379,7 @@ export class PlayerMap {
       if (span < 1500 && this.coast?.survey) {
         g.save();g.translate(mid-p.x*k,mid-p.z*k);g.scale(k,k);
         this.coast.survey.draw(g,p.x,p.z,span*.6);
+        this.coast.paintHighways(g,p.x,p.z,span*.6);
         g.restore();
       }
     }
@@ -329,8 +393,21 @@ export class PlayerMap {
       for (const dx of [-20,-14,-8,-2,2,8,14,20]) g.fillRect(x(c)+(dx-1)*k,y(c)+11*k,2*k,2*k);
     }
     g.save();
+    if(p.x>11900){
+      g.strokeStyle="#fff0b6";g.lineWidth=2.5;g.beginPath();
+      for(const [u,v] of DESERT_TRAIL){g.lineTo(mid+(u-p.x)*k,mid+(v-p.z)*k);}
+      g.stroke();
+    }
     g.beginPath(); g.moveTo(x(p),y(p));
-    if (boat) {
+    if(trip){
+      g.strokeStyle="#91d7ff";g.lineWidth=3;g.lineJoin="round";
+      const i=trip.locate(p,true);
+      if(i>20)g.setLineDash([3,4]);
+      const from=Math.max(0,trip.index-2);
+      for(let j=from;j<Math.min(trip.points.length,from+120);j++){
+        g.lineTo(x(trip.points[j]),y(trip.points[j]));
+      }
+    } else if (boat) {
       g.strokeStyle="#ffc878";g.lineWidth=2.1;g.lineJoin="round";
       for (const q of boat.passage(this.target)) g.lineTo(x(q),y(q));
     } else if (view === "driving" && car.route.length >= 4) {

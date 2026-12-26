@@ -1,5 +1,6 @@
 import {DoubleSide, ShaderMaterial} from "three";
 import {EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms} from "../light";
+import {DESERT_SAND_GLSL} from "./desertShade";
 const vertex=`
   ${EARTH_LIGHT_GLSL}
   attribute vec3 dStyle;
@@ -218,6 +219,7 @@ export function desertMaterial(plan:import("three").Texture){
       gl_Position.z+=projectionMatrix[3][2]*(1./1.004-1.);}`,
     fragmentShader:`
     ${EARTH_LIGHT_GLSL}
+    ${DESERT_SAND_GLSL}
     uniform sampler2D dubaiPlan;
     varying vec3 vP,vN;varying vec2 vLand;
     void main(){
@@ -228,6 +230,14 @@ export function desertMaterial(plan:import("three").Texture){
       bright=mix(bright,vec3(.70,.425,.219),dune*.80);
       bright+=wind*(.10+.30*dune);
       bright=mix(bright,vec3(.34,.33,.247),1.-smoothstep(-4.,9.,shore));
+      vec3 n=normalize(vN);
+      if(vP.x>10600.){
+        float ease=smoothstep(10600.,12200.,vP.x);
+        vec3 rippleNormal=n;
+        vec3 sand=sandAlbedo(vP.xz,n,vP.y,length(cameraPosition-vP),rippleNormal);
+        n=normalize(mix(n,rippleNormal,ease));
+        bright=mix(bright,sand,ease);
+      }
       // Baked street coverage stays visible beyond the geometry budget, including on descent.
       vec2 uv=vec2((vP.x+3000.)/16000.,(vP.z+14300.)/30000.);
       if(all(greaterThan(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)))){
@@ -235,7 +245,7 @@ export function desertMaterial(plan:import("three").Texture){
         float city=smoothstep(50.,75.,shore)*plan.a;
         bright=mix(bright,plan.rgb,city);
       }
-      vec3 col=bright*eDiffuse(normalize(vN),vP,.99);
+      vec3 col=bright*eDiffuse(n,vP,.99);
       gl_FragColor=vec4(eAerial(col,vP),1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

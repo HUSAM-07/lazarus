@@ -70,6 +70,10 @@ export class Menus {
       palm: () => h.launch("palm"),
       royal: () => h.launch("royal"),
       launch: () => h.launch("launch"),
+      buggy: () => h.launch("buggy"),
+      patrol: () => h.launch("patrol"),
+      e11: () => h.launch("e11"),
+      gates: () => h.launch("gates"),
       airliner: () => h.launch("airliner"),
       settings: () => this.openSettings("menu"),
     });

@@ -1,3 +1,4 @@
+import {createDubaiGates} from "./gates";
 import {isletFaces} from "./landmarkIslands";
 import {Group,type Mesh,type MeshStandardMaterial,type Vector3} from "three";
 import {SolidGrid} from "../city/solids";
@@ -16,6 +17,7 @@ interface CloseDetail {mesh:Mesh;range:number}
 export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids}{
   const object=new Group(),grid=new SolidGrid(),close:CloseDetail[]=[],meshes:Mesh[]=[];
   object.name="Dubai landmarks";
+  let gates:ReturnType<typeof createDubaiGates>|undefined;
   let signs:ReturnType<typeof airportSigns>,flights:DubaiFlights|undefined,material:MeshStandardMaterial|undefined,low=false;
   const solids:Solids={
     query(x,z,r,out){const n=grid.query(x,z,r,out);return flights?flights.query(x,z,r,out,n):n;},
@@ -65,16 +67,17 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
       }
       signs=airportSigns();if(signs)object.add(signs.mesh);
       flights=new DubaiFlights(material,grid);object.add(flights.group);
+      gates=createDubaiGates(ctx,grid);object.add(gates.group);
       await grid.buildSlowly(ctx.breathe);
     },
     shadowCasters:()=>meshes.filter(m=>!close.some(c=>c.mesh===m)),
     update(f){
       const ratio=(low?.59:1)*Math.min(1.4,f.height/(Math.tan(f.camera.fov*Math.PI/360)*1550));
       for(const {mesh,range} of close)mesh.visible=distance(f.camera.position,mesh)<range*ratio;
-      flights?.update(f.dt,f.focus);
+      flights?.update(f.dt,f.focus);gates?.update(f);
     },
     dispose(){
-      flights?.dispose();flights=undefined;signs?.dispose();
+      gates?.dispose();flights?.dispose();flights=undefined;signs?.dispose();
       for(const mesh of meshes)mesh.geometry.dispose();
       material?.dispose();meshes.length=close.length=0;object.clear();
     }

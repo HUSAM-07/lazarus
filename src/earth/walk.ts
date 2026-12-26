@@ -182,10 +182,10 @@ export class EarthWalk {
     this.position.copy(vehicle.position);
   }
 
-  startAt(x:number,z:number,lookX:number,lookZ:number) {
+  startAt(x:number,z:number,lookX:number,lookZ:number,y=7) {
     this.frame.add(this.suit.root);
     this.suit.root.visible = true;
-    this.position.set(x, this.ground.footing(x,z,7,this.hit), z);
+    this.position.set(x, this.ground.footing(x,z,y,this.hit), z);
     const at = this.tmp.copy(this.position);
     at.y += R;
     this.astro.firstPerson = this.astro.scripted = false;
@@ -227,7 +227,7 @@ export class EarthWalk {
       this.position.copy(vehicle.position);
       if (exit) {
         this.excursion = undefined;
-        this.startAt(exit.x,exit.z,exit.x+Math.sin(vehicle.heading),exit.z-Math.cos(vehicle.heading));
+        this.startAt(exit.x,exit.z,exit.x+Math.sin(vehicle.heading),exit.z-Math.cos(vehicle.heading),exit.y);
       }
       return;
     }

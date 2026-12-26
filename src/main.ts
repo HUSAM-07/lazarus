@@ -72,6 +72,7 @@ import { save, type Settings } from "./game/save";
 import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
+import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -731,14 +732,15 @@ function boot() {
     rangerModel.setEnvMap(high ? reflections.texture : env.texture, high ? 1 : 0.7);
   }
 
+  const gates={...DXB_GATES_SPAWN, name:"DXB  ·  Concourse A", lookX:DXB_A380_GATE.x,lookZ:DXB_A380_GATE.z};
   function launch(id: string) {
     terrainPatch.reset();
     // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
     scars.reset();
     harborDamage.restore();
     const rooftopStart = id === "rooftop";
-    const visit = GULF_VISITS.find(v => v.id === id);
-    const intercity = !!visit || id === "launch" || id === "airliner" || id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
+    const visit = id === "gates" ? gates : GULF_VISITS.find(v => v.id === id);
+    const intercity = !!visit || ["patrol","buggy","e11"].includes(id) || id === "launch" || id === "airliner" || id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
     const def = missionById(rooftopStart || intercity ? "free" : id);
     if (!def) return;
     earthSide?.leave();
@@ -806,6 +808,9 @@ function boot() {
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
+    if (id === "gates") return wakeOnPad(gates.name,"Walk to gate A3 · F to board the A380");
+    if (id === "patrol" || id === "e11") return wakeOnPad("Nissan Patrol", "WASD to drive · T for cruise assist · V for driver view");
+    if (id === "buggy") return wakeOnPad("Dune buggy","Follow the flags · V for driver view · R to recover");
     if (visit) return wakeOnPad(visit.name,"WASD to walk · F to interact · U for nearby stops");
     if (id === "launch") return wakeOnPad("Dubai Marina","W to cast off · A / D to steer · G to moor");
     if (id === "airliner") return wakeOnPad("Emirates A380","T for assisted takeoff · W for manual throttle");
@@ -827,8 +832,8 @@ function boot() {
   let homeward = 0;
   function wakeOnPad(title: string, code: string, rooftopStart = false) {
     const court = currentId === "burj" ? COURTS[0] : currentId === "marina" ? COURTS[1] : undefined;
-    const visit = GULF_VISITS.find(v => v.id === currentId);
-    const ride = currentId === "launch" || currentId === "airliner" ? currentId : undefined;
+    const visit = currentId === "gates" ? gates : GULF_VISITS.find(v => v.id === currentId);
+    const ride = currentId === "patrol" || currentId === "buggy" || currentId === "e11" || currentId === "launch" || currentId === "airliner" ? currentId : undefined;
     const turn = (homeward = ++wakes), dubai = currentId === "dubai" || !!court || !!visit || !!ride;
     mode = "paused";
     hud.show(false);

@@ -65,7 +65,7 @@ export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string){
  * What cars and people put on the ground: the dark right under them, and the shadow of a car's body and cabin, or of
  * a standing person, worked out for each pixel. Instances are flat unit squares scaled to the footprint (x: length).
  */
-export function footprints(){
+export function footprints(onDeck=false){
   return new ShaderMaterial({...blend,uniforms:{...earthUniforms},vertexShader:`
     ${HEAD}
     varying vec3 wp;varying vec2 q;flat varying vec4 body;
@@ -75,7 +75,7 @@ export function footprints(){
       float r=.5*length(vec2(l,d))+.1,far=tall*${REACH.toFixed(5)};
       vec2 p=AWAY*mix(-r,r+far,uv.x)+ASIDE*mix(-r,r,uv.y);
       q=vec2(dot(p,along/l),dot(p,side/d));body=vec4(l,d,atan(along.y,along.x),tall);
-      wp=vec3(c.x+p.x,${LIFT.toFixed(3)}+.004,c.z+p.y);gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);
+      wp=vec3(c.x+p.x,${onDeck?"c.y + q.x * instanceMatrix[0].y / l + q.y * instanceMatrix[2].y / d":LIFT.toFixed(3)}+.004,c.z+p.y);gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);
     }`,fragmentShader:`
     ${HEAD}
     varying vec3 wp;varying vec2 q;flat varying vec4 body;

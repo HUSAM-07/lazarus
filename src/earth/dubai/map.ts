@@ -1,3 +1,4 @@
+import {paintHighways} from "./corridors";
 import {lakes} from "./lakes";
 import {connector,type Survey} from "./atlas";
 import {forRoads} from "./city";
@@ -28,5 +29,6 @@ export function paintDubai(ctx:CanvasRenderingContext2D,survey?:Survey){
   ctx.lineCap="butt";forRoads(r=>{if(survey&&!connector(r))return;ctx.strokeStyle=r.express?"#cca977":"#909182";ctx.lineWidth=r.express?29:10;ctx.beginPath();ctx.moveTo(r.ax,r.az);ctx.lineTo(r.bx,r.bz);ctx.stroke();});
   ctx.fillStyle="#74766b";ctx.fillRect(400,-6080,3800,1780);
   ctx.fillStyle="#b9b6a6";ctx.fillRect(670,-5234,3170,48);ctx.fillRect(510,-5526,3580,62);
+  paintHighways(ctx);
   ctx.restore();
 }

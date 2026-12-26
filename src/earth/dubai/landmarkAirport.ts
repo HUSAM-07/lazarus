@@ -4,6 +4,8 @@ import {solid} from "./landmarkBuildings";
 import {Batch,asphalt,bright,ellipse,glass,pool,rectangle,silver,skin,type P2,type Tint} from "./landmarkKit";
 import type {Point} from "./landmarkIslands";
 import {AIRLINER_BOARDING,AIRLINER_RUNWAY} from "./airportRunways";
+import {airportAccess} from "./airportAccess";
+import {DXB_GATE_HALL} from "./gatePlan";
 
 export const DXB={runwayZ:-5210,taxiZ:-5050,padX:2300,padZ:-4590,padY:6.16,runwayY:6.15};
 const runway=skin(0x44484b,4),apron=skin(0xadaca4,4),yellow=skin(0xd3ab42),white=skin(0xe4e3d9),ink=skin(0x364749);
@@ -24,14 +26,17 @@ function stamp(b:Batch,text:string,p:Point,right:Point,up:Point,unit:number,t:Ti
     }
   }
 }
-function terminal(b:Batch,near:Batch,grid:SolidGrid,x0:number,x1:number,z:number,r:number){
+function terminal(b:Batch,near:Batch,grid:SolidGrid,x0:number,x1:number,z:number,r:number,walkable=false){
   const len=x1-x0,mid=(x0+x1)*.5,base=6.19,eave=base+14,n=24,rz=r+2,ry=25;
   const nBands=Math.ceil(len/13),cool=skin(0x3d6a7d,1),glaze=skin(0x557c8b,1),aluminium=skin(0xadbcc3,2);
   const led=skin(0xf4c986,6),navy=skin(0x243943),cap=skin(0x687b82,2);
   const radius=(x:number)=>rz*(.76+.24*Math.min(1,Math.min(x-x0,x1-x)/38)**.7);
   const roof=(x:number,a:number,d=0):Point=>[x,eave+(ry+d)*Math.sin(a),z+(radius(x)+d)*Math.cos(a)];
-  for(let j=0;j<nBands;j++){
-    const a=x0+j*len/nBands,c=x0+(j+1)*len/nBands;
+  const seams=Array.from({length:nBands+1},(_,j)=>x0+j*len/nBands);
+  if(walkable)seams.push(DXB_GATE_HALL.x0,DXB_GATE_HALL.x1);
+  seams.sort((a,b)=>a-b);
+  for(let j=0;j<seams.length-1;j++){
+    const a=seams[j],c=seams[j+1],inside=walkable&&a>=DXB_GATE_HALL.x0&&c<=DXB_GATE_HALL.x1;
     for(let i=0;i<n;i++){
       const t=i*Math.PI/n,u=(i+1)*Math.PI/n,normal:Point=[0,Math.sin((u+t)/2),Math.cos((u+t)/2)];
       const skylight=(i>=10&&i<=13||i===4||i===19)&&j>2&&j<nBands-3&&j%9!==0;
@@ -40,6 +45,7 @@ function terminal(b:Batch,near:Batch,grid:SolidGrid,x0:number,x1:number,z:number
         near.face([roof(a,t,.16),roof(a+.49,t,.16),roof(a+.49,u,.16),roof(a,u,.16)],skylight?cap:white,normal);
       }
     }
+    if(inside)continue;
     for(const side of [-1,1]){
       const facade=(x:number,y:number,offset=0):Point=>[x,y,z+side*(radius(x)-1+offset)];
       b.face([facade(a,base),facade(c,base),facade(c,eave),facade(a,eave)],j%3===0?cool:glaze,[0,0,side]);
@@ -65,7 +71,13 @@ function terminal(b:Batch,near:Batch,grid:SolidGrid,x0:number,x1:number,z:number
   for(let i=0;i<8;i++){
     const a=i/8*Math.PI/2,c=(i+1)/8*Math.PI/2;
     const y0=i===0?base:eave+Math.sin(a)*ry,y1=eave+Math.sin(c)*ry,w=Math.cos(a)*rz*2;
-    solid(grid,mid,z,len-64,w,y0,y1);
+    if(i===0&&walkable){
+      const west=DXB_GATE_HALL.x0,east=DXB_GATE_HALL.x1;
+      solid(grid,(x0+32+west)/2,z,west-x0-32,w,y0,y1);
+      solid(grid,(x1-32+east)/2,z,x1-32-east,w,y0,y1);
+      // The occupied lower level is hollow. A thin roof deck preserves rooftop collision.
+      solid(grid,(west+east)/2,z,east-west,w,y1-.25,y1);
+    }else solid(grid,mid,z,len-64,w,y0,y1);
     solid(grid,x0+16,z,32,w*.84,y0,y1);solid(grid,x1-16,z,32,w*.84,y0,y1);
   }
 }
@@ -152,6 +164,7 @@ export function airfield(b:Batch,near:Batch,grid:SolidGrid){
   const north=AIRLINER_RUNWAY;
   b.top(rectangle(2300,-5052,3780,1150),6.04,skin(0xb09a7f,4));
   airportCampus(b,near,grid);
+  airportAccess(b,grid);
   stripRunway(b,grid,530,4070,z,"12R","30L");
   stripRunway(b,grid,north.x0,north.x1,north.z,"12L","30R");
   const crossTaxi=-5349;
@@ -255,14 +268,14 @@ export function airfield(b:Batch,near:Batch,grid:SolidGrid){
       near.box(x,zz,1.45,2.3,6.75,7.57,paint);
     }
   }
-  terminal(b,near,grid,2440,3244,-4682,47);
+  terminal(b,near,grid,2440,3244,-4682,47,true);
   terminal(b,near,grid,3310,3700,-4684,40);
   b.box(3277,-4680,66,14,11.3,18,glass,0,silver);solid(grid,3277,-4680,66,14,11.3,18);
   stamp(near,"DUBAI",[2771,13.2,-4729.13],[-1,0,0],[0,1,0],1.06,white);
   for(const [index,gate] of STANDS.entries()){
     const x=gate.x-4700,z0=-4730,stop=-4760;
     passengerBridge(b,near,grid,[x-19,15.75,z0+1],[x-4.7,11.65,stop-7]);
-    if(gate.kind==="wide")passengerBridge(b,near,grid,[x-30,18.9,z0+1],[x-8.1,13.3,stop-19.8]);
+    if(gate.kind==="wide"||index===2)passengerBridge(b,near,grid,[x-30,18.9,z0+1],[x-8.1,13.3,stop-19.8]);
     const half=gate.kind==="wide"?29:22,tip=z0-114;
     near.strip([x,stop+1],[x,-4935],.28,6.175,yellow);
     near.strip([x-2.9,stop-3],[x+2.9,stop-3],.27,6.18,yellow);
