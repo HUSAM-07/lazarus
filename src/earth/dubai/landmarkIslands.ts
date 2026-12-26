@@ -1,8 +1,22 @@
+import {ShapeUtils,Vector2} from "three";
+import islets from "./islets.json";
+export {islets};
 // Each ribbon carries its own cross-section. The same triangles are used for visual sand and footing.
 export type Point = [number,number,number];
 export interface Strand { x:number; z:number; half:number }
 export interface IslandStrip { path:Strand[]; kind:"trunk"|"frond"|"crescent"|"hotel"; top:number; }
 export const islandStrips:IslandStrip[]=[];
+export const DUBAI_PALM_ATLANTIS={x:-3384,z:4700};
+export const ROYAL_THETA=-.96;
+
+/** Plan position and outward normal along the Palm breakwater. */
+export function crescentPoint(theta:number,offset=0) {
+  const x=-2190-1195*Math.cos(theta),z=4700+944*Math.sin(theta);
+  const dx=1195*Math.sin(theta),dz=944*Math.cos(theta),length=Math.hypot(dx,dz);
+  const nx=-dz/length,nz=dx/length;
+  return {x:x+nx*offset,z:z+nz*offset,nx,nz,angle:-Math.atan2(dz,dx)};
+}
+export const DUBAI_ROYAL=crescentPoint(ROYAL_THETA);
 const trunk:Strand[]=[];
 for(let i=0;i<=18;i++){
   const t=i/18;
@@ -24,7 +38,8 @@ for(const [a,b] of [[-1.72,-.63],[-.57,.57],[.63,1.72]]){
   const path:Strand[]=[];
   for(let i=0;i<=28;i++){
     const t=i/28,theta=a+(b-a)*t;
-    path.push({x:-2190-1195*Math.cos(theta),z:4700+944*Math.sin(theta),half:39+7*Math.sin(t*Math.PI)});
+    const p=crescentPoint(theta);
+    path.push({x:p.x,z:p.z,half:39+7*Math.sin(t*Math.PI)});
   }
   islandStrips.push({path,kind:"crescent",top:4.7});
 }
@@ -55,8 +70,27 @@ for(const {path,top} of islandStrips)for(let i=1;i<path.length;i++){
   const a=row(i-1),b=row(i);
   for(let j=0;j<3;j++){add(a[j],b[j],b[j+1]);add(a[j],b[j+1],a[j+1]);}
 }
+// Triangulate each surveyed island once, sharing the exact sandbank
+// geometry among the depth test, swimmer, boat and visible shore.
+export const isletFaces:{a:Point;b:Point;c:Point;bank:boolean}[]=[];
+for(const ring of islets){
+  const contour=ring.map(([x,z])=>new Vector2(x,z));
+  const centre=contour.reduce((p,q)=>p.add(q),new Vector2()).divideScalar(contour.length);
+  const top=contour.map(p=>[p.x,2.4,p.y] as Point);
+  const beach=contour.map(p=>{
+    const q=p.clone().sub(centre).normalize().multiplyScalar(5).add(p);
+    return [q.x,-2,q.y] as Point;
+  });
+  const face=(a:Point,b:Point,c:Point,bank:boolean)=>{
+    add(a,b,c);isletFaces.push({a,b,c,bank});
+  };
+  for(const [a,b,c] of ShapeUtils.triangulateShape(contour,[]))face(top[a],top[b],top[c],false);
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    face(top[j],top[i],beach[j],true);face(top[i],beach[i],beach[j],true);
+  }
+}
 export function dubaiIslandHeight(x:number,z:number):number{
-  if(x< -3460||x> -1330||z<2650||z>5720)return -Infinity;
+  if(x< -7800||x> -1330||z< -300||z>5720)return -Infinity;
   const list=cells.get(key(x,z));if(!list)return -Infinity;
   let h=-Infinity;
   for(const t of list){

@@ -5,11 +5,11 @@ import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
 import type { Neighbours } from "../dubai/neighbours";
 import { dubaiTimeLabel } from "../dubai/routines";
-import { COURTS, STORES, DUBAI_SITES } from "../dubai/sites";
+import { COURTS, STORES, DUBAI_SITES, GULF_VISITS } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 import { CITIES, ROUTE_LABEL, WorldMap, type City } from "./worldMap";
 
-const gulfStops = [...DUBAI_SITES, ...COURTS];
+const gulfStops = [...DUBAI_SITES, ...COURTS, ...GULF_VISITS];
 const size = 176;
 const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
 const letters = ["C", "P", "L", "F"];
@@ -67,7 +67,11 @@ export class PlayerMap {
     return gulfStops[this.target] ?? this.shipPin;
   }
 
-  setDubai(map?: HTMLCanvasElement, neighbours?: Neighbours) {
+  private boating = false;
+  private coast?: ReturnType<typeof import("../dubai").createDubai>;
+  setDubai(map?: HTMLCanvasElement, neighbours?: Neighbours, coast?: PlayerMap["coast"]) {
+    this.boating = false;
+    this.coast = coast;
     this.neighbours = neighbours;
     this.root.setAttribute("aria-label", map ? "Dubai navigation" : "Earth navigation");
     this.canvas.removeAttribute("aria-label");
@@ -137,9 +141,15 @@ export class PlayerMap {
     this.residents = residents;
     if (this.gulf && view !== this.lastView) {
       // On the first frame of ramp descent it is the ship that owns the exit position.
-      if (view === "walking" && this.lastView === "flight" && !car.suspended && Math.hypot(ship.x-car.position.x,ship.z-car.position.z)<160)
+      if (view === "walking" && this.lastView === "flight" && Math.hypot(p.x-ship.x,p.z-ship.z)<140 && !car.suspended && Math.hypot(ship.x-car.position.x,ship.z-car.position.z)<160)
         this.target = gulfStops.length;
-      else if (this.target >= gulfStops.length) this.target = 0;
+      else if (view === "walking" && this.lastView === "flight") {
+        let closest=120;
+        for (let i=0;i<gulfStops.length;i++) {
+          const d=Math.hypot(p.x-gulfStops[i].x,p.z-gulfStops[i].z);
+          if(d<closest){closest=d;this.target=i;}
+        }
+      } else if (this.target >= gulfStops.length) this.target = 0;
       this.since = 1;
       this.lastView = view;
     }
@@ -236,7 +246,13 @@ export class PlayerMap {
   }
 
   private drawDubai(view: View, p: P2, heading: number, altitude: number, car: Car, ship: P2) {
-    const places = [...gulfStops];
+    const launch=this.coast?.launch;
+    const boat=launch?.underway ? launch : undefined;
+    if (this.boating !== !!boat) {
+      this.boating = !!boat;
+      if (boat) this.target = boat.nextPort;
+    }
+    const places = boat ? [...boat.ports] : [...gulfStops];
     const area = view === "walking" ? COURTS.findIndex(c => Math.hypot(c.x-p.x,c.z-p.z)<48) : -1;
     if (area >= 0 && this.neighbours) {
       const start = places.length;
@@ -259,16 +275,24 @@ export class PlayerMap {
     // Outside a court the first non-landmark pin is always the airport car.
     if (area < 0 && this.district >= 0 && this.target >= gulfStops.length)
       this.target = view === "driving" ? 0 : DUBAI_SITES.length + this.district;
-    if (view !== "driving") {
+    if (!boat && view !== "driving") {
       for (const v of car.fleetCars) {
         if (v.suspended || v.damage >= 1) continue;
         if (area >= 0 && Math.floor((v.id-1)/2) !== area && Math.hypot(v.x-COURTS[area].x,v.z-COURTS[area].z)>55) continue;
         places.push({name:v.id ? v.name : "Airport GT", mark:"G", x:v.x, z:v.z});
       }
     }
+    if (view === "walking" && this.coast) {
+      const boat = this.coast.launch?.position, jet = this.coast.airliner?.position;
+      if (boat) places.push({name:"Mina 07", mark:"⚓", x:boat.x,z:boat.z});
+      if (jet && this.coast.airliner) {
+        const a=this.coast.airliner.heading;
+        places.push({name:"Emirates A380",mark:"✈",x:jet.x+15*Math.sin(a)+38*Math.cos(a),z:jet.z-15*Math.cos(a)+38*Math.sin(a)});
+      }
+    }
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
     const abroad = { ...CITIES.newYork, ...beyond(p, NEW_YORK_BEARING) };
-    places.push(abroad);
+    if (!boat) places.push(abroad);
     this.district = area;
     this.gulfCount = places.length;
     if (this.target >= places.length) this.target = 0;
@@ -278,16 +302,23 @@ export class PlayerMap {
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
     this.label.textContent = goal.name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
-    const overview = view === "flight" && (altitude > 180 || distance > 3200);
-    const span = overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : area >= 0 ? 62 : 390;
+    const overview = !boat && view === "flight" && (altitude > 180 || distance > 3200);
+    const span = boat ? (distance<210 ? 425 : 1600) : overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : area >= 0 ? 62 : 390;
     const k = size / span, mid = size / 2;
     const x = (at: P2) => mid + (at.x - (overview ? 0 : p.x)) * k;
     const y = (at: P2) => mid + (at.z - (overview ? 900 : p.z)) * k;
     g.setTransform(2, 0, 0, 2, 0, 0);
     g.fillStyle = "#16323e";
     g.fillRect(0, 0, size, size);
-    const edge = { x: -10000, z: -10000 };
-    if (area < 0) g.drawImage(this.gulf!, x(edge), y(edge), 20000*k, 20000*k);
+    const edge = { x: -16000, z: -16000 };
+    if (area < 0) {
+      g.drawImage(this.gulf!, x(edge), y(edge), 32000*k, 32000*k);
+      if (span < 1500 && this.coast?.survey) {
+        g.save();g.translate(mid-p.x*k,mid-p.z*k);g.scale(k,k);
+        this.coast.survey.draw(g,p.x,p.z,span*.6);
+        g.restore();
+      }
+    }
     else {
       const c = COURTS[area];
       g.fillStyle="#665747"; g.fillRect(x(c)-24*k,y(c)-12*k,48*k,26*k);
@@ -299,7 +330,10 @@ export class PlayerMap {
     }
     g.save();
     g.beginPath(); g.moveTo(x(p),y(p));
-    if (view === "driving" && car.route.length >= 4) {
+    if (boat) {
+      g.strokeStyle="#ffc878";g.lineWidth=2.1;g.lineJoin="round";
+      for (const q of boat.passage(this.target)) g.lineTo(x(q),y(q));
+    } else if (view === "driving" && car.route.length >= 4) {
       g.strokeStyle = "#91d7ff"; g.lineWidth = 2.8; g.lineJoin = "round";
       for (let i=2; i<car.route.length; i+=2)
         g.lineTo(mid+(car.route[i]-p.x)*k,mid+(car.route[i+1]-p.z)*k);

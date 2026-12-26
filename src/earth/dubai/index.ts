@@ -1,4 +1,9 @@
-import {Group,Mesh,type Material,type Object3D} from "three";
+import {createVenues} from "./venues";
+import {Motors} from "./motors";
+import {Launch} from "./launch";
+import {Airliner} from "./airliner";
+import {loadAtlas,Survey} from "./atlas";
+import {CanvasTexture,Group,Mesh,type Material,type Object3D} from "three";
 import type {EarthCtx,EarthFrame,EarthModule,SolidBox,Solids} from "../types";
 import {buildDistrict,CitySolids} from "./city";
 import {groundMesh,gulf} from "./gulf";
@@ -14,10 +19,12 @@ export {paintDubai} from "./map";
 export {DubaiNavigation} from "./navigation";
 export {DUBAI_SHADOWS} from "./shadows";
 
-export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours}{
+export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
-  const neighbours=new Neighbours();
+  const neighbours=new Neighbours(),motors=new Motors();
+  let launch:Launch|undefined,airliner:Airliner|undefined,venues:ReturnType<typeof createVenues>|undefined;
+  let survey:Survey|undefined,plan:CanvasTexture|undefined;
   let arcade:ReturnType<typeof arcades>|undefined;
   let stores:ReturnType<typeof retail>|undefined;
   let level:((x:number,z:number)=>number)|undefined,planting:Planting|undefined;
@@ -26,12 +33,23 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
   let water:ReturnType<typeof gulf>|undefined,streets:ReturnType<typeof streetLife>|undefined;
   const solids:Solids={query(x,z,r,out){const n=buildings.query(x,z,r,out),m=streets?.query(x,z,r,cars)??0;for(let i=0;i<m;i++)out[n+i]=cars[i];return n+m;}};
   return {
-    name:"Dubai",object,solids,neighbours,
+    name:"Dubai",object,solids,neighbours,motors,
+    get launch(){return launch;},get airliner(){return airliner;},get survey(){return survey;},get venues(){return venues;},
     terrainAt,
     heightAt(x,z){return Math.max(terrainAt(x,z),level?.(x,z)??-Infinity);},
     async init(ctx:EarthCtx){
-      const terrain=await groundMesh(ctx,desertMaterial());object.add(terrain.mesh);terrainUpdate=terrain.update;await ctx.breathe();
-      const district=await buildDistrict(ctx,cityMaterial(),buildings);object.add(district.group);casters.push(...district.casters);districtUpdate=district.update;level=(x,z)=>district.streets.level(x,z);districtUpdate(ctx.camera.position);await ctx.breathe();
+      const data=loadAtlas();
+      const canvas=document.createElement("canvas");
+      const scale=ctx.quality==="low"?.064:.128;
+      canvas.width=16000*scale;canvas.height=30000*scale;
+      plan=new CanvasTexture(canvas);plan.flipY=false;
+      const terrain=await groundMesh(ctx,desertMaterial(plan));object.add(terrain.mesh);terrainUpdate=terrain.update;await ctx.breathe();
+      const packed=await data;
+      if(packed)survey=new Survey(packed);
+      const district=await buildDistrict(ctx,cityMaterial(),buildings,survey);object.add(district.group);casters.push(...district.casters);districtUpdate=district.update;level=(x,z)=>district.streets.level(x,z);await ctx.breathe();
+      if(survey){await survey.paint(canvas,ctx);plan.needsUpdate=true;await ctx.breathe();}
+      venues=createVenues(ctx,buildings);object.add(venues.group);casters.push(...venues.casters);
+      airliner=new Airliner(ctx);launch=new Launch(ctx);object.add(airliner.group,launch.group);await ctx.breathe();
       water=gulf(ctx,district.reflection);object.add(water.sea);await ctx.breathe();
       stores=retail(district.addresses,ctx.quality==="low");object.add(stores.group);
       arcade=arcades(object,buildings,ctx.quality==="low");casters.push(...arcade.casters);await ctx.breathe();
@@ -39,8 +57,9 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
       planting=new Planting(ctx.renderer,propsMat(),buildings,ctx.quality==="low");object.add(planting.group);await ctx.breathe();await planting.plant(district.streets.blocks,ctx.breathe);
     },
     shadowCasters:()=>casters,
-    update(f:EarthFrame){if(!object.visible)return;terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);water?.update(f);},
+    update(f:EarthFrame){if(!object.visible)return;venues?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);water?.update(f);},
     dispose(){
+      motors.stop();venues?.dispose();launch?.dispose();airliner?.dispose();survey?.dispose();plan?.dispose();
       water?.dispose();streets?.dispose();planting?.dispose();stores?.dispose();arcade?.dispose();
       const mats=new Set<Material>();
       object.traverse(n=>{if(n instanceof Mesh){n.geometry.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material])mats.add(m);}});

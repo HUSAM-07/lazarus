@@ -11,14 +11,21 @@ function axis(lo:number,hi:number,step:number,far:number){
   a.unshift(-far);a.push(far);return a;
 }
 export async function groundMesh(ctx:EarthCtx,mat:Material){
-  const xs=axis(-1940,5200,43,128000).filter(x=>x<5200||x>22000);
+  const xs=axis(-1940,5200,32,128000).filter(x=>x<5200||x>22000);
   for(let x=5210;x<=22100;x+=112)xs.push(x);xs.sort((a,b)=>a-b);
-  const zs=axis(-11300,11300,51,128000),pos=new Float32Array(xs.length*zs.length*3),land=new Float32Array(xs.length*zs.length*2),ix=[];
+  // Only tighten grid spacing through the lake basins. Do not let an
+  // adaptive seam cross the quay, even while airborne.
+  const zs=axis(-12700,15500,34,128000);
+  for(let x=-18;x<207;x+=3)if(!xs.includes(x))xs.push(x);
+  xs.sort((a,b)=>a-b);
+  for(let z=6360;z<7510;z+=3)if((z<6670||z>7060)&&!zs.includes(z))zs.push(z);
+  zs.sort((a,b)=>a-b);
+  const pos=new Float32Array(xs.length*zs.length*3),land=new Float32Array(xs.length*zs.length*2),ix=[];
   for(let j=0;j<zs.length;j++){
     const z=zs[j];for(let i=0;i<xs.length;i++){
       const x=xs[i],n=j*xs.length+i,y=mainlandHeight(x,z);
       pos[n*3]=x;pos[n*3+1]=y;pos[n*3+2]=z;
-      land[n*2]=shoreDistance(x,z);land[n*2+1]=clamp(Math.max((x-3350)/3500,(Math.abs(z)-10500)/5300));
+      land[n*2]=shoreDistance(x,z);land[n*2+1]=clamp(Math.max((x-12500)/3500,(Math.abs(z)-15300)/5300));
       if(i&&j){const p=n-xs.length;ix.push(p-1,n-1,p,p,n-1,n);}
     }
     if(j%14===0)await ctx.breathe();
@@ -35,7 +42,10 @@ export async function groundMesh(ctx:EarthCtx,mat:Material){
       const endX=Math.min(nx-1,i+tileSize),endZ=Math.min(nz-1,j+tileSize);
       const dx=Math.max(0,xs[i]-p.x,p.x-xs[endX]),dz=Math.max(0,zs[j]-p.z,p.z-zs[endZ]);
       const d=dx*dx+dz*dz+(p.y*.52)**2;
-      const step=d<(ctx.quality==="low"?850:1250)**2?1:d<4200**2?2:4;
+      const shore=(xs[i]<-1300&&xs[endX]>-1860)||(zs[j]<1350&&zs[endZ]>-8200&&xs[i]<5200)
+        ||(zs[j]<8500&&zs[endZ]>5600&&xs[i]<-335);
+      const lake=zs[j]<7550&&zs[endZ]>6300&&xs[i]<250&&xs[endX]>-60;
+      const step=lake||shore&&d<6700**2?1:d<(ctx.quality==="low"?850:1250)**2?1:d<4200**2?2:4;
       for(let z=j;z<endZ;z+=step)for(let x=i;x<endX;x+=step){
         const x1=Math.min(x+step,endX),z1=Math.min(z+step,endZ);
         const a=z*nx+x,b=z1*nx+x,c=z1*nx+x1,e=z*nx+x1;
@@ -103,7 +113,7 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
     if(p.y<.15||p.y>1850||shoreDistance(p.x,p.z)>1150||Math.abs(p.z)>14500){enabled.value=0;return;}
     if(!landmarksLoaded){
       const source=ctx.scene.getObjectByName("Dubai landmarks");
-      if(source?.children.length){for(const child of source.children){if(["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort"].includes(child.name)){const clone=child.clone(false);clone.visible=true;mirror.add(clone);}}landmarksLoaded=true;}
+      if(source?.children.length){for(const child of source.children){if(["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort","Atlantis The Royal","Jumeirah Lakes Towers","Marina yacht berths"].includes(child.name)){const clone=child.clone(false);clone.visible=true;mirror.add(clone);}}landmarksLoaded=true;}
     }
     const t=f.time;if(t>=last&&t-last<(low?.24:.13))return;
     f.camera.getWorldDirection(forward);

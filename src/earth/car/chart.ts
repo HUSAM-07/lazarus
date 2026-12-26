@@ -47,7 +47,7 @@ export class Chart {
     g.rotate(-a);
     g.scale(k, k);
     g.translate(-p.x, -p.z);
-    if (p.dubai) g.drawImage(p.dubai, -10000, -10000, 20000, 20000);
+    if (p.dubai) g.drawImage(p.dubai, -16000, -16000, 32000, 32000);
     else g.drawImage(this.tile, this.cx - SPAN / 2, this.cz - SPAN / 2, SPAN, SPAN);
     if (p.route.length > 3) {
       g.lineJoin = g.lineCap = "round";

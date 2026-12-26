@@ -1,5 +1,6 @@
 import type {Surface} from "./geometry";
 import type {Road} from "./city";
+import {canalEdge} from "./layout";
 import {COURTS} from "./sites";
 import {BLOCK,ROW,protectedSite,roadHalf,rowHalf,streetX,streetZ} from "./layout";
 
@@ -109,7 +110,7 @@ export class Streets {
       const round=[0,1].some(u=>[0,1].some(v=>Math.hypot(x0+BLOCK*u,z0+ROW*v)<RING+70));
       if(!sides.every(Boolean)&&!round)continue;
       let clear=true;
-      for(let u=0;u<=4&&clear;u++)for(let v=0;v<=4;v++)if(protectedSite(x0+BLOCK*u/4,z0+ROW*v/4)&&Math.hypot(x0+BLOCK*u/4,z0+ROW*v/4)>330)clear=false;
+      for(let u=0;u<=4&&clear;u++)for(let v=0;v<=4;v++)if(canalEdge(x0+BLOCK*u/4,z0+ROW*v/4)<68||protectedSite(x0+BLOCK*u/4,z0+ROW*v/4)&&Math.hypot(x0+BLOCK*u/4,z0+ROW*v/4)>330)clear=false;
       if(!clear)continue;
       this.slabs.add(k);
       const box={x0:Math.min(streetX(i,z0),streetX(i,z0+ROW)),x1:Math.max(streetX(i+1,z0),streetX(i+1,z0+ROW)),z0,z1:z0+ROW};

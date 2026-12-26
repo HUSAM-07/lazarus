@@ -42,6 +42,7 @@ export class EarthWorld {
   private gulf: EarthModule[] = [];
   private preparingGulf?: Promise<void>;
   private gulfHeight?: HeightField;
+  dubaiDistrict?: ReturnType<typeof import("./dubai").createDubai>;
   dubaiMap?: HTMLCanvasElement;
   neighbours?: import("./dubai/neighbours").Neighbours;
   dubaiRoads?: DubaiNavigation;
@@ -158,13 +159,14 @@ export class EarthWorld {
       }
       await this.light.bakeRegion(ctx, modules.flatMap((m) => m.shadowCasters?.() ?? []), DUBAI_SHADOWS);
       const chart = document.createElement("canvas");
-      chart.width = chart.height = 1536;
+      chart.width = chart.height = 2048;
       const pen = chart.getContext("2d")!;
-      pen.setTransform(1536/20000, 0, 0, 1536/20000, 768, 768);
-      paintDubai(pen);
+      pen.setTransform(2048/32000, 0, 0, 2048/32000, 1024, 1024);
+      paintDubai(pen,district.survey);
       await ctx.breathe();
       this.neighbours = district.neighbours;
-      this.dubaiRoads = new DubaiNavigation();
+      this.dubaiDistrict = district;
+      this.dubaiRoads = new DubaiNavigation(district.survey);
       this.dubaiMap = chart;
     } catch (error) {
       for (const part of modules) part.dispose();

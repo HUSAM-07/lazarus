@@ -1,4 +1,5 @@
 import type { P2 } from "../layout";
+import { connector, type Survey } from "./atlas";
 import { forRoads } from "./city";
 import { COURTS, DXB_CAR } from "./sites";
 
@@ -17,7 +18,7 @@ export class DubaiNavigation {
   private goalX = Infinity;
   private goalZ = Infinity;
 
-  constructor() {
+  constructor(readonly survey?: Survey) {
     const index = new Map<number,Junction>();
     const node = (x: number, z: number) => {
       const key = Math.round(x*10)*1000000 + Math.round(z*10);
@@ -36,7 +37,7 @@ export class DubaiNavigation {
       b.edges.push({node:a,length});
       this.segments.push({a,b,length});
     };
-    forRoads(r => join(node(r.ax,r.az),node(r.bx,r.bz)));
+    forRoads(r => {if(!survey||connector(r))join(node(r.ax,r.az),node(r.bx,r.bz));});
     join(node(DXB_CAR.x,DXB_CAR.z),node(2355,-4301));
     join(node(-1362,4700),node(-2480,4700));
     join(node(-2480,4700),node(-2990,4700));

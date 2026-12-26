@@ -74,7 +74,10 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
-  walkStart?: {x:number; z:number};
+  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number};
+  startExcursion?: "airliner" | "launch";
+  private instruments = document.createElement("div");
+  private credit = document.createElement("span");
   readonly connection: IntercityFlight;
   readonly tele: AirTelemetry;
   /** Out of the ship: on foot, or at the wheel. */
@@ -155,6 +158,11 @@ export class EarthSession {
       belly.gear = belly.gearTarget = 0;
       this.fx.reset();
     }, host.toast);
+    this.instruments.className = "gulf-instruments";
+    this.credit.className = "gulf-credit";
+    this.credit.textContent = "© OpenStreetMap contributors · ODbL";
+    this.instruments.hidden = this.credit.hidden = true;
+    host.hudRoot.append(this.instruments,this.credit);
     this.map = new PlayerMap(host.hudRoot);
     this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
     this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
@@ -377,6 +385,7 @@ export class EarthSession {
     rtUniforms.rtSunDir.value.copy(EARTH.sun);
     chase.flatGround = (q) => this.world.ground.at(q.x, q.z, q.y, this.hit).y;
     chase.follow = 0.75;
+    this.credit.hidden = !this.world.inDubai;
     hudRoot.classList.add("on-earth");
     hudRoot.classList.remove("away");
     this.hud.show(true);
@@ -401,7 +410,8 @@ export class EarthSession {
     this.explosions.clear();
     this.world.setDubai(dubai);
     const chart = dubai ? this.world.dubaiMap : undefined;
-    this.map.setDubai(chart, dubai ? this.world.neighbours : undefined);
+    this.credit.hidden = !dubai;
+    this.map.setDubai(chart, dubai ? this.world.neighbours : undefined, dubai ? this.world.dubaiDistrict : undefined);
     this.car.setDubai(chart, dubai ? this.world.dubaiRoads : undefined);
     this.air.setField(dubai ? DXB : undefined);
     this.hudExtra.dubai = dubai;
@@ -449,6 +459,13 @@ export class EarthSession {
 
   /** Give everything back to space. */
   leave(ascent = false) {
+    this.world.dubaiDistrict?.motors.stop();
+    this.startExcursion = undefined;
+    this.instruments.hidden = this.credit.hidden = true;
+    if (!ascent && this.world.inDubai) {
+      this.world.dubaiDistrict?.launch?.reset();
+      this.world.dubaiDistrict?.airliner?.reset();
+    }
     this.walkStart = undefined;
     this.startInTransport = false;
     this.connection.reset();
@@ -548,6 +565,8 @@ export class EarthSession {
       this.walk.position.y += ride;
     }
     if (!dubai) this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
+    const district = dubai ? this.world.dubaiDistrict : undefined;
+    const wasRiding = !!this.walk.excursion;
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
       const regulars = this.world.street.people?.regulars;
@@ -565,11 +584,17 @@ export class EarthSession {
     else if (live && this.cargo.flightReady) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
+      if (this.startExcursion && district && tele.landed) {
+        const vehicle = district[this.startExcursion];
+        this.startExcursion = undefined;
+        if (vehicle) this.walk.boardExcursion(vehicle,true);
+      }
       if (this.walkStart && tele.landed) {
-        const {x,z} = this.walkStart;
+        const {x,z,lookX,lookZ} = this.walkStart;
         this.walkStart = undefined;
         belly.rampTarget = 1;
-        this.walk.startAt(x-7,z+6.5,x-7,z);
+        if (lookX !== undefined && lookZ !== undefined) this.walk.startAt(x,z,lookX,lookZ);
+        else this.walk.startAt(x-7,z+6.5,x-7,z);
       }
       if (this.startInTransport && tele.landed) {
         this.startInTransport = false;
@@ -586,6 +611,28 @@ export class EarthSession {
     if (live && dubai) this.world.neighbours?.tick(dt, this.walk, input, this.dialogue, this.streetAudio, this.passerby);
     else this.world.neighbours?.close();
     if (!live || !this.walk.active) this.dialogue.close();
+    if (live && district && !wasRiding && this.walk.state === "walking") {
+      const p = this.walk.position, shops = district.venues;
+      const action = shops?.prompt(p);
+      if (action && shops) {
+        this.walk.prompt = {key:"F",text:action};
+        if (input.justPressed("KeyF")) host.toast(shops.use(p));
+      }
+      const available = district.airliner?.prompt(p) ? district.airliner : district.launch;
+      const board = available?.prompt(p);
+      if (board && available) {
+        this.walk.prompt = {key:"G",text:board};
+        if (input.justPressed("KeyG")) this.walk.boardExcursion(available,false);
+      }
+    }
+    const rideVehicle = this.walk.excursion;
+    district?.motors.update(rideVehicle && live ? host.audioOut() : null,rideVehicle,rideVehicle === district.airliner);
+    this.instruments.hidden = !rideVehicle || !live;
+    if (rideVehicle && live) {
+      const help = rideVehicle === district?.launch ? "\nW S  Throttle   ·   A D  Steer   ·   Space  Brake   ·   G  Moor   ·   V  View   ·   U  Destination" : "";
+      const status = rideVehicle.status + help;
+      if (this.instruments.textContent !== status) this.instruments.textContent = status;
+    }
     // Turbulence inside clouds, buffet near the stall and through Mach 1: small, so it reads as air, not as damage.
     const d = this.world.clouds.densityAt?.(air.position.x, air.position.y, air.position.z) ?? 0;
     this.inCloud += (Math.min(1, d * 1.5) - this.inCloud) * (1 - Math.exp(-3 * dt));
@@ -632,8 +679,8 @@ export class EarthSession {
     if (live && input.justPressed("KeyU")) this.map.next(view);
     if (dubai && view === "driving") this.car.navigate(this.map.drivingGoal(air.position));
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
-    const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rotorcraft?.position ?? air.position;
-    if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
+    const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rideVehicle?.position ?? rotorcraft?.position ?? air.position;
+    if (live) this.map.update(dt, view, listener, rideVehicle?.heading ?? Math.atan2(ahead.x, -ahead.z), rideVehicle?.agl ?? rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
     else this.map.hide();
 
     const x = this.hudExtra;
@@ -674,12 +721,12 @@ export class EarthSession {
     const f = this.frame;
     f.time = time;
     f.dt = dt;
-    const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, heli = walk.state === "helicopter", away = foot || wheel || heli;
+    const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, heli = walk.state === "helicopter", away = foot || wheel || heli || !!walk.excursion;
     world.light.walker = foot ? walk.position : null;
-    world.light.shadowCaster = heli ? this.helicopter.model.shadowCaster : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
+    world.light.shadowCaster = walk.excursion ? (walk.excursion === world.dubaiDistrict?.launch ? world.dubaiDistrict.launch.shadowCaster : walk.excursion.group) : heli ? this.helicopter.model.shadowCaster : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
     f.focus = away ? walk.position : this.air.position;
     f.velocity = away ? walk.velocity : this.air.velocity;
-    f.agl = heli ? this.helicopter.flight.agl : away ? 0 : this.tele.agl;
+    f.agl = walk.excursion ? walk.excursion.agl : heli ? this.helicopter.flight.agl : away ? 0 : this.tele.agl;
     f.width = renderer.domElement.width;
     f.height = renderer.domElement.height;
     // High up, nothing is within 20 m of the chase camera: a farther near plane gives the mountains their depth precision back.

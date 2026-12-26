@@ -26,3 +26,12 @@ export const GULF_CARS = COURTS.flatMap((c,i)=>[-1,1].map(side=>({
   name: (i?"Marina":"Burj") + (side<0?" West GT":" East GT"),
   x:c.x+side*8,z:c.z+18,y:6.13,angle:-Math.PI/2,
 })));
+
+export const GULF_VISITS = [
+  {id:"mall",name:"Dubai Mall",mark:"S",x:142,z:-90,lookX:142,lookZ:-126},
+  {id:"fountain",name:"Dubai Fountain",mark:"W",x:171,z:-88,lookX:170,lookZ:2},
+  {id:"souk",name:"Creek Souk",mark:"C",x:-286,z:-7051,lookX:-286,lookZ:-7105},
+  {id:"jlt",name:"Jumeirah Lakes Towers",mark:"J",x:118,z:7223,lookX:67,lookZ:7136},
+  {id:"palm",name:"Atlantis, The Palm",mark:"A",x:-3411,z:4693,lookX:-3395,lookZ:4640},
+  {id:"royal",name:"Atlantis The Royal",mark:"R",x:-2896,z:3903,lookX:-2990,lookZ:3988},
+];

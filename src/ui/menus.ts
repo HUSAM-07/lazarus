@@ -63,6 +63,14 @@ export class Menus {
       dubai: () => h.launch("dubai"),
       burj: () => h.launch("burj"),
       marina: () => h.launch("marina"),
+      mall: () => h.launch("mall"),
+      fountain: () => h.launch("fountain"),
+      souk: () => h.launch("souk"),
+      jlt: () => h.launch("jlt"),
+      palm: () => h.launch("palm"),
+      royal: () => h.launch("royal"),
+      launch: () => h.launch("launch"),
+      airliner: () => h.launch("airliner"),
       settings: () => this.openSettings("menu"),
     });
     on("missions", { back: () => this.show("menu") });

@@ -3,12 +3,13 @@ import {LINKS,STANDS} from "../airport/plan";
 import {solid} from "./landmarkBuildings";
 import {Batch,asphalt,bright,ellipse,glass,pool,rectangle,silver,skin,type P2,type Tint} from "./landmarkKit";
 import type {Point} from "./landmarkIslands";
+import {AIRLINER_BOARDING,AIRLINER_RUNWAY} from "./airportRunways";
 
 export const DXB={runwayZ:-5210,taxiZ:-5050,padX:2300,padZ:-4590,padY:6.16,runwayY:6.15};
 const runway=skin(0x44484b,4),apron=skin(0xadaca4,4),yellow=skin(0xd3ab42),white=skin(0xe4e3d9),ink=skin(0x364749);
 const letters:Record<string,string>={
   A:"010101111101101",B:"110101110101110",D:"110101101101110",I:"111010010010111",U:"101101101101111",X:"101101010101101",
-  C:"111100100100111",R:"110101110101101",T:"111010010010010",Y:"101101010010010",H:"101101111101101",P:"110101110100100","0":"111101101101111","1":"010110010010111","2":"111001111100111",
+  C:"111100100100111",L:"100100100100111",N:"101111111111101",R:"110101110101101",T:"111010010010010",Y:"101101010010010",H:"101101111101101",P:"110101110100100","0":"111101101101111","1":"010110010010111","2":"111001111100111",
   "3":"111001111001111","4":"101101111001001","5":"111100111001111","6":"111100111101111","7":"111001010010010",
   "8":"111101111101111","9":"111101111001111",
 };
@@ -24,59 +25,155 @@ function stamp(b:Batch,text:string,p:Point,right:Point,up:Point,unit:number,t:Ti
   }
 }
 function terminal(b:Batch,near:Batch,grid:SolidGrid,x0:number,x1:number,z:number,r:number){
-  const len=x1-x0,mid=(x0+x1)*.5,base=6.19,eave=base+13;
-  b.box(mid,z,len,r*2,base,eave,glass,0,silver);
-  const n=18,rz=r+2,ry=23;
-  const arch=(x:number,theta:number,extra=0):Point=>[x,eave+(ry+extra)*Math.sin(theta),z+(rz+extra)*Math.cos(theta)];
-  const bands=Math.ceil(len/22);
-  for(let j=0;j<bands;j++){
-    const a=x0+j*len/bands,c=x0+(j+1)*len/bands;
+  const len=x1-x0,mid=(x0+x1)*.5,base=6.19,eave=base+14,n=24,rz=r+2,ry=25;
+  const nBands=Math.ceil(len/13),cool=skin(0x3d6a7d,1),glaze=skin(0x557c8b,1),aluminium=skin(0xadbcc3,2);
+  const led=skin(0xf4c986,6),navy=skin(0x243943),cap=skin(0x687b82,2);
+  const radius=(x:number)=>rz*(.76+.24*Math.min(1,Math.min(x-x0,x1-x)/38)**.7);
+  const roof=(x:number,a:number,d=0):Point=>[x,eave+(ry+d)*Math.sin(a),z+(radius(x)+d)*Math.cos(a)];
+  for(let j=0;j<nBands;j++){
+    const a=x0+j*len/nBands,c=x0+(j+1)*len/nBands;
     for(let i=0;i<n;i++){
-      const t=i*Math.PI/n,u=(i+1)*Math.PI/n;
-      const roof=(i===7||i===8||i===9||i===10)&&j%9>1?glass:(i%5===1?skin(0xb7c4c8,2):silver);
-      b.face([arch(a,t),arch(c,t),arch(c,u),arch(a,u)],roof,[0,Math.sin((u+t)/2),Math.cos((u+t)/2)]);
-      if(j%2===0)near.face([arch(a,t,.13),arch(a+.85,t,.13),arch(a+.85,u,.13),arch(a,u,.13)],white,[0,Math.sin((u+t)/2),Math.cos((u+t)/2)]);
+      const t=i*Math.PI/n,u=(i+1)*Math.PI/n,normal:Point=[0,Math.sin((u+t)/2),Math.cos((u+t)/2)];
+      const skylight=(i>=10&&i<=13||i===4||i===19)&&j>2&&j<nBands-3&&j%9!==0;
+      b.face([roof(a,t),roof(c,t),roof(c,u),roof(a,u)],skylight?glaze:i%6===1?aluminium:silver,normal);
+      if(j%2===0||skylight){
+        near.face([roof(a,t,.16),roof(a+.49,t,.16),roof(a+.49,u,.16),roof(a,u,.16)],skylight?cap:white,normal);
+      }
+    }
+    for(const side of [-1,1]){
+      const facade=(x:number,y:number,offset=0):Point=>[x,y,z+side*(radius(x)-1+offset)];
+      b.face([facade(a,base),facade(c,base),facade(c,eave),facade(a,eave)],j%3===0?cool:glaze,[0,0,side]);
+      for(const [y,h] of [[base+.2,2.4],[base+8,.28],[eave-.55,.9]]){
+        b.face([facade(a,y,.17),facade(c,y,.17),facade(c,y+h,.17),facade(a,y+h,.17)],y>eave-1?navy:aluminium,[0,0,side]);
+      }
+      near.face([facade(a+1,base+5,.22),facade(c-1,base+5,.22),facade(c-1,base+5.2,.22),facade(a+1,base+5.2,.22)],led,[0,0,side]);
+      near.beam(facade(a,base,0.34),facade(a,eave,.34),.22,silver,5);
+      near.beam(facade(c-2.4,base,1.8),facade(c-2.4,eave+.48,.4),.14,cap,5);
     }
   }
   for(const x of [x0,x1]){
-    const vertices:Point[]=[];for(let i=0;i<=n;i++)vertices.push(arch(x,i*Math.PI/n));
-    b.face(vertices,glass,[x===x0?-1:1,0,0]);
+    const side=x===x0?-1:1;
+    const vertices:Point[]=[[x,base,z+radius(x)],[x,base,z-radius(x)]];
+    for(let i=n;i>=0;i--)vertices.push(roof(x,i*Math.PI/n));
+    b.face(vertices,cool,[side,0,0]);
+    for(let i=-5;i<=5;i++){
+      const t=i/6,y=eave+ry*Math.sqrt(1-t*t);
+      near.beam([x+side*.42,base,z+t*radius(x)],[x+side*.42,y,z+t*radius(x)],.17,aluminium,5);
+    }
   }
-  // The barrel vault has progressively narrower collision terraces.
+  // Approximate the roof with progressively narrower collision terraces.
   for(let i=0;i<8;i++){
     const a=i/8*Math.PI/2,c=(i+1)/8*Math.PI/2;
-    solid(grid,mid,z,len,Math.cos(a)*rz*2,i===0?base:eave+Math.sin(a)*ry,eave+Math.sin(c)*ry);
+    const y0=i===0?base:eave+Math.sin(a)*ry,y1=eave+Math.sin(c)*ry,w=Math.cos(a)*rz*2;
+    solid(grid,mid,z,len-64,w,y0,y1);
+    solid(grid,x0+16,z,32,w*.84,y0,y1);solid(grid,x1-16,z,32,w*.84,y0,y1);
   }
-  for(let i=0;i<Math.floor(len/18);i++){
-    const x=x0+7+18*i;
-    near.box(x,z-r-.1,1.1,1.1,base,eave+1,silver);
-    near.box(x,z+r+.1,1.1,1.1,base,eave+1,silver);
+}
+
+function stripRunway(b:Batch,grid:SolidGrid,x0:number,x1:number,z:number,west:string,east:string){
+  const mid=(x0+x1)/2,len=x1-x0;
+  const shoulder=skin(0x737779,4),navGreen=skin(0x69e5ac,6),navRed=skin(0xee4c41,6);
+  b.top(rectangle(mid,z,len+60,90),6.075,skin(0x9d9787,4));
+  b.top(rectangle(mid,z,len+36,80),6.105,shoulder);
+  b.top(rectangle(mid,z,len,62),6.15,runway);
+  grid.addDeck([{x:x0,z,y:6.15},{x:x1,z,y:6.15}],31);
+  for(const side of [-1,1]){
+    const edge=z+side*29.4;
+    b.strip([x0,edge],[x1,edge],.39,6.188,white);
+    b.strip([x0,z+side*33.6],[x1,z+side*33.6],.125,6.144,yellow);
+    for(let x=x0+5;x<x1; x+=49){
+      b.top(ellipse(x,z+side*32,.63,.63,6),6.245,x>x1-270||x<x0+270?skin(0xffcf76,6):bright);
+    }
+  }
+  for(let x=x0+128;x<x1-125;x+=58)b.strip([x,z],[x+28,z],.37,6.194,white);
+  for(const [threshold,d,mark] of [[x0+24,1,west],[x1-24,-1,east]] as const){
+    for(let i=-5;i<=5;i++){
+      if(i===0)continue;
+      const offset=i*4.8;
+      b.strip([threshold+d*11,z+offset],[threshold+d*49,z+offset],1.05,6.203,white);
+    }
+    stamp(b,mark,[threshold+d*63,6.217,z-d*11],[0,0,d],[d*1.45,0,0],2.3,white);
+    for(const side of [-1,1]){
+      b.top(rectangle(threshold+d*313,z+side*17,45,7),6.206,white);
+      for(let i=1;i<=4;i++){
+        for(let k=0;k<Math.max(1,4-i);k++){
+          b.top(rectangle(threshold+d*(149+i*145),z+side*(17+k*2.7),23,1.68),6.207,white);
+        }
+      }
+      for(let i=0;i<6;i++){
+        b.top(ellipse(threshold,z+side*(4+i*4.65),.72,.72,8),6.267,navGreen);
+        b.top(ellipse(threshold+d*.95,z+side*(4+i*4.65),.37,.37,6),6.273,navRed);
+      }
+    }
+    for(let i=1;i<=13;i++){
+      const x=threshold-d*i*23;
+      for(const dz of i%4===0?[-15,-10,-5,0,5,10,15]:[-2.6,0,2.6]){
+        b.top(ellipse(x,z+dz,.61,.61,6),6.31,i%4===0?bright:skin(0xf8dfae,6));
+      }
+    }
+    for(let i=0;i<4;i++){
+      const x=threshold+d*285,z2=z-49-i*3.7;
+      b.box(x,z2,1.15,1.55,6.11,6.66,i<2?navRed:white,0,i<2?navRed:bright);
+    }
+    // Rubber build-up on the touchdown zones, broken into streaks so paint remains visible.
+    for(let i=0;i<22;i++){
+      const w=.13+(i%6)*.09,s=threshold+d*(220+(i*83)%450),lane=(i%2?1:-1)*(3+(i*27)%9*.61);
+      b.strip([s,z+lane],[s+d*(43+(i*17)%70),z+lane],w,6.167,skin(i%3===0?0x33393a:0x3a4041,4));
+    }
+  }
+}
+
+function passengerBridge(b:Batch,near:Batch,grid:SolidGrid,a:Point,c:Point){
+  const dx=c[0]-a[0],dz=c[2]-a[2],l=Math.hypot(dx,dz),u=-dz/l*1.55,v=dx/l*1.55;
+  const edge=(p:Point,s:number,h:number):Point=>[p[0]+u*s,p[1]+h,p[2]+v*s];
+  for(const side of [-1,1]){
+    b.face([edge(a,side,-.9),edge(c,side,-.9),edge(c,side,1.48),edge(a,side,1.48)],glass,[u*side,0,v*side]);
+    near.beam(edge(a,side,-1.08),edge(c,side,-1.08),.115,silver,5);
+    near.beam(edge(a,side,1.49),edge(c,side,1.49),.097,silver,5);
+    for(let i=1;i<6;i++){
+      const t=i/6,p:Point=[a[0]+dx*t,a[1]+(c[1]-a[1])*t,a[2]+dz*t];
+      near.beam(edge(p,side,-.97),edge(p,side,1.49),.105,silver,5);
+    }
+  }
+  for(const h of [-1,1.5])b.face([edge(a,-1,h),edge(c,-1,h),edge(c,1,h),edge(a,1,h)],silver,[0,Math.sign(h),0]);
+  b.cylinder(c[0],c[2],1.65,1.91,c[1]-1.37,c[1]+1.49,ink,12,silver);
+  b.cylinder(c[0],c[2],.26,.19,6.16,c[1]-1.31,silver,7);
+  near.box(c[0]-.9,c[2],.84,1.75,6.19,6.72,skin(0x393f3b),0,yellow);
+  near.box(c[0]+.9,c[2],.84,1.75,6.19,6.72,skin(0x393f3b),0,yellow);
+  solid(grid,c[0],c[2],.6,.6,6.16,c[1]+1.48);
+  for(let i=0;i<4;i++){
+    const t=(i+.5)/4,y=a[1]+(c[1]-a[1])*t;
+    solid(grid,a[0]+dx*t,a[2]+dz*t,Math.abs(dx)*.25+3.1,Math.abs(dz)*.28+3.1,y-1.3,y+1.55);
   }
 }
 
 export function airfield(b:Batch,near:Batch,grid:SolidGrid){
   const {runwayZ:z,taxiZ:tz,padX:px,padZ:pz}=DXB;
-  b.top(rectangle(2300,-4990,3750,700),6.04,skin(0xb09a7f));
-  b.top(rectangle(2300,z,3580,83),6.09,skin(0x767773,4));
-  b.top(rectangle(2300,z,3540,62),6.15,runway);
-  grid.addDeck([{x:530,z,y:6.15},{x:4070,z,y:6.15}],31);
-  for(const side of [-1,1]){
-    b.strip([530,z+side*29.8],[4070,z+side*29.8],.43,6.19,white);
-    for(let i=0;i<70;i++)b.top(ellipse(538+i*51,z+side*32,.56,.56,5),6.27,bright);
+  const north=AIRLINER_RUNWAY;
+  b.top(rectangle(2300,-5052,3780,1150),6.04,skin(0xb09a7f,4));
+  airportCampus(b,near,grid);
+  stripRunway(b,grid,530,4070,z,"12R","30L");
+  stripRunway(b,grid,north.x0,north.x1,north.z,"12L","30R");
+  const crossTaxi=-5349;
+  b.top(rectangle(2300,crossTaxi,3450,32),6.116,asphalt);
+  b.strip([575,crossTaxi],[4025,crossTaxi],.31,6.182,yellow);
+  grid.addDeck([{x:575,z:crossTaxi,y:6.116},{x:4025,z:crossTaxi,y:6.116}],16);
+  for(let x=610;x<4025;x+=48){
+    for(const s of [-1,1])b.top(ellipse(x,crossTaxi+s*16.6,.44,.44,6),6.235,skin(0x6494dc,6));
   }
-  for(let x=619;x<3990;x+=62)b.strip([x,z],[x+28,z],.44,6.21,white);
-  for(const [x,side,mark] of [[550,1,"09"],[4050,-1,"27"]] as const){
-    for(let i=-7;i<=7;i++)if(i!==0){
-      const offset=(i-Math.sign(i)*.35)*3.5;
-      b.strip([x+side*10,z+offset],[x+side*42,z+offset],.94,6.205,white);
-    }
-    stamp(b,mark,[x+side*65,6.23,z-side*10.5],[0,0,side],[side*1.65,0,0],3,white);
-    for(const s of [-1,1]){
-      b.top(rectangle(x+side*310,z+s*17,44,7),6.205,white);
-      for(let k=1;k<=4;k++)b.top(rectangle(x+side*(140+k*152),z+s*20,23,2),6.206,white);
-      for(let i=0;i<6;i++)b.top(ellipse(x,z+s*(4+i*4.8),.7,.7,6),6.27,skin(0x6fe68d,6));
+  for(const x of [659,1198,1780,2635,3412,3872]){
+    for(const [from,to] of [[z-31,crossTaxi],[crossTaxi,north.z+31]]){
+      b.strip([x,from],[x,to],14.8,6.123,asphalt);
+      b.strip([x,from],[x,to],.28,6.186,yellow);
+      for(let j=0;j<4;j++)b.strip([x-12,to-j*1.25],[x+12,to-j*1.25],.125,6.19,yellow);
     }
   }
+  const board=AIRLINER_BOARDING;
+  b.top(rectangle(board.x,board.z+7,66,20),6.135,apron);
+  for(const s of [-1,1])b.strip([board.x+s*6,board.z-3],[board.x+s*6,board.z+7],.15,6.194,yellow);
+  stamp(near,"A380",[board.x-5.9,6.22,board.z+6],[1,0,0],[0,0,-1],.74,yellow);
+  for(const x of [board.x-6,board.x+6])b.beam([x,6.14,board.z+8],[x,8.48,board.z+8],.10,silver,6);
+  b.box(board.x,board.z+8,13,.25,7,8.5,ink);
   b.top(rectangle(2300,tz,3435,32),6.115,asphalt);
   b.strip([584,tz],[4015,tz],.30,6.18,yellow);
   grid.addDeck([{x:581,z:tz,y:6.115},{x:4018,z:tz,y:6.115}],16);
@@ -164,27 +261,46 @@ export function airfield(b:Batch,near:Batch,grid:SolidGrid){
   stamp(near,"DUBAI",[2771,13.2,-4729.13],[-1,0,0],[0,1,0],1.06,white);
   for(const [index,gate] of STANDS.entries()){
     const x=gate.x-4700,z0=-4730,stop=-4760;
-    const left:P2=[x-7,z0],right:P2=[x-4,stop+6];
-    b.beam([left[0],15,left[1]],[right[0],11.3,right[1]],2.05,silver,4);
-    b.cylinder(right[0],right[1],2.4,2.4,7.1,13.2,glass,10,silver);
+    passengerBridge(b,near,grid,[x-19,15.75,z0+1],[x-4.7,11.65,stop-7]);
+    if(gate.kind==="wide")passengerBridge(b,near,grid,[x-30,18.9,z0+1],[x-8.1,13.3,stop-19.8]);
+    const half=gate.kind==="wide"?29:22,tip=z0-114;
     near.strip([x,stop+1],[x,-4935],.28,6.175,yellow);
     near.strip([x-2.9,stop-3],[x+2.9,stop-3],.27,6.18,yellow);
+    const perimeter=skin(0xb44937);
+    for(const s of [-1,1]){
+      near.strip([x+s*half,z0-12],[x+s*half,tip+8],.18,6.171,perimeter);
+      near.strip([x+s*half,tip+8],[x+s*(half-6),tip],.18,6.171,perimeter);
+      for(let j=0;j<8;j++){
+        const z=z0-11-j*4.3;
+        near.strip([x+s*half,z],[x+s*(half+2.5),z-2.3],.10,6.189,white);
+      }
+    }
+    stamp(near,"A"+(index+1),[x-3.4,6.19,z0-22],[1,0,0],[0,0,-1],.77,yellow);
     near.box(x-6,z0-1,7,.6,16,19.7,ink);
     stamp(near,"A"+(index+1),[x-3.4,16.3,z0-1.32],[-1,0,0],[0,1,0],.54,bright);
-    solid(grid,(left[0]+right[0])/2,(left[1]+right[1])/2,3.8,25,9.8,15.9);
   }
   for(const x of [980,1280,1505]){
     b.box(x,-4735,100,56,6.13,20.2,skin(0xc2bcb0),0,silver);
     b.box(x,-4763.1,81,.5,6.14,17,skin(0x657376,2));
     solid(grid,x,-4735,100,56,6.1,20.2);
   }
-  const towerX=2020,towerZ=-4662;
-  b.cylinder(towerX,towerZ,12,6.1,6.14,57,limestoneTint,12);
-  b.cylinder(towerX,towerZ,7.4,12.6,55,61,silver,12);
-  b.cylinder(towerX,towerZ,12.6,14.1,61,70,glass,12);
-  b.cylinder(towerX,towerZ,14.4,11,70,72,silver,12);
-  b.beam([towerX,72,towerZ],[towerX,85,towerZ],.32,silver,6);
-  solid(grid,towerX,towerZ,12,12,6.1,57);solid(grid,towerX,towerZ,19,19,55,72);
+  const towerX=2020,towerZ=-4662,shaft=skin(0xd0bb99),cab=skin(0x345762,1);
+  b.cylinder(towerX,towerZ,13.4,13.4,6.14,11.3,limestoneTint,16);
+  b.cylinder(towerX,towerZ,9.0,5.8,11.3,60.1,shaft,16);
+  b.cylinder(towerX,towerZ,5.8,10.55,60.1,66.9,shaft,16);
+  b.cylinder(towerX,towerZ,10.55,14.1,66.9,69.7,silver,16);
+  b.cylinder(towerX,towerZ,14.1,16.0,69.7,76.3,cab,16);
+  b.cylinder(towerX,towerZ,16.3,16.3,76.3,77.35,silver,16);
+  b.cylinder(towerX,towerZ,16.3,12.9,77.35,79.1,silver,16);
+  b.cylinder(towerX,towerZ,12.9,7.8,79.1,80.4,silver,16);
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8,c=Math.cos(a),s=Math.sin(a);
+    near.beam([towerX+c*14.1,69.7,towerZ+s*14.1],[towerX+c*16.07,76.4,towerZ+s*16.07],.17,silver,6);
+  }
+  b.beam([towerX,80.4,towerZ],[towerX,93,towerZ],.24,silver,7);
+  b.beam([towerX-2.1,90.1,towerZ],[towerX+2.1,90.1,towerZ],.13,silver,5);
+  near.cylinder(towerX,towerZ,.29,.29,93,93.6,skin(0xf35447,6),8);
+  solid(grid,towerX,towerZ,18,18,6.1,66.9);solid(grid,towerX,towerZ,29,29,66.9,80.4);
   b.top(ellipse(towerX+21,towerZ+18,8,7),6.16,pool);
   for(let i=0;i<13;i++){
     const x=2465+i*63;
@@ -196,4 +312,84 @@ export function airfield(b:Batch,near:Batch,grid:SolidGrid){
     b.box(x,-4909,5.4,1.9,28.5,29.1,silver,0,bright);
   }
 }
+// Surveyed terminal extents in a runway-aligned frame. Keep the working
+// taxiway and the spaceport's arrival circle free of terminal geometry.
+function airportCampus(b:Batch,near:Batch,grid:SolidGrid){
+  const paint=skin(0xc1bfb4,4),steel=skin(0xa9b5b8,2),tint=skin(0x405b70,1),red=skin(0xad4636);
+  const forecourt=(x:number,z:number,w:number,d:number)=>{
+    b.top(rectangle(x,z,w,d),6.09,paint);
+    for(const side of [-1,1])near.strip([x-w/2,z+side*(d/2-5)],[x+w/2,z+side*(d/2-5)],.18,6.18,white);
+  };
+  const road=(a:P2,c:P2,w=7)=>{
+    b.strip(a,c,w,6.14,asphalt);near.strip(a,c,.14,6.21,yellow);
+  };
+  // Terminal 2, freight apron and the Emirates engineering hangars.
+  forecourt(2290,-5825,3650,437);
+  road([492,-5638],[4100,-5638],15);
+  for(const x of [588,1530,2410,3340,4000]){
+    road([x,-5526],[x,-5638],15);
+    for(const s of [-1,1])road([x,-5598],[x+s*65,-5638],12);
+  }
+  road([546,-5941],[3414,-5941]);
+  for(let x=724;x<1350;x+=75){
+    b.box(x,-5847,75,69,6.09,16.4,tint,0,steel);
+    b.box(x,-5847,75,76,16.4,17.2,silver);
+    solid(grid,x,-5847,75,69,6,17.2);
+    b.box(x,-5847,42,42,17.2,20.5,steel,0,white);
+    for(const side of [-1,1]){
+      b.box(x,-5847+side*38,65,11,11,11.5,steel);
+      for(let i=-3;i<=3;i++)near.box(x+i*10,-5847+side*36,.53,1,6,16.6,white);
+    }
+    near.strip([x,-5655],[x,-5783],.2,6.16,yellow);
+    for(let s=-1;s<=1;s+=2)near.strip([x+s*32,-5680],[x+s*32,-5795],.16,6.17,red);
+  }
+  for(const x of [2020,2160,2300,2440,3545,3660,3775,3890,4005]){
+    const large=x>3400,z=large?-5894:-5873,w=large?110:135,h=large?36:21;
+    b.box(x,z,w,91,6,h,steel,0,white);
+    solid(grid,x,z,w,91,6,h);
+    b.box(x,z+45.7,w-7,.6,6.16,h-4,ink);
+    b.box(x,z+46.1,w-11,.35,6.18,h-5,large?steel:tint);
+    b.box(x,z+46,w,.87,h-3.3,h-1.2,red);
+    for(let i=-4;i<=4;i++){
+      near.box(x+i*(w-20)/9,z+46.4,.29,.46,6.15,h-5,white);
+      b.box(x+i*(w-20)/9,z,2.2,74,h,h+.32,tint);
+    }
+    near.strip([x,-5662],[x,z+51],.22,6.165,yellow);
+  }
+  // Terminal 1 and the C gates west of the hangar / tower complex.
+  forecourt(1449,-4664,1222,657);
+  terminal(b,near,grid,1310,1937,-4543,37);
+  terminal(b,near,grid,1105,1905,-4644,30);
+  for(let x=1155;x<1900;x+=92){
+    const a:P2=[x,-4676],c:P2=[x+22,-4705];
+    b.box(a[0],a[1],10,11,6.1,19,tint,0,steel);
+    b.beam([a[0],15,a[1]],[c[0],11,c[1]],2.7,steel,6);
+    b.cylinder(c[0],c[1],1,1,6.1,12,ink,6);
+  }
+  for(const x of [1420,1610,1800])b.box(x,-4595,17,55,10.2,19,tint,0,steel);
+  road([935,-4468],[2140,-4468],11);road([2140,-4468],[2355,-4413]);
+  // Landside arrivals, car parks and Emirates headquarters.
+  b.box(3169,-4514,225,77,6,31,tint,0,steel);solid(grid,3169,-4514,225,77,6,31);
+  for(let j=0;j<6;j++)near.box(3169,-4514,227,79,10+3.7*j,10.7+3.7*j,white);
+  for(const cx of [1245,1566,1900,2670,2910,3550]){
+    const z=cx<2100?-4394:-4510;
+    forecourt(cx,z,216,116);
+    road([cx-100,z-48],[cx+100,z-48],5);
+    for(let j=0;j<4;j++){
+      const zz=z-25+j*21;
+      b.box(cx,zz,182,9,9.28,9.53,white);
+      for(let i=0;i<13;i++){
+        const x=cx-86+i*14;
+        near.box(x,zz,.29,.39,6,9.32,steel);
+        for(let k=0;k<4;k++){
+          if((i+j+k)%4===0)continue;
+          const xx=x+k*3.1+1.55;
+          near.box(xx,zz,1.86,4.37,6.22,7.13,[silver,tint,ink,white,red][(i+k*3+j)%5]);
+          near.box(xx,zz,1.78,2.54,7.10,7.63,tint,0,silver);
+        }
+      }
+    }
+  }
+}
+
 const limestoneTint=skin(0xc1bcae);

@@ -5,13 +5,23 @@ const vertex=`
   attribute vec3 dStyle;
   varying vec3 vP,vN,vAir,vThin; varying vec2 vUv; flat varying vec3 style;
   void main(){
-    vP=(modelMatrix*vec4(position,1.)).xyz;vN=mat3(modelMatrix)*normal;vUv=uv;style=dStyle;
+    #ifdef USE_INSTANCING
+      vP=(instanceMatrix*vec4(position,1.)).xyz;
+      vN=normalize(mat3(instanceMatrix)*normal);
+      vec3 dims=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      style=instanceColor;
+      if(style.x==7.)vUv=uv*dims.xz;
+      else if(normal.y>.5){style.x=6.;vUv=uv*dims.xz;}
+      else vUv=uv*vec2(abs(normal.x)>.5?dims.z:dims.x,dims.y);
+    #else
+      vP=(modelMatrix*vec4(position,1.)).xyz;vN=mat3(modelMatrix)*normal;vUv=uv;style=dStyle;
+    #endif
     vAir=eAerial(vec3(0.),vP);vThin=eAerialAdd(vec3(1.),vP);
     gl_Position=projectionMatrix*viewMatrix*vec4(eBend(vP),1.);
     // The ground lies in layers centimetres apart, which the depth buffer can't tell from the air: each gives way a little to the next.
-    if(abs(dStyle.x-7.)<.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0008-1.);
-    if(abs(dStyle.x-9.)<.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0004-1.);
-    if(dStyle.x>12.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0016-1.);
+    if(abs(style.x-7.)<.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0008-1.);
+    if(abs(style.x-9.)<.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0004-1.);
+    if(style.x>12.5)gl_Position.z+=projectionMatrix[3][2]*(1./1.0016-1.);
   }`;
 const tools=`
   float hash(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
@@ -199,8 +209,8 @@ export function cityMaterial(){
       #include <colorspace_fragment>
     }`});
 }
-export function desertMaterial(){
-  return new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms},vertexShader:`
+export function desertMaterial(plan:import("three").Texture){
+  return new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms,dubaiPlan:{value:plan}},vertexShader:`
     ${EARTH_CURVE_GLSL}
     attribute vec2 dLand;varying vec3 vP,vN;varying vec2 vLand;
     void main(){vP=position;vN=normal;vLand=dLand;gl_Position=projectionMatrix*viewMatrix*vec4(eBend(position),1.);
@@ -208,6 +218,7 @@ export function desertMaterial(){
       gl_Position.z+=projectionMatrix[3][2]*(1./1.004-1.);}`,
     fragmentShader:`
     ${EARTH_LIGHT_GLSL}
+    uniform sampler2D dubaiPlan;
     varying vec3 vP,vN;varying vec2 vLand;
     void main(){
       if(vP.y<0.&&cameraPosition.y>150.)discard; // SEABED: see gulf.ts
@@ -217,6 +228,13 @@ export function desertMaterial(){
       bright=mix(bright,vec3(.70,.425,.219),dune*.80);
       bright+=wind*(.10+.30*dune);
       bright=mix(bright,vec3(.34,.33,.247),1.-smoothstep(-4.,9.,shore));
+      // Baked street coverage stays visible beyond the geometry budget, including on descent.
+      vec2 uv=vec2((vP.x+3000.)/16000.,(vP.z+14300.)/30000.);
+      if(all(greaterThan(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)))){
+        vec4 plan=texture2D(dubaiPlan,uv);
+        float city=smoothstep(50.,75.,shore)*plan.a;
+        bright=mix(bright,plan.rgb,city);
+      }
       vec3 col=bright*eDiffuse(normalize(vN),vP,.99);
       gl_FragColor=vec4(eAerial(col,vP),1.);
       #include <tonemapping_fragment>

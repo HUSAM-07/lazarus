@@ -1,6 +1,16 @@
 import { defineConfig } from "vite";
+import lakes from "./src/earth/dubai/lakes.json" with { type: "json" };
+import islets from "./src/earth/dubai/islets.json" with { type: "json" };
 
 export default defineConfig({
+  // Offer the ODbL shoreline data separately from the game bundle.
+  plugins: [{
+    name: "dubai-shoreline-downloads",
+    generateBundle() {
+      for (const [name, data] of Object.entries({lakes, islets}))
+        this.emitFile({type:"asset", fileName:"earth/dubai-"+name+".json", source:JSON.stringify(data)});
+    },
+  }],
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 1500,

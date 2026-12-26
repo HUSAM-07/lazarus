@@ -1,9 +1,11 @@
 import {Group, Mesh, type Material,type Vector3} from "three";
 import type {EarthCtx,SolidBox,Solids} from "../types";
+import {lakeEdge} from "./lakes";
+import {connector,handcrafted,type Survey} from "./atlas";
 import type {Address} from "./shops";
 import {Surface} from "./geometry";
 import {Streets} from "./streets";
-import {BLOCK,ROW,airportSite,bend,highway,mainlandHeight,noise,protectedSite,roadHalf,rowHalf,shoreDistance,streetX,streetZ,urban} from "./layout";
+import {BLOCK,ROW,canalEdge,airportSite,bend,highway,mainlandHeight,noise,protectedSite,roadHalf,rowHalf,shoreDistance,streetX,streetZ,urban} from "./layout";
 
 export class CitySolids implements Solids{
   private byCell=new Map<number,SolidBox[]>();private all:SolidBox[]=[];
@@ -26,7 +28,7 @@ export interface District {group:Group;reflection:Group;roads:Road[];addresses:A
 const reservedAccess=(x:number,z:number)=>z>=-4330&&z<=-4120&&Math.abs(x-2355)<47||
   x< -1190&&((x> -1490&&Math.abs(z-2770)<53)||(x> -1380&&Math.abs(z-4700)<53));
 function roadAllowed(x:number,z:number){
-  return !airportSite(x,z,0)&&Math.hypot(x,z)>288&&Math.hypot(x-810,z+2320)>69&&
+  return lakeEdge(x,z)>15&&!airportSite(x,z,0)&&Math.hypot(x,z)>288&&Math.hypot(x-810,z+2320)>69&&
     mainlandHeight(x,z)<6.35&&(urban(x,z) ||
       // Street 45 has a level bank just inside the procedural building setback.
       (z===streetZ(45) && x===streetX(-2,z) && shoreDistance(x,z)>60));
@@ -34,6 +36,7 @@ function roadAllowed(x:number,z:number){
 export function forRoads(visit:(road:Road)=>void){
   const add=(ax:number,az:number,bx:number,bz:number,wide:number,express:boolean,force=false,bridge=false,at?:Road["at"])=>{
     if(!force&&(!roadAllowed((ax+bx)/2,(az+bz)/2)||!roadAllowed(ax,az)||!roadAllowed(bx,bz)))return;
+    if(at && Math.min(canalEdge(ax,az),canalEdge(bx,bz),canalEdge((ax+bx)/2,(az+bz)/2))<74)bridge=true;
     visit({ax,az,bx,bz,wide,express,bridge,at});
   };
   for(let j=-67;j<68;j++){
@@ -76,7 +79,7 @@ function towerHeight(x:number,z:number,r:number){
   const deira=Math.exp(-((x-10)**2/1020**2+((z+5800)/1500)**2));
   return 8+18*r+(328*downtown+209*marina+95*corridor+62*deira)*(.12+.88*r*r);
 }
-export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids):Promise<District>{
+export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,survey?:Survey):Promise<District>{
   const group=new Group(),reflection=new Group(),roads:Road[]=[],addresses:Address[]=[],casters:Mesh[]=[];
   group.name="Dubai districts";reflection.name="Dubai skyline facing the Gulf";
   const levels:{close?:Mesh;far?:Mesh;paving?:Mesh;x:number;z:number}[]=[];
@@ -85,7 +88,7 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
     const k=(Math.floor(x/950)+20)*256+Math.floor(z/950)+100;
     let t=tiles.get(k);if(!t){t={walls:new Surface(),far:new Surface(),roads:new Surface()};tiles.set(k,t);}return t;
   };
-  forRoads(r=>roads.push(r));
+  forRoads(r=>{if(!survey||connector(r))roads.push(r);});
   const streets=new Streets(roads);
   await streets.lay((x,z)=>tile(x,z).roads,ctx.breathe);
   for(const r of roads){
@@ -104,7 +107,10 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
           t.tower(x,z,.068,half,7.08,7.18,4,0,1,11,.34,.21,angle);
           solids.add({x,z,hx:.17,hz:half,angle,y0:6.16,y1:7.15});
         }
-        if(i%3===0&&shoreDistance(xx,zz)<0)t.tower(xx,zz,1.7,2, -9,4.82,8,.4,1,6,.35,.65,angle);
+        if(i%3===0&&shoreDistance(xx,zz)<0){
+          t.tower(xx,zz,1.7,2,-9,4.82,8,.4,1,6,.35,.65,angle);
+          solids.add({x:xx,z:zz,hx:1.7,hz:2,angle,y0:-9,y1:4.82});
+        }
       }
     }
   }
@@ -117,7 +123,8 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
       const wLand=BLOCK-roadHalf(i)-roadHalf(i+1)-13,dLand=ROW-rowHalf(j)-rowHalf(j+1)-13;
       for(let ix=0;ix<splits;ix++)for(let iz=0;iz<rows;iz++){
         const n=ix*2+iz+1,r=(k:number)=>noise(i*4+ix,j*3+iz,k),x=cx+((ix+.5)/splits-.5)*wLand+(r(16)-.5)*5,z=cz+((iz+.5)/rows-.5)*dLand+(r(18)-.5)*5;
-        if(!urban(x,z)||protectedSite(x,z,38)||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
+        if(survey&&!handcrafted(x,z))continue;
+        if(!urban(x,z)||protectedSite(x,z,38)||canalEdge(x,z)<115||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
         const ground=tile(x,z),g=ground.walls,sw=wLand/splits*.5,sd=dLand/rows*.5;
         if(r(2)<.14){
           if(!paved)g.surface(x,z,sw*.95,sd*.95,6.12,8,.62,r(11));
@@ -176,6 +183,10 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
     }
   }
   await finishRows(Infinity);
+  if(survey){
+    await survey.build(ctx,mat,solids,roads,addresses);
+    group.add(survey.group);reflection.add(survey.reflection);casters.push(...survey.casters);
+  }
 
   // Plots arrive in increasing street order. Once a tile is complete its
   // scratch arrays can be released before building the next neighbourhood.
@@ -200,15 +211,16 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
     lastX=p.x;lastZ=p.z;lastY=p.y;
     // On foot keep the skyline silhouettes, reserving shop-height detail
     // for districts close enough to see. Restore the wider ring on climb.
+    survey?.update(p,ctx.quality==="low");
     const ground=1-Math.min(1,Math.max(0,(p.y-18)/170));
     const near=(ctx.quality==="low"?2200:3100)-ground*(ctx.quality==="low"?570:900);
     for(const t of levels){
       const d=(t.x-p.x)**2+(t.z-p.z)**2+(p.y*.65)**2;
-      if(t.close)t.close.visible=d<near*near;
+      if(t.close)t.close.visible=!t.far||d<near*near;
       if(t.far)t.far.visible=d>=near*near&&d<16500**2;
-      if(t.paving)t.paving.visible=d<5400**2;
+      if(t.paving)t.paving.visible=d<15500**2;
     }
   }
-  group.userData.buildings=buildings;group.userData.roadSegments=roads.length;group.userData.shopfronts=addresses.length;
+  group.userData.buildings=buildings+(survey?.group.userData.houses??0);group.userData.roadSegments=roads.length+(survey?.group.userData.roads??0);group.userData.shopfronts=addresses.length;
   return {group,reflection,roads,addresses,casters,streets,update};
 }

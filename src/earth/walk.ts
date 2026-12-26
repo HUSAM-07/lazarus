@@ -9,6 +9,7 @@ import { HIPS_UP, type Person, type PersonPose } from "../person";
 import type { BellyHardware } from "../ship/gear";
 import { DRIVER, SEAT, SPEC, type Car } from "./car";
 import { DriverArms } from "./car/hands";
+import type { Excursion } from "./dubai/excursion";
 import type { Helicopter } from "./helicopter";
 import { Ground } from "./ground";
 import { waveHeight } from "./water/waves";
@@ -37,7 +38,7 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving" | "helicopter" | "ladderDown" | "ladderUp";
+export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "boarding" | "toCar" | "entering" | "driving" | "leaving" | "helicopter" | "excursion" | "ladderDown" | "ladderUp";
 
 /**
  * Out of the ship on the Earth: down the ramp, a walk in real gravity, into the car and out of it wherever he likes,
@@ -45,6 +46,7 @@ export type WalkState = "aboard" | "exiting" | "descending" | "walking" | "board
  */
 export class EarthWalk {
   helicopter?: Helicopter;
+  excursion?: Excursion;
   state: WalkState = "aboard";
   readonly astro: Astronaut;
   prompt: ActionPrompt | null = null;
@@ -142,12 +144,14 @@ export class EarthWalk {
 
   /** Metres per second over the ground, on foot or on wheels. */
   get velocity(): Vector3 {
+    if (this.excursion) return this.excursion.velocity;
     if (this.state === "helicopter") return this.helicopter!.flight.velocity;
     return this.driving && this.car ? this.car.velocity : this.astro.velocity;
   }
 
   /** Back in the seat at once (restart, leaving). */
   reset(keepCar = false) {
+    this.excursion = undefined;
     if (this.state !== "aboard") this.stow();
     if (!keepCar) this.car?.reset();
     this.told = false;
@@ -165,6 +169,17 @@ export class EarthWalk {
     this.arms?.show(false);
     this.car?.away();
     this.person?.root.removeFromParent();
+  }
+
+  boardExcursion(vehicle: Excursion, quick: boolean) {
+    this.arms?.show(false);
+    this.suit.root.removeFromParent();
+    this.state = "excursion";
+    this.prompt = null;
+    this.excursion = vehicle;
+    vehicle.board(quick);
+    if (this.person) vehicle.takePilot?.(this.person);
+    this.position.copy(vehicle.position);
   }
 
   startAt(x:number,z:number,lookX:number,lookZ:number) {
@@ -206,6 +221,16 @@ export class EarthWalk {
   /** `cam`: the game's camera, for the car to take over from where it is. */
   update(dt: number, input: Input | null, time: number, cam: PerspectiveCamera | null = null) {
     this.car?.update(this.state === "aboard" ? 0 : dt, this.state === "driving" ? input : null, time);
+    if (this.excursion) {
+      const vehicle = this.excursion;
+      const exit = input && dt > 0 ? vehicle.tick(dt,input) : undefined;
+      this.position.copy(vehicle.position);
+      if (exit) {
+        this.excursion = undefined;
+        this.startAt(exit.x,exit.z,exit.x+Math.sin(vehicle.heading),exit.z-Math.cos(vehicle.heading));
+      }
+      return;
+    }
     if (this.state === "helicopter") {
       const h = this.helicopter!;
       h.update(dt,input);

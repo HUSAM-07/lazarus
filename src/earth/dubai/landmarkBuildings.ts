@@ -1,6 +1,6 @@
 import type {SolidGrid} from "../city/solids";
 import type {Point} from "./landmarkIslands";
-import {Batch,asphalt,bright,ellipse,glass,gold,grass,limestone,pool,rectangle,silver,skin,teal,type P2} from "./landmarkKit";
+import {Batch,asphalt,bright,ellipse,glass,gold,grass,limestone,rectangle,silver,skin,teal,type P2} from "./landmarkKit";
 
 export function solid(grid:SolidGrid,x:number,z:number,w:number,d:number,y0:number,y1:number,angle=0){
   grid.add({x,z,hx:w/2,hz:d/2,y0,y1,angle});
@@ -54,22 +54,15 @@ export function burj(main:Batch,close:Batch,grid:SolidGrid){
     if(i>4)main.cylinder(0,0,r1+.64,r1+.56,top-2,top,silver,16);
   }
   main.cylinder(0,0,.33,.24,832,834.4,bright,8);
-  const lake=ellipse(170,17,79,101,48);
-  main.top(ellipse(170,17,89,111,48),6.15,pale);
-  main.top(lake,6.3,pool);
-  main.ring(170,17,81,103,2,6.4,limestone);
   const plaza=skin(0xb6a790);
   for(let i=0;i<3;i++)close.ring(0,0,116+i*9,109+i*9,1.4,6.21,plaza);
   for(let n=0;n<36;n++){
     const a=n*Math.PI/18;
     if(Math.cos(a)>.73)continue;
     const x=134*Math.cos(a),z=128*Math.sin(a);
+    if(x> -6&&z< -91)continue;
     close.top(ellipse(x,z,4.6,4.6,10),6.23,grass);
     close.palm(x,z,6.24,9+(n%3),a+.32);
-  }
-  for(let n=0;n<35;n++){
-    const a=-1.04+n*.062,x=160+42*Math.cos(a),z=10+67*Math.sin(a);
-    close.ring(x,z,1.85,1.85,.28,6.41,skin(0xa6e5dd),10);
   }
 }
 

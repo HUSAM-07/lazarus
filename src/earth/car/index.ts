@@ -255,8 +255,8 @@ export function createCar(deps: CarDeps) {
     place.hx = nose.x;
     place.hz = nose.z;
     if (inDubai()) {
-      place.street = place.z < -4300 ? "Dubai International" : place.z > 5700 ? "Dubai Marina" :
-        place.z > 3100 ? "Jumeirah" : place.z < -1500 ? "Zabeel" : "Downtown Dubai";
+      place.street = navigation?.survey?.streetName(place.x,place.z) || (place.z < -6500 ? "Dubai Creek" : place.z < -4300 ? "Dubai International" : place.z > 5700 ? "Dubai Marina" :
+        place.z > 3100 ? "Jumeirah" : place.z < -1500 ? "Zabeel" : "Downtown Dubai");
       if ((since += dt) > .25 && place.destination && navigation) {
         since = 0;
         place.left = navigation.route(place, place.destination, place.route);

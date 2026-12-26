@@ -10,7 +10,8 @@ const app = await rolldown({input:"routes",plugins:[{
 const code=(await app.generate({format:"esm"})).output[0].code;
 await app.close();
 const {DubaiNavigation,DXB_CAR,DUBAI_SITES,COURTS} = await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
-const roads = new DubaiNavigation(), path = [];
+for (const mapped of [false,true]) {
+const roads = new DubaiNavigation(mapped ? {} : undefined), path = [];
 for(const goal of [...DUBAI_SITES.slice(0,-1),...COURTS]) {
   const d = roads.route(DXB_CAR,goal,path);
   assert.ok(d>0 && d<21000, goal.name+" must be reachable from the car bay");
@@ -29,3 +30,4 @@ for(const goal of [...DUBAI_SITES.slice(0,-1),...COURTS]) {
 assert.equal(roads.route({x:-7000,z:100},DUBAI_SITES[1],path),-1);
 assert.equal(path.length,0);
 console.log("PASS seven street routes from DXB and back, clear off-network");
+}

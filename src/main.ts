@@ -72,7 +72,7 @@ import { save, type Settings } from "./game/save";
 import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
-import { COURTS, DXB } from "./earth/dubai/sites";
+import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = new Hud();
@@ -737,7 +737,8 @@ function boot() {
     scars.reset();
     harborDamage.restore();
     const rooftopStart = id === "rooftop";
-    const intercity = id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
+    const visit = GULF_VISITS.find(v => v.id === id);
+    const intercity = !!visit || id === "launch" || id === "airliner" || id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
     const def = missionById(rooftopStart || intercity ? "free" : id);
     if (!def) return;
     earthSide?.leave();
@@ -805,6 +806,9 @@ function boot() {
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
+    if (visit) return wakeOnPad(visit.name,"WASD to walk · F to interact · U for nearby stops");
+    if (id === "launch") return wakeOnPad("Dubai Marina","W to cast off · A / D to steer · G to moor");
+    if (id === "airliner") return wakeOnPad("Emirates A380","T for assisted takeoff · W for manual throttle");
     if (id === "dubai") return wakeOnPad("Dubai", "U to explore · P to land at DXB · I for New York");
     if (id === "intercity") return wakeOnPad("New York to Dubai", "Departure from Idlewild");
     if (rooftopStart) return wakeOnPad("Times Square rooftop flight","Idlewild hangar",true);
@@ -823,7 +827,9 @@ function boot() {
   let homeward = 0;
   function wakeOnPad(title: string, code: string, rooftopStart = false) {
     const court = currentId === "burj" ? COURTS[0] : currentId === "marina" ? COURTS[1] : undefined;
-    const turn = (homeward = ++wakes), dubai = currentId === "dubai" || !!court;
+    const visit = GULF_VISITS.find(v => v.id === currentId);
+    const ride = currentId === "launch" || currentId === "airliner" ? currentId : undefined;
+    const turn = (homeward = ++wakes), dubai = currentId === "dubai" || !!court || !!visit || !!ride;
     mode = "paused";
     hud.show(false);
     fadeEl.classList.add("wait");
@@ -852,9 +858,10 @@ function boot() {
       const feet = Math.min(...ship.belly!.feet.map((f) => f.y));
       if (dubai) {
         earthSide.setDubai(true);
-        if (court) {
+        if (court || visit || ride) {
           goDown({position:new Vector3(DXB.x, DXB.y-feet+.05, DXB.z), velocity:new Vector3(), quaternion:new Quaternion(), gear:true});
-          earthSide.walkStart = court;
+          earthSide.walkStart = visit ?? court;
+          earthSide.startExcursion = ride;
         } else overDubai();
       } else goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
       earthSide!.startInTransport = rooftopStart;
@@ -1299,7 +1306,7 @@ function boot() {
     const active = mode === "flying" && (input.locked || devActive) && !dead;
     if (mode === "flying") {
       // V: first ↔ third person (ship, moonwalk or station). N: the next third-person shot.
-      const driving = onEarth() && (earthSide!.walk.driving || earthSide!.walk.state === "helicopter"); // ground vehicles and the H4 own their cameras
+      const driving = onEarth() && (earthSide!.walk.driving || !!earthSide!.walk.excursion || earthSide!.walk.state === "helicopter"); // ground vehicles and the H4 own their cameras
       if (input.justPressed("KeyV") && !aboard.inside && !driving) {
         const a = walker();
         if (a) {
@@ -1813,7 +1820,10 @@ function boot() {
     missionTick(dt, active);
     // The mouse on foot or at the wheel isn't a hand on the ship's stick: she'd start turning as you take off.
     if (e.walk.driving || e.walk.onFoot) input.stick.x = input.stick.y = 0;
-    if (e.walk.state === "helicopter" && mode !== "menu") {
+    if (e.walk.excursion && mode !== "menu") {
+      e.walk.excursion.camera(camera,sim);
+      wasOnFoot = true;
+    } else if (e.walk.state === "helicopter" && mode !== "menu") {
       e.helicopter.camera(camera,sim);
       wasOnFoot = true;
     } else if (e.walk.driving && mode !== "menu") {

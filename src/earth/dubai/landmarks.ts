@@ -1,9 +1,13 @@
+import {isletFaces} from "./landmarkIslands";
 import {Group,type Mesh,type MeshStandardMaterial,type Vector3} from "three";
 import {SolidGrid} from "../city/solids";
 import type {EarthModule,Solids} from "../types";
-import {Batch,landmarkMaterial} from "./landmarkKit";
+import {Batch,limestone,sand,landmarkMaterial} from "./landmarkKit";
+import {harbour} from "./landmarkHarbour";
+import {lakeTowers} from "./landmarkLakes";
 import {burj,frame,sail} from "./landmarkBuildings";
-import {crescentResort,island,islandStrips} from "./landmarkPalm";
+import {buildLaunchDocks,LAUNCH_DOCKS} from "./launchDocks";
+import {crescentResort,island,islandStrips,royalResort} from "./landmarkPalm";
 import {airfield} from "./landmarkAirport";
 import {airportSigns} from "./landmarkSigns";
 import {DubaiFlights} from "./landmarkFlights";
@@ -38,7 +42,7 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
     name:"Dubai landmarks",object,solids,
     async init(ctx){
       low=ctx.quality==="low";material=landmarkMaterial();
-      for(const [name,build,range] of [["Burj Khalifa",burj,2100],["Burj Al Arab",sail,1600],["Dubai Frame",frame,900],["Dubai International Airport",airfield,2000]] as const){
+      for(const [name,build,range] of [["Burj Khalifa",burj,2100],["Burj Al Arab",sail,1600],["Dubai Frame",frame,900],["Jumeirah Lakes Towers",lakeTowers,1300],["Marina yacht berths",harbour,520],["Dubai International Airport",airfield,2000]] as const){
         const main=new Batch(),details=new Batch();build(main,details,grid);show(main,name);
         await ctx.breathe();show(details,name+" details",range);await ctx.breathe();
       }
@@ -48,8 +52,17 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
         for(const strip of islandStrips.slice(start,start+4)){island(strip,main,details,grid);await ctx.breathe();}
         show(main,"Palm shore "+start);show(details,"Palm gardens "+start,950);await ctx.breathe();
       }
+      const world=new Batch();
+      for(const {a,b,c,bank} of isletFaces)world.face([a,b,c],bank?limestone:sand,[0,1,0]);
+      show(world,"The World islands");await ctx.breathe();
       const hotel=new Batch(),details=new Batch();crescentResort(hotel,details,grid);show(hotel,"Crescent resort");show(details,"Resort balconies",900);
       await ctx.breathe();
+      const royal=new Batch(),terraces=new Batch();royalResort(royal,terraces,grid);
+      show(royal,"Atlantis The Royal");show(terraces,"Sky pools",1150);await ctx.breathe();
+      for(const dock of LAUNCH_DOCKS){
+        const pier=new Batch(), fittings=new Batch();
+        buildLaunchDocks(pier,fittings,grid,dock);show(pier,dock.name+" pier");show(fittings,dock.name+" moorings",320);
+      }
       signs=airportSigns();if(signs)object.add(signs.mesh);
       flights=new DubaiFlights(material,grid);object.add(flights.group);
       await grid.buildSlowly(ctx.breathe);

@@ -482,3 +482,23 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 
 .rotor-panel .rotor-combat { color: #d5c6f9; font-variant-numeric: tabular-nums; }
 .rotor-panel .rotor-combat[hidden] { display: none; }
+
+/* Dubai chapters share the main menu's compact keyboard navigation. */
+.dubai-walks { gap: .4em 1em; flex-wrap: wrap; padding: .46em 0; }
+.dubai-walks span { min-width: 5em; }
+.map-license,.gulf-credit { color: #cad7dc; font: 11px/1.3 system-ui; }
+.map-license { align-self: flex-start; margin-bottom: .8em; }
+.gulf-credit { position:absolute; bottom:6px; right:12px; text-shadow:0 1px 3px black; }
+.gulf-instruments {
+  position:absolute; bottom:5%; left:50%; transform:translateX(-50%);
+  max-width:90%; width:max-content; white-space:pre-wrap; text-align:center;
+  font:500 clamp(11px,1vw,15px)/1.65 system-ui; font-variant-numeric:tabular-nums;
+  color:white; padding:.7em 1.5em; background:#07161ed6; border-top:1px solid #b0d8e8a6;
+}
+#menu { overflow-y:auto; justify-content:safe flex-end; }
+@media (max-height:940px) {
+  .menu-col { margin-bottom:2vh; }
+  .menu-list { margin-top:2.8vh; }
+  .menu-item { padding:1vh 0; }
+  .wordmark { font-size:min(11vh,8.4vw); }
+}
