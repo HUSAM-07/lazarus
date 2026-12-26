@@ -242,14 +242,18 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       float pCurve, pThin, pOcc, pPx, pPore, pLine;
       vec3 pSoft;
       ${BUMP}`,
-    // vA: lips, beard, scalp, redness. vB: lids, thinness, curvature, nail (hands) or the pink corner of the eye (head).
+    // vA uses head channels for lips, beard and scalp, and hand channels
+    // for the nail's free edge, creases and palm. Redness is shared.
     fColor: /* glsl */ `
       vec3 mm = vRest * 1000.0;
       pPx = max(length(dFdx(mm)), length(dFdy(mm)));           // millimetres to a pixel
       float isHead = step(1200.0, mm.y) * step(abs(mm.x), 130.0);
       vec4 n1 = texture(pNoise, mm / 95.0), n2 = texture(pNoise, mm / 23.0 + 0.31), n3 = texture(pNoise, mm / 8.6);
       vec4 kA = clamp(vA, 0.0, 1.0), kB = clamp(vB, 0.0, 1.0);
-      float lip = kA.x, beard = kA.y, scalp = kA.z, red = kA.w, lid = kB.x, nail = (1.0 - isHead) * kB.w, pink = isHead * kB.w * 2.0;
+      float lip = kA.x * isHead, beard = kA.y * isHead, scalp = kA.z * isHead;
+      float red = kA.w, lid = kB.x, nail = (1.0 - isHead) * kB.w, pink = isHead * kB.w * 2.0;
+      float nailEdge = (1.0 - isHead) * min(nail, kA.x), handCrease = (1.0 - isHead) * kA.y;
+      float palm = (1.0 - isHead) * kA.z * (1.0 - nail);
       vec3 c = uSkin;
       // On the head, from the pupils' level: height, and distance from the middle (mm).
       float hy = mm.y - HEAD_MM, hx = abs(mm.x), nose = isHead * smoothstep(17.0, 7.0, hx) * smoothstep(-54.0, -44.0, hy) * smoothstep(8.0, -8.0, hy) * step(mm.z, HEAD_Z);
@@ -307,7 +311,11 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       vec3 lipC = uSkin * vec3(0.80, 0.525, 0.515) * (0.88 + 0.34 * (n2.g - 0.5) + 0.22 * crease);
       c = mix(c, lipC, lip * 0.82);
       c = mix(c, uSkin * vec3(0.98, 0.77, 0.74), pink);
-      c = mix(c, uSkin * vec3(1.12, 1.02, 1.02) + 0.02, nail * 0.75);
+      c = mix(c, uSkin * vec3(1.19, 1.23, 1.27), palm * .32);
+      c *= 1.0 - handCrease * (.13 + .07 * red) * (1.0 - smoothstep(.65, 2.7, pPx));
+      vec3 nailBed = uSkin * vec3(1.19, .94, .95) + .028;
+      c = mix(c, nailBed, .72 * nail);
+      c = mix(c, uSkin * vec3(1.22, 1.27, 1.29) + .17, .84 * nailEdge);
       // Register the original portrait to the sculpt in millimetres. Leave the moving lids and lips to their geometry.
       if (uFacesReady > 0.5 && isHead > 0.5 && mm.z < HEAD_Z - 18.0 && pPx < 6.0) {
         vec2 uv = vec2(0.506 - mm.x * 0.00675, 0.273 - hy * 0.00665);
@@ -326,7 +334,8 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       roughnessFactor = mix(0.62, 0.49, max(tz * 0.7, max(nose, brow * smoothstep(50.0, 20.0, hx) * 0.9))) + 0.16 * (n2.r - 0.5) + 0.10 * (n1.g - 0.5) + 0.12 * pPore + 0.04 * (1.0 - isHead);
       roughnessFactor = mix(roughnessFactor, 0.36, lip * 0.75);
       roughnessFactor = mix(roughnessFactor, 0.34, lid * 0.35 + pink * 0.8);
-      roughnessFactor = mix(roughnessFactor, 0.27, nail);
+      roughnessFactor = mix(roughnessFactor, .37 + .14 * (n2.r - .5), nail);
+      roughnessFactor += .045 * palm + .025 * handCrease;
       roughnessFactor = mix(roughnessFactor, 0.8, max(scalp, beard * 0.25));`,
     fNormal: /* glsl */ `
       pSoft = normal;
@@ -336,6 +345,8 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
         float h = f1 * bare * (-0.105 * pPore + 0.06 * (texture(pNoise, mm / 5.1).g - 0.5));
         h += f2 * bare * (0.17 * (n2.g - 0.5) * (1.0 - 0.5 * lip) - 0.15 * pLine);
         h += f3 * bare * 0.24 * (n1.g - 0.5) * (1.0 - lip);
+        h -= f2 * .19 * handCrease;
+        h += f1 * nail * .025 * (n3.g - .5);
         // Skin round the eyes is creased along the lids.
         h += f2 * lid * 0.12 * (texture(pNoise, vec3(mm.x / 60.0, mm.y / 11.0, mm.z / 60.0)).g - 0.5);
         h -= f2 * lip * 0.13 * smoothstep(0.55, 0.2, crease);
@@ -379,10 +390,10 @@ export function suitMaterial(earth: boolean, u: Uniforms, cloth: Color, name: st
   const m = new MeshStandardMaterial({ roughness: 0.85, side: DoubleSide });
   return join(m, `suit${earth ? "e" : ""}`, earth, {
     uniforms,
-    vPars: `${SUIT_V.vPars}\nuniform float uBare;\nattribute vec4 aCol;\nattribute vec4 aPar;\nattribute vec2 aUv;\nvarying vec4 vCol;\nvarying vec4 vPar;\nvarying vec2 vTex;\nvarying vec3 vRest;\nvarying vec3 vRestN;`,
+    vPars: `${SUIT_V.vPars}\nuniform float uBare;\nattribute vec4 aCol;\nattribute vec4 aPar;\nattribute vec2 aUv;\nvarying vec4 vCol;\nvarying vec4 vPar;\nvarying vec2 vTex;\nvarying vec3 vRest;\nvarying vec3 vRestN;\nvarying float vBend;`,
     vNormal: SUIT_V.vNormal,
     vBegin: `${SUIT_V.vBegin}
-      vCol = vec4(aCol.rgb * aCol.rgb, aCol.a); vPar = aPar; vTex = aUv; vRest = position; vRestN = normal;`,
+      vCol = vec4(aCol.rgb * aCol.rgb, aCol.a); vPar = aPar; vTex = aUv; vRest = position; vRestN = normal; vBend = pFlex();`,
     // Bare arms (Person.setArms): below the shoulder every point goes to one on the upper arm's axis, where it covers no pixel. All by the same bone: by their own, a bent elbow
     // would pull that one point apart into ribbons. No `discard`: it would cost the whole suit its early depth test.
     vPlace: `if (uBare > 0.0) {
@@ -393,7 +404,7 @@ export function suitMaterial(earth: boolean, u: Uniforms, cloth: Color, name: st
     fPars: /* glsl */ `
       uniform highp sampler3D pNoise;
       uniform vec3 uCloth; uniform sampler2D uPatches;
-      varying vec4 vCol; varying vec4 vPar; varying vec2 vTex; varying vec3 vRest; varying vec3 vRestN;
+      varying vec4 vCol; varying vec4 vPar; varying vec2 vTex; varying vec3 vRest; varying vec3 vRestN; varying float vBend;
       float pOcc, pWeave, pH;
       ${BUMP}
       // Twill: diagonal ribs of 0.7 mm, threads across them.
@@ -414,6 +425,13 @@ export function suitMaterial(earth: boolean, u: Uniforms, cloth: Color, name: st
       float fw = 1.0 - smoothstep(0.05, 0.13, px), tw = twill(tp);
       c *= 1.0 - pWeave * fw * 0.32 * (1.0 - tw);
       pH = pWeave * fw * tw * 0.09;
+      // The deep drape is in the mesh. Smaller compression creases show
+      // up at elbows and knees as the cloth bends, then fade at distance.
+      float compression = smoothstep(.19, .78, vBend) * cloth * (1.0 - smoothstep(1.5, 7.0, px));
+      float grain = sin((mm.y - .60 * abs(mm.x) + .25 * mm.z) * .29 + n2.r * 2.6);
+      float fold = pow(.5 + .5 * grain, 5.0) * compression;
+      c *= 1.0 + compression * .065 - fold * .21;
+      pH -= fold * .43;
       if (vPar.w > 0.5) {
         vec4 e = texture2D(uPatches, vTex);
         // Embroidery: satin stitch, slightly shiny, running across the shapes.
@@ -443,6 +461,12 @@ export function suitMaterial(earth: boolean, u: Uniforms, cloth: Color, name: st
 }
 
 // ------------------------------------------------------------------ hair
+const HAIR_V = {
+  vPars: "attribute vec4 aH;\nuniform vec3 uHairFlex;\nvarying vec4 vH;",
+  vBegin: `vH = aH;
+    float tip = aH.x * aH.x * (1.0 - step(.12, aH.w)) * smoothstep(1.71, 1.79, position.y);
+    transformed += uHairFlex * tip * (.69 + .48 * aH.z);`,
+};
 export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
   const uniforms: Uniforms = { ...u, pLocks: { value: sharedTextures().locks }, uHair: { value: look.hair } };
   const m = new MeshStandardMaterial({ roughness: 0.6, side: DoubleSide, alphaTest: 0.42 });
@@ -450,8 +474,8 @@ export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
   return join(m, `hair${earth ? "e" : ""}`, earth, {
     uniforms,
     // aH: along (0 root..1 tip), across (0..1), random, kind (0 lock, 0.25 clipped hair, 0.5 brow, 1 lash). aT: the strand's direction.
-    vPars: "attribute vec4 aH;\nattribute vec3 aT;\nvarying vec4 vH;\nvarying vec3 vTan;",
-    vBegin: "vH = aH;",
+    vPars: `${HAIR_V.vPars}\nattribute vec3 aT;\nvarying vec3 vTan;`,
+    vBegin: HAIR_V.vBegin,
     vEnd: "{ vec3 t = aT;\n#ifdef USE_SKINNING\n t = (skinMatrix * vec4(t, 0.0)).xyz;\n#endif\n vTan = normalMatrix * t; }",
     fPars: "uniform sampler2D pLocks;\nuniform vec3 uHair;\nvarying vec4 vH;\nvarying vec3 vTan;\nvec3 pT; float pDeep, pLock;",
     fColor: /* glsl */ `
@@ -468,7 +492,7 @@ export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
       pDeep = pLock > 0.5 ? smoothstep(-0.1, 0.62, vH.x) : 1.0;
       float rnd = fract(vH.z * 17.0);
       float along = clamp(vH.x, 0.0, 1.0);
-      vec3 c = uHair * (0.62 + 0.75 * tone) * (0.88 + 0.26 * rnd) * mix(0.8, 1.35, along);
+      vec3 c = uHair * (0.58 + 0.84 * tone) * (0.86 + 0.28 * rnd) * mix(0.77, 1.36, along);
       // A few sun-bleached strands.
       c = mix(c, c * vec3(1.7, 1.5, 1.3), step(0.9, rnd) * pLock);
       if (vH.w > 0.75) c *= 0.35;
@@ -586,7 +610,7 @@ export function depthMaterial(kind: "skin" | "suit" | "hair", u: Uniforms) {
       sh.vertexShader = must(must(sh.vertexShader, "#include <common>", `#include <common>\n${SUIT_V.vPars}`), "#include <begin_vertex>", `#include <begin_vertex>\n${SUIT_V.vBegin}`);
       return;
     }
-    sh.vertexShader = must(must(sh.vertexShader, "#include <common>", "#include <common>\nattribute vec4 aH;\nvarying vec4 vH;"), "#include <begin_vertex>", "#include <begin_vertex>\nvH = aH;");
+    sh.vertexShader = must(must(sh.vertexShader, "#include <common>", `#include <common>\n${HAIR_V.vPars}`), "#include <begin_vertex>", `#include <begin_vertex>\n${HAIR_V.vBegin}`);
     sh.fragmentShader = must(must(sh.fragmentShader, "#include <common>", "#include <common>\nuniform sampler2D pLocks;\nvarying vec4 vH;"), "#include <map_fragment>", "diffuseColor.a = vH.w < 0.12 ? texture2D(pLocks, vec2((floor(vH.z * 3.999) + 0.03 + 0.94 * vH.y) * 0.25, vH.x)).g : 0.0;");
   };
   m.customProgramCacheKey = () => `person-depth-${kind}`;

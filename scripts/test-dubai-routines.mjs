@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {rolldown} from "rolldown";
 
-const modules = ["arcade", "neighbours", "routines", "sites", "voiceCues"];
+const modules = ["arcade", "neighbours", "routines", "sites", "voiceCues", "figure", "motion", "face"];
 const app = await rolldown({input:"routines",plugins:[{
   name:"routines",resolveId:id=>id==="routines"?id:null,
   load:id=>id==="routines"?modules.map(name=>
@@ -10,7 +10,7 @@ const app = await rolldown({input:"routines",plugins:[{
 }]});
 const code = (await app.generate({format:"esm"})).output[0].code;
 await app.close();
-const {arcades, Neighbours, locals, voiceCues, COURTS, STORES, DUBAI_DAY_SECONDS, DUBAI_DAY_MINUTES,
+const {arcades, Neighbours, bodyMotion, residentScale, figure, motionLayout, DUBAI_PERSON, locals, voiceCues, COURTS, STORES, DUBAI_DAY_SECONDS, DUBAI_DAY_MINUTES,
   dubaiTimeLabel, routineAt} = await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
 
 const noInput = {justPressed: () => false};
@@ -191,3 +191,46 @@ for (const [i, story] of locals.entries()) {
 }
 assert.equal(count, voiceCues.flat().length);
 console.log("PASS", count, "Dubai caption and audio cue pairs");
+
+// Check the original asset and the leaner variant on the minimum WebGL2
+// attribute budget, including both shoes, finger geometry and the wristwatch.
+for (const low of [false, true]) {
+  const g = figure(low), triangles = g.index.count / 3;
+  assert.ok(Object.keys({...g.attributes,...DUBAI_PERSON,...motionLayout}).length <= 16);
+  assert.ok(triangles < (low ? 8000 : 16000));
+  for (const a of Object.values(g.attributes)) assert.ok(a.array.every(Number.isFinite));
+  const slots = new Set(g.attributes.aPaint.array.filter((_,i)=>i%4===0));
+  assert.equal(slots.has(7), !low); // fine nail geometry
+  assert.ok(slots.has(10) && slots.has(3));
+  console.log(low ? "Low" : "High", triangles, "triangles per resident");
+  g.dispose();
+}
+const motion = bodyMotion(), buf = new Float32Array(40);
+let worstSlide = 0, minSole = 1;
+for (const actor of new Neighbours().actors) {
+  for (const jog of [0,1]) {
+    const stride=1.42+.29*jog, stance=.5-.11*jog;
+    actor.stride=stride*residentScale[actor.id];
+    actor.walk=1+jog;
+    for (let frame=0; frame<240; frame++) {
+      const phase=frame/240;
+      actor.phase=phase*2*Math.PI;
+      motion(buf,16,actor,0,phase,1/240);
+      assert.ok(buf.every(Number.isFinite));
+      for (let j=0;j<2;j++) {
+        const k=16+4*j, theta=buf[k], phi=theta+buf[k+1];
+        const ankle=.91-buf[32]-.417*(Math.cos(theta)+Math.cos(phi));
+        const roll=phi+buf[k+2];
+        const sole=ankle-.073*Math.cos(roll)+Math.min(-.082*Math.sin(roll),.184*Math.sin(roll));
+        minSole=Math.min(minSole,sole);
+        const footPhase=(phase+.5*j)%1;
+        if(footPhase<stance){
+          const x=.417*(Math.sin(theta)+Math.sin(phi));
+          worstSlide=Math.max(worstSlide,Math.abs(x+stride*footPhase-stance*stride*.5));
+        }
+      }
+    }
+  }
+}
+console.log("Stance drift",worstSlide.toFixed(4),"m, lowest sole",minSole.toFixed(4),"m");
+assert.ok(minSole>-.003 && worstSlide<.006);

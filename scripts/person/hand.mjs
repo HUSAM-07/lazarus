@@ -47,7 +47,7 @@ export function hand(x, y, z) {
   for (const k in FINGERS) {
     const j = FINGERS[k], n = backOf[k], r = R[k];
     if (k !== "thumb") d -= 1.5 * dab(x, y, z, j[0][0] + n[0] * 9, j[0][1] + 3, j[0][2], 7, 7, 6);
-    for (const i of k === "thumb" ? [1, 2] : [1, 2]) {
+    for (const i of [1, 2]) {
       const cx = j[i][0] + n[0] * r[i], cy = j[i][1], cz = j[i][2] + n[2] * r[i], q = dab(x, y, z, cx, cy, cz, 5, 7, 6);
       if (q > 0.01) d += q * (-0.8 + 0.16 * Math.cos((y - cy) * 1.9));
       // Flexion crease on the palm side.
@@ -65,21 +65,43 @@ export function hand(x, y, z) {
     const px = x - n.c[0], py = y - n.c[1], pz = z - n.c[2], l = px * n.d[0] + py * n.d[1] + pz * n.d[2], w = px * n.side[0] + py * n.side[1] + pz * n.side[2], u = px * n.up[0] + py * n.up[1] + pz * n.up[2];
     if (abs(l) > 14 || abs(w) > 11 || abs(u) > 7) continue;
     const m = both(abs(w) - n.w, abs(l) - n.h * (l < 0 ? 1 - 0.18 * (w / n.w) ** 2 : 1.12 - 0.15 * (w / n.w) ** 2), 2.5);
-    // A shallow rim round the plate.
-    d += 0.55 * exp(-((m / 0.7) ** 2)) * smooth(-5, 0, u);
-    if (m < 0) d = max(d, u - 0.62 * n.r * 0.16 - -0.22 * ((w / n.w) ** 2) * -n.r * 0.9);
+    // The nail's bed is convex across its width. Sink it slightly into the
+    // cuticle, leaving the free edge separated from the fingertip pad.
+    d += 0.47 * exp(-((m / 0.72) ** 2)) * smooth(-5, 0, u);
+    if (m < 0) {
+      const plate = 0.68 - 0.78 * (w / n.w) ** 2 - 0.11 * (l / n.h) ** 2;
+      d = max(d, u - plate);
+    }
   }
   return d;
 }
 const LIFE = tube([[-19, -70, -26, 0], [-23, -62, -8, 0], [-22, -40, 0, 0], [-18, -20, -4, 0]]), HEAD = tube([[-17, -76, -28, 0], [-18, -74, -4, 0], [-18, -66, 26, 0]]);
 const tubeAt = (t, x, y, z) => (x < -4 ? t(x, y, z) : 99);
 export function handMasks(x, y, z) {
-  let nail = 0, red = 0;
+  let nail = 0, edge = 0, red = 0, creases = 0;
   for (const n of nails) {
     const px = x - n.c[0], py = y - n.c[1], pz = z - n.c[2], l = px * n.d[0] + py * n.d[1] + pz * n.d[2], w = px * n.side[0] + py * n.side[1] + pz * n.side[2], u = px * n.up[0] + py * n.up[1] + pz * n.up[2];
-    if (u > -3 && abs(l) < 14 && abs(w) < 11) nail = max(nail, smooth(0.6, -0.5, both(abs(w) - n.w, abs(l) - n.h * 1.05, 2.5)));
+    if (u > -3 && abs(l) < 14 && abs(w) < 11) {
+      const mask = smooth(0.6, -0.55, both(abs(w) - n.w, abs(l) - n.h * 1.05, 2.5));
+      nail = max(nail, mask);
+      edge = max(edge, mask * smooth(n.h * 0.73, n.h * 0.98, l + 0.12 * w * w / n.w));
+    }
   }
-  for (const k in FINGERS) for (const i of [0, 1, 2]) red = max(red, 0.7 * dab(x, y, z, ...FINGERS[k][i], 14, 9, 12));
-  red = max(red, 0.8 * smooth(-4, -16, x) * smooth(0, -30, y), 0.7 * smooth(-150, -175, y));
-  return { nail, red: clamp(red, 0, 1) };
+  const palm = smooth(-5, -16, x) * smooth(0, -29, y);
+  for (const k in FINGERS) {
+    const joints = FINGERS[k], n = backOf[k];
+    for (const i of [0, 1, 2]) {
+      const j = joints[i], r = R[k][i];
+      red = max(red, 0.7 * dab(x, y, z, ...j, 14, 9, 12));
+      if (i > 0) {
+        const mid = dab(x, y, z, j[0] + n[0] * r, j[1] + 1.2, j[2] + n[2] * r, 5.4, 1.3, 6.7);
+        const second = dab(x, y, z, j[0] + n[0] * r, j[1] - 1.7, j[2] + n[2] * r, 5.4, 1.1, 5.6);
+        creases = max(creases, mid * .8, second * .48);
+      }
+    }
+  }
+  creases = max(creases, palm * exp(-((tubeAt(LIFE, x, y, z) / 1.6) ** 2)), palm * exp(-((tubeAt(HEAD, x, y, z) / 1.7) ** 2)));
+  red = max(red, 0.55 * palm, 0.57 * smooth(-145, -176, y));
+  // Reuse the head-only channels on hand vertices for the edge, creases and palmar skin.
+  return { nail, lip: edge, beard: creases, scalp: palm, red: clamp(red, 0, 1) };
 }

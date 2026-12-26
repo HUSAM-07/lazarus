@@ -4,7 +4,10 @@ import {body,peopleMaterial,PERSON,STRIDE} from "../street/body";
 import {Crowd,Shape,type V3} from "../street/mesh";
 import type {EarthCtx,EarthFrame,SolidBox} from "../types";
 import type {Neighbours} from "./neighbours";
-import {DUBAI_PERSON,residentExpressions} from "./face";
+import {DUBAI_PERSON,residentExpressions,residentScale} from "./face";
+import {figure} from "./figure";
+import {figureMaterial} from "./figureMaterial";
+import {bodyMotion,motionLayout} from "./motion";
 import {COURTS} from "./sites";
 import type {Road} from "./city";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
@@ -84,15 +87,15 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   };
   const closePalm=instance(palm(false),low?34:72,"Date palms, individual fronds"),farPalm=instance(palm(true),low?660:1150,"Date palm avenues");
   const lights=instance(lamp(),low?64:145,"Twin boulevard streetlights"),cars=instance(sedan(),low?135:225,"Dubai moving taxis and saloons");
-  const expressions=residentExpressions();
-  const locals=new Crowd(body(low?1:0,false,false,true).geometry(),peopleMaterial(low,true),neighbours.actors.length,DUBAI_PERSON,"Dubai regulars");
+  const expressions=residentExpressions(),motion=bodyMotion();
+  const locals=new Crowd(figure(low),figureMaterial(low),neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
   group.add(locals.mesh);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
   const dark=new ShaderMaterial({uniforms:{...earthUniforms},transparent:true,depthWrite:false,vertexShader:`
     ${EARTH_LIGHT_GLSL} varying vec2 card;void main(){card=uv*2.-1.;vec3 wp=(instanceMatrix*vec4(position,1.)).xyz;
     gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);}`,
     fragmentShader:`varying vec2 card;void main(){float a=1.-smoothstep(.38,1.,dot(card,card));gl_FragColor=vec4(.028,.026,.020,.35*a);}`});
-  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most+locals.most);
+  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most+3*locals.most);
   contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
   function contact(x:number,z:number,angle:number,w:number,d:number){
     if(contacts.count>=contacts.instanceMatrix.count)return;
@@ -170,13 +173,21 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       if((a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2>120**2)continue;
       const o=locals.next(),d=locals.data;
       d[o]=a.x;d[o+1]=a.y;d[o+2]=a.z;d[o+3]=a.yaw;
-      d[o+4]=a.phase;d[o+5]=a.walk;d[o+6]=a.seed;d[o+7]=neighbours.pose(a);
+      d[o+4]=a.phase;d[o+5]=a.walk;d[o+6]=a.seed;d[o+7]=neighbours.pose(a)%8;
       const dx=p.x-a.x,dz=p.z-a.z,horizontal=Math.hypot(dx,dz),speaking=neighbours.speaker===a;
       const turn=a.yaw-Math.atan2(-dz,dx),yaw=Math.atan2(Math.sin(turn),Math.cos(turn));
       const pitch=Math.atan2(p.y-a.y-a.eyeHeight,Math.max(horizontal,.55));
-      const nearby=horizontal<4&&Math.abs(p.y-a.y-a.eyeHeight)<1.4&&Math.abs(yaw)<1.17?(1-horizontal/4)*(1-a.walk):0;
+      const nearby=horizontal<4&&Math.abs(p.y-a.y-a.eyeHeight)<1.4&&Math.abs(yaw)<1.17?(1-horizontal/4)*Math.max(0,1-a.walk):0;
       expressions(d,o+8,a.id,f.time,f.dt,Math.max(-.62,Math.min(.62,yaw)),Math.max(-.32,Math.min(.29,pitch)),speaking,nearby,a.warmth);
+      motion(d,o+16,a,d[o+7],f.time,f.dt);
       contact(a.x+.10,a.z+.08,a.yaw,.87,.57);
+      if(horizontal<25){
+        const c=Math.cos(a.yaw),s=Math.sin(a.yaw);
+        for(let j=0;j<2;j++){
+          const x=(d[o+19+j*4]+.045)*residentScale[a.id],z=(j ? .093 : -.093)*residentScale[a.id];
+          contact(a.x+x*c+z*s,a.z-x*s+z*c,a.yaw,.41,.18);
+        }
+      }
     }
     locals.flush();
     // Pass on the outside of the two resident lanes and behind the stopping

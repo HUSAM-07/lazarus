@@ -36,6 +36,7 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     console.log(name,result);
     assert.equal(result.id,id);
     assert.equal(result.atlas,1);
+    assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.uniforms.uWardrobeReady.value'),1);
     assert.ok(result.cache<=2 && result.peak-result.min>.16 && result.other<.09);
   };
   const words=()=>p.ev('document.querySelector(".street-dialogue").innerText');

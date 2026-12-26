@@ -9,7 +9,8 @@ function flow(p, n) {
   // Sides and back: down, leaning back from the face; the nape straight down.
   const side = [0, -1, z > -40 ? -0.75 : -0.15];
   // Top: from the front hairline back over the crown, parted by a slight sweep to one side, turning at the whorl.
-  const up = [0.42 + x * 0.006, 0.25, -1];
+  const part = smooth(-32, -14, x);
+  const up = [mix(-0.28, 0.57, part) + x * 0.004, 0.24, -1];
   const w = [x - 14, z + 52], wd = Math.hypot(...w), whorl = exp(-((wd / 34) ** 2));
   const t = [mix(side[0], up[0], top), mix(side[1], up[1], top), mix(side[2], up[2], top)];
   const sp = [(w[0] * 0.5 - w[1] * 0.9) / (wd + 4), -0.1, (w[1] * 0.5 + w[0] * 0.9) / (wd + 4)];
@@ -22,9 +23,10 @@ function cut(p, inside) {
   const front = smooth(20, 70, z) * top;
   // The cut is blended over 6 cm, higher at the back: any quicker and the top sits on the sides like a lid.
   const long = smooth(38, 102, y + 0.3 * z);
-  const len = mix(mix(5.5, 15, smooth(-55, 50, y)), 43 + 10 * front, long) * mix(0.62, 1, edge);
-  const lift = mix(mix(1.4, 4.2, smooth(-50, 50, y)), 11 + 9 * front, long) * mix(0.45, 1, edge);
-  return { len, lift, long, width: mix(3.0, 5.0, top), top, front, X };
+  const fade = smooth(-38, 58, y - 0.13 * X), sweep = smooth(-30, 18, x);
+  const len = mix(mix(3.5, 16, fade), 38 + 17 * front * sweep, long) * mix(0.62, 1, edge);
+  const lift = mix(mix(1.1, 4.2, fade), 10 + (5 + 6 * sweep) * front, long) * mix(0.45, 1, edge);
+  return { len, lift, long, width: mix(2.8, 4.8, top), top };
 }
 /** → locks: [{pts: [[x,y,z]…], w, n: scalp normal, r: random, kind}] in head millimetres. */
 export function comb(scalp, seed = 11) {

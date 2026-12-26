@@ -70,7 +70,7 @@ function resident(id:number,minute:number) {
   return {id,i,vendor,eyeHeight:1.638*residentScale[id],warmth:0,routine,visit,path:[] as ReturnType<typeof pathBetween>,station:first.place,
     x:court.x+first.place.x,z:court.z+first.place.z,y:6.15,wait:first.hold,activity:first.activity,
     name:vendor?person.owner:person.visitor, visible:first.place.home===undefined, yaw:first.yaw,
-    phase:id*.91,walk:0,role:person.roles[id%2],seed:.129+id*.107,met:false,known:false,
+    phase:id*.91,walk:0,stride:STRIDE*residentScale[id],role:person.roles[id%2],seed:.129+id*.107,met:false,known:false,
     speed:vendor?1.18:i===3?1.48:1.18+.06*i};
 }
 export type Local=ReturnType<typeof resident>;
@@ -167,8 +167,10 @@ export class Neighbours {
             yaw=Math.atan2(-dz,dx);
             a.x+=dx*travel/len;a.z+=dz*travel/len;
             const last=Math.floor(a.phase/Math.PI);
-            a.phase+=travel*2*Math.PI/STRIDE;
-            moving=Math.min(1,speed/1.25);
+            const run=Math.min(1,Math.max(0,(speed-1.65)/.66));
+            a.stride=(STRIDE+.29*run)*residentScale[a.id];
+            a.phase=(a.phase+travel*2*Math.PI/a.stride)%(Math.PI*2);
+            moving=1+run;
             if(p && last!==Math.floor(a.phase/Math.PI)){
               const d=Math.hypot(a.x-p.x,a.z-p.z);
               if(d<9)step(a.x,a.z,d);
@@ -182,6 +184,7 @@ export class Neighbours {
       }
     }
     a.walk+=(moving-a.walk)*(1-Math.exp(-dt*14));
+    if(moving===0 && a.walk<.001)a.walk=0;
     a.yaw+=Math.atan2(Math.sin(yaw-a.yaw),Math.cos(yaw-a.yaw))*(1-Math.exp(-dt*9));
   }
 

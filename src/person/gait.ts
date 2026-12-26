@@ -96,6 +96,8 @@ export class Mover {
   /** 0..1, read by the cloth: how far each joint is into its bend [elbow, knee, hip, shoulder] left, right. */
   readonly flexL = new Vector4();
   readonly flexR = new Vector4();
+  /** Deflection of the unpinned hair tips, in metres before skinning. */
+  readonly hairFlex = new Vector3();
   /** Lids, 0 open .. 1 shut. */
   blink = 0;
   private feet: [Foot, Foot];
@@ -153,6 +155,8 @@ export class Mover {
       this.mode = p.mode;
       this.lastY = root.position.y;
       this.mix = 1;
+      this.gaitK = this.runK = this.lean = this.crouch = this.crouchV = this.bank = 0;
+      this.hairFlex.set(0, 0, 0);
     }
     if (p.mode !== this.mode) {
       // Walk ↔ run ↔ idle blend through their own parameters; the rest need a cross-fade.
@@ -179,8 +183,14 @@ export class Mover {
     if (Number.isNaN(p.phase)) this.phase += (p.speed / strideAt(p.speed)) * 2 * PI * dt;
     else this.phase = p.phase; // running backwards through it, he walks backwards
     this.bank += (clamp(p.turn * v * 0.045, -0.16, 0.16) - this.bank) * ease(5);
-    this.crouchV += (-150 * this.crouch - 15 * this.crouchV) * dt;
-    this.crouch = clamp(this.crouch + this.crouchV * dt, -0.03, 0.34);
+    // Integrate the damped landing spring exactly. A slow frame should not
+    // send the knees back in the opposite direction on the next frame.
+    const damping = 7.5, frequency = sqrt(150 - damping * damping);
+    const c = cos(frequency * dt), s = sin(frequency * dt), decay = exp(-damping * dt);
+    const height = this.crouch, swing = (this.crouchV + damping * height) / frequency;
+    const landed = height * c + swing * s;
+    this.crouch = clamp(landed * decay, -0.03, 0.34);
+    this.crouchV = (frequency * (swing * c - height * s) - damping * landed) * decay;
 
     this.look(p, dt, t);
     if (seated) this.seat(p, t);
@@ -190,6 +200,11 @@ export class Mover {
     else this.tread(p, v, dt, t, yaw0);
     this.hands(p, t);
     this.finish(dt);
+    this.hairFlex.lerp(V4.set(
+      clamp(-p.turn, -2, 2) * .00055 + this.gaitK * .0011 * sin(this.phase - .62),
+      this.gaitK * (.0007 + .0008 * this.runK) * cos(2 * this.phase - .8) - .005 * this.crouch,
+      this.gaitK * (.0006 + .0006 * this.runK) * sin(2 * this.phase - .3),
+    ), ease(13));
   }
 
   /** Opposite hand and foot exchange rungs while the other pair bears weight. */
@@ -361,7 +376,8 @@ export class Mover {
       b[`shoulder${c}`].rotation.set(sh, s * mix(0.05, 0.28 * smooth(-0.6, 1, swing), run * G), s * (0.105 + 0.03 * W * s + this.crouch * 0.8 + 0.05 * run * G), "YXZ");
       const el = mix(0.24 + 0.05 * wander(t * 0.7, 8 + s), 0.24 + 0.26 * vig * smooth(-0.7, 1, swing), G);
       b[`elbow${c}`].rotation.set(mix(el, 1.5 + 0.35 * swing, run * G) + this.crouch * 0.8, 0, 0);
-      b[`wrist${c}`].rotation.set(0.05 - 0.08 * swing, s * mix(0.42, 0.15, run * G), s * -0.06);
+      const roll = mix(.37 + .13 * swing, .20 + .14 * swing, run * G);
+      b[`wrist${c}`].rotation.set(.046 - .10 * swing, s * roll, s * (-.052 + .045 * swing));
       b[`clav${c}`].rotation.set(0, s * 0.05 * swing * mix(1, 2, run), s * (0.012 * breathe - 0.01 + W * s * 0.02));
     }
   }
@@ -505,21 +521,33 @@ export class Mover {
 
   // -------------------------------------------------------------------- hands, head, helpers
   private hands(p: PersonPose, t: number) {
-    const b = this.bones, grip = p.mode === "drive" || p.mode === "climb" || p.controls ? 1 : 0, fist = this.runK * this.gaitK;
+    const b = this.bones, fixedGrip = p.mode === "drive" || !!p.controls;
+    const fist = this.runK * this.gaitK, seated = p.mode === "sit";
     for (const s of [-1, 1] as const) {
       const c = s < 0 ? "L" : "R";
+      const swing = -s * cos(this.phase - .56) * this.gaitK;
+      const loosen = p.mode === "swim" ? .11 : p.mode === "air" ? .075 : .07 * swing;
+      // On the ladder, the trailing hand closes around a rung while the
+      // leading hand extends. Steering and flight controls keep their fit.
+      const grip = fixedGrip ? 1 : p.mode === "climb" ? 1 - smooth(.28, .87, .5 + .5 * s * cos(this.phase)) * .83 : 0;
       FINGERS.forEach((f, i) => {
-        const w = wander(t * 0.5 + i * 0.7, i + s * 2) * 0.05 * (1 - grip);
+        const w = wander(t * 0.53 + i * 0.7, i + s * 2) * .027 * (1 - grip);
         if (f === "thb") {
           const [x, y, z, z2, z3] = GRIP.thumb;
-          b[`thb1${c}`].rotation.set(mix(0.1 + 0.35 * fist, x, grip), s * mix(mix(-0.08, 0.35, fist), y, grip), s * mix(-0.22 - 0.35 * fist, z, grip));
-          b[`thb2${c}`].rotation.set(0.12 * fist, 0, s * mix(-0.18 - 0.45 * fist, z2, grip));
-          b[`thb3${c}`].rotation.set(0, 0, s * mix(-0.25 - 0.6 * fist, z3, grip));
+          b[`thb1${c}`].rotation.set(mix(.09 + .35 * fist, x, grip),
+            s * mix(mix(-.11 + .17 * swing, .35, fist), y, grip),
+            s * mix(-.18 - .35 * fist + .36 * loosen, z, grip));
+          b[`thb2${c}`].rotation.set(.12 * fist * (1 - grip), 0, s * mix(-.16 - .42 * fist, z2, grip));
+          b[`thb3${c}`].rotation.set(0, 0, s * mix(-.22 - .55 * fist, z3, grip));
           return;
         }
-        // Relaxed fingers curl more towards the little one.
-        const at = GRIP.bend[f], k = i - 1, q1 = mix(mix(0.46 + 0.07 * k, 0.85, fist), at[0], grip) + w, q2 = mix(mix(0.6 + 0.07 * k, 1.25, fist), at[1], grip) + w, q3 = mix(mix(0.28 + 0.03 * k, 0.55, fist), at[2], grip);
-        b[`${f}1${c}`].rotation.set(mix((1.2 - k) * 0.018, at[3], grip), 0, s * -q1);
+        // The fingers trail the arm, and the little finger curls deepest.
+        const at = GRIP.bend[f], k = i - 1, release = seated ? 0 : loosen;
+        const q1 = mix(mix((seated ? .46 : .27) + .068 * k - release, .76, fist), at[0], grip) + w;
+        const q2 = mix(mix((seated ? .60 : .38) + .085 * k - .9 * release, 1.04, fist), at[1], grip) + w;
+        const q3 = mix(mix((seated ? .28 : .21) + .037 * k - .45 * release, .48, fist), at[2], grip);
+        const fan = (1.25 - k) * (.026 + .018 * swing);
+        b[`${f}1${c}`].rotation.set(mix(fan, at[3], grip), s * .017 * (1 - grip) * (k - 1), s * -q1);
         b[`${f}2${c}`].rotation.set(0, 0, s * -q2);
         b[`${f}3${c}`].rotation.set(0, 0, s * -q3);
       });
@@ -558,8 +586,11 @@ export class Mover {
     const b = this.bones;
     // Head: level and on its target whatever the trunk does; the neck takes 45 %.
     Q1.setFromEuler(b.pelvis.rotation).multiply(Q2.setFromEuler(b.spine.rotation)).multiply(Q3.setFromEuler(b.chest.rotation));
-    const seatedBack = 0;
-    Q4.setFromEuler(E1.set(this.headPitch + seatedBack, this.headYaw, this.bank * -0.2 + this.weight * 0.02 * (1 - this.gaitK), "YXZ"));
+    const step = (this.mode === "walk" || this.mode === "run") ? this.gaitK : 0;
+    // Keep the gaze ahead, with a few degrees of follow-through at each contact.
+    const nod = step * (.018 + .016 * this.runK) * sin(this.phase * 2 - .54);
+    const headSway = step * .016 * sin(this.phase - .45);
+    Q4.setFromEuler(E1.set(this.headPitch + nod, this.headYaw, this.bank * -0.2 + this.weight * 0.02 * (1 - this.gaitK) + headSway, "YXZ"));
     Q5.copy(Q1).invert().multiply(Q4); // head relative to the chest
     b.neck.quaternion.identity().slerp(Q5, 0.45);
     b.head.quaternion.copy(b.neck.quaternion).invert().multiply(Q5);

@@ -80,7 +80,8 @@ export function createPerson(opts: PersonOptions = {}): Person {
   const cloth = opts.cloth ?? new Color(0.056, 0.074, 0.102);
   const shadow = new SelfShadow(), mats: MeshStandardMaterial[] = [], geos: BufferGeometry[] = [], heads: Object3D[] = [], hands: Object3D[] = [], bare = { value: 0 };
   const mover = new Mover(root, bones);
-  const flex = { uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR } }, uniforms: Uniforms = { ...shadow.uniforms, ...flex, uBare: bare };
+  const flex = { uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR }, uHairFlex: { value: mover.hairFlex } };
+  const uniforms: Uniforms = { ...shadow.uniforms, ...flex, uBare: bare };
   let headOn = true, env: Texture | null = null, disposed = false, blinkTurn = 0.7;
   const eyes: { u: Uniforms; c: "L" | "R" }[] = [];
 

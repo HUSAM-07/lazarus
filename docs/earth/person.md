@@ -25,3 +25,9 @@
 
 ## Sources
 Scheuermann, *Practical Real-Time Hair Rendering and Shading* (SIGGRAPH 2004); Penner, *Pre-Integrated Skin Shading* (SIGGRAPH 2011); d'Eon & Luebke, *GPU Gems 3* ch. 14; Macklin et al., *Small Steps in Physics Simulation* (SCA 2019); Mikkelsen, surface-gradient bumps; lip heights from [a study of men's lips](https://pubmed.ncbi.nlm.nih.gov/35290428/); Winter, *Biomechanics and Motor Control of Human Movement* (table 4.1, gait curves); Perry & Burnfield, *Gait Analysis*.
+
+## Player detail and checks
+
+The hand generator adds nail beds, pale free edges and palm and joint masks. The skin shader reads them in the hand region. The flight suit adds fine creases at bent joints, fading with distance. Free wrists and fingers relax with the gait and change grip on a ladder. Driving and flight controls retain their fitted grip. Hair tips respond to turns, steps and landing compression in both the colour and shadow passes.
+
+Run `node scripts/person/test-player.mjs` after rebuilding `public/person.bin` to check decoding, nail and palm masks, first-person visibility, the hand poses and hair motion. With the game served on port 5198, give `node scripts/person/shots.mjs <existing-directory> bust,body,hands,walkF,run,drive` a directory for the visual checks.
