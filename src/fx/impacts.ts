@@ -35,6 +35,7 @@ export class ImpactFX {
   private sparkHeat = new Float32Array(MAX_SPARKS); // 0..1 for the shader
   private sparkSize = new Float32Array(MAX_SPARKS);
   private nextSpark = 0;
+  private active = false;
   private geo = new BufferGeometry();
 
   private flashes: { sprite: Sprite; life: number; max: number; size: number }[] = [];
@@ -42,6 +43,7 @@ export class ImpactFX {
   private light = new PointLight(new Color(1, 0.55, 0.25), 0, 900, 1.6);
 
   constructor(scene: Scene) {
+    this.geo.setDrawRange(0, 0);
     this.geo.setAttribute("position", new BufferAttribute(this.sparkPos, 3));
     this.geo.setAttribute("heat", new BufferAttribute(this.sparkHeat, 1));
     this.geo.setAttribute("size", new BufferAttribute(this.sparkSize, 1));
@@ -59,6 +61,7 @@ export class ImpactFX {
           varying float vHeat;
           void main() {
             vHeat = heat;
+            if (heat <= 0.) { gl_Position = vec4(2.,2.,2.,1.); gl_PointSize=1.; return; }
             vec4 mv = modelViewMatrix * vec4(position, 1.0);
             gl_PointSize = size * uScale / max(1.0, -mv.z); // perspective size
             gl_Position = projectionMatrix * mv;
@@ -98,6 +101,7 @@ export class ImpactFX {
 
   /** big = rock destroyed (bigger flash, more sparks, longer light); scale grows it further (missile warheads). */
   spawn(at: Vector3, normal: Vector3, big: boolean, scale = 1) {
+    this.active = true;
     const f = this.flashes[this.nextFlash++ % MAX_FLASHES];
     f.sprite.position.copy(at);
     f.sprite.visible = true;
@@ -115,17 +119,21 @@ export class ImpactFX {
       const len = Math.hypot(vx, vy, vz) || 1;
       const sp = speed * (0.3 + Math.random());
       vx = (vx / len) * sp; vy = (vy / len) * sp; vz = (vz / len) * sp;
-      this.sparkPos.set([at.x, at.y, at.z], s * 3);
-      this.sparkVel.set([vx, vy, vz], s * 3);
+      const j = s * 3;
+      this.sparkPos[j] = at.x; this.sparkPos[j+1] = at.y; this.sparkPos[j+2] = at.z;
+      this.sparkVel[j] = vx; this.sparkVel[j+1] = vy; this.sparkVel[j+2] = vz;
       this.sparkMaxLife[s] = this.sparkLife[s] = (big ? 0.9 : 0.45) * (0.5 + Math.random());
       this.sparkSize[s] = big ? 3 + Math.random() * 4 : 1.5 + Math.random() * 2;
     }
 
+    this.geo.attributes.size.needsUpdate = true;
     this.light.position.copy(at).addScaledVector(normal, 20);
     this.light.intensity = Math.max(this.light.intensity, (big ? 6e4 : 1.2e4) * scale);
   }
 
   update(dt: number) {
+    if (!this.active || dt <= 0) return;
+    let showing = false;
     for (const f of this.flashes) {
       if (!f.sprite.visible) continue;
       f.life -= dt;
@@ -133,19 +141,22 @@ export class ImpactFX {
         f.sprite.visible = false;
         continue;
       }
+      showing = true;
       const t = 1 - f.life / f.max; // 0 → 1
       f.sprite.scale.setScalar(f.size * (0.4 + t * 1.2));
       f.sprite.material.opacity = 1 - t;
     }
 
-    for (let i = 0; i < MAX_SPARKS; i++) {
+    let lastSpark = -1;
+    const drag = Math.exp(-1.5 * dt);
+    for (let i = 0; i < Math.min(this.nextSpark, MAX_SPARKS); i++) {
       if (this.sparkLife[i] <= 0) {
         this.sparkHeat[i] = 0;
         continue;
       }
       this.sparkLife[i] -= dt;
       const i3 = i * 3;
-      const drag = Math.exp(-1.5 * dt);
+      if (this.sparkLife[i] > 0) lastSpark = i;
       this.sparkVel[i3] *= drag;
       this.sparkVel[i3 + 1] *= drag;
       this.sparkVel[i3 + 2] *= drag;
@@ -156,9 +167,18 @@ export class ImpactFX {
     }
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.heat.needsUpdate = true;
-    this.geo.attributes.size.needsUpdate = true;
-
+    this.geo.setDrawRange(0, lastSpark + 1);
     this.light.intensity *= Math.exp(-9 * dt);
+    if (!showing && lastSpark < 0 && this.light.intensity < .01) this.clear();
+  }
+
+  clear() {
+    this.active = false;
+    this.light.intensity = 0;
+    this.nextSpark = 0;
+    this.sparkLife.fill(0);
+    this.geo.setDrawRange(0, 0);
+    for (const f of this.flashes) { f.life = 0; f.sprite.visible = false; }
   }
 }
 

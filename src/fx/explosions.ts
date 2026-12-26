@@ -27,14 +27,19 @@ export class Explosions {
     this.fire = new Billboards(scene, 1200, "fire", sunDir);
   }
 
-  /** A building settling into rubble sends rolling dust across its footprint. Reuse the smoke pool. */
-  masonryDust(x: number, floor: number, z: number, radius: number) {
-    const spread = Math.max(3, Math.min(24, radius));
-    for (let i=0;i<24;i++) {
-      const a=(i+Math.random())*Math.PI/12, dx=Math.cos(a), dz=Math.sin(a);
-      const r=spread*(.45+Math.random()*.4);
-      this.smoke.spawn(x+dx*r, floor+1+Math.random()*3, z+dz*r, dx*4, 2+Math.random()*3, dz*4,
-        {life:2.6+Math.random()*1.2, size0:3, size1:spread*.75+7, alpha:.45, heat:0, drag:.8});
+  /** The damage stage determines the dust colour, spread and lifetime. All stages reuse the smoke pool. */
+  buildingDust(x:number, y:number, z:number, radius:number, stage:1|2|3) {
+    const collapse=stage===3, count=collapse?32:stage===2?18:7;
+    const spread=Math.max(2,Math.min(collapse?25:15,radius))*(stage===1?.18:1);
+    for(let i=0;i<count;i++){
+      const a=2*Math.PI*(i+Math.random())/count, dx=Math.cos(a), dz=Math.sin(a);
+      const r=spread*(.35+Math.random()*.55), rise=(collapse?2.5:1.5)*Math.random();
+      const speed=(collapse?5:stage===2?3:1.2)*(.55+Math.random()*.8);
+      this.smoke.spawn(x+dx*r,y+.3+rise,z+dz*r,dx*speed,1.1+rise,dz*speed,{
+        life:(collapse?3.8:stage===2?2.5:1.1)+Math.random(), size0:stage===1?.6:1.9,
+        size1:collapse?spread*.75+6:stage===2?spread*.4+4:2.5, alpha:collapse?.47:.34,
+        heat:0, drag:.85, shade:.42+Math.random()*.15,
+      });
     }
   }
 

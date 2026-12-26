@@ -586,3 +586,9 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Share marked crossings, pedestrian signals and traffic yielding with the street simulation.
 - [x] Clear the Manhattan Bridge tower from the FDR lanes and check the drive in both directions.
 - [x] Add forward cruise trim, hover braking and a fictional arcade burst with synchronized building damage.
+
+## Hawk door crew and staged building damage
+
+- [x] Staff each side window with a dedicated operator, animate alternating pulses and add both door cameras.
+- [x] Give arcade missiles their own cooldown, exhaust, impact sound and three visible stages on procedural buildings.
+- [x] Match collision surfaces to settling façades and rubble, pool the effects, and check frame pacing during a collapse on the M4.

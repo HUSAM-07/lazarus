@@ -7,6 +7,7 @@ import { withHangarLight } from "../airport/indoor";
 import { EARTH_CURVE_GLSL, earthUniforms, withEarthLight } from "../light";
 import { HANGAR } from "../layout";
 import { HELICOPTER_DIMENSIONS as D, HELICOPTER_SITE as site, MAIN_BLADE_COUNT, NOMINAL_OMEGA } from "./site";
+import { createPulseCrew } from "./operators";
 
 type Pt = [number, number, number];
 /** One opaque batch per moving assembly. Geometry generators run once, in local metres. */
@@ -83,7 +84,7 @@ function shell(stations: Station[], surface: Surface, slices = 36, profile=.79) 
 }
 
 /** Cabin, flight deck and the open side-door apertures share longitudinal loft stations. */
-function cabin(body:Skin, glass:Skin, detail:Skin) {
+function cabin(body:Skin, glass:Skin, detail:Skin, crewPanes:Skin) {
   const stations:Station[]=[
     [-D.nose,.04,1.31,1.38],[-3.96,.41,1.08,1.52],[-3.77,.68,.89,1.63],[-3.54,.83,.76,1.76],
     [-3.23,1.01,.66,2.02],[-2.93,1.10,.59,2.35],[-2.57,1.18,.54,2.72],[-2.46,1.20,.53,2.76],
@@ -97,8 +98,9 @@ function cabin(body:Skin, glass:Skin, detail:Skin) {
     const windscreen=z>-3.54&&z<-2.55&&h>.11;
     const chin=z>-3.53&&z<-2.58&&h<-.1&&h>-.66;
     const cockpit=z>=-2.46&&z<-1.52&&h>-.04&&h<.80;
-    const quarterlight=z>=-1.44&&z<-.49&&h>.10&&h<.75;
-    if(windscreen||cockpit||quarterlight||chin) return [glass,0x93a4aa];
+    const quarterlight=z>=-1.44&&z<-.49&&h>-.18&&h<.75;
+    if(quarterlight)return [crewPanes,0x93a4aa];
+    if(windscreen||cockpit||chin) return [glass,0x93a4aa];
     return [body,h<-.55?BELLY:h>.76?DECK:OLIVE];
   },48,.46);
   // Nose brow, thin centre mullion, wipers and the rubber gaskets around each fixed windscreen.
@@ -447,13 +449,13 @@ function airframePaint() {
 }
 
 /** Original unarmed utility transport mesh; its silhouette is based on public Army Black Hawk photographs. */
-export function createHelicopterModel() {
-  const object=new Group(), body=new Skin(), glass=new Skin(), detail=new Skin();
+export function createHelicopterModel(low=false) {
+  const object=new Group(), body=new Skin(), glass=new Skin(), detail=new Skin(), crewPanes=new Skin();
   object.name="Black Hawk";
   const paint=airframePaint();
   const pane=withHangarLight(withEarthLight(new MeshStandardMaterial({vertexColors:true,color:0xa2b7bc,roughness:.13,metalness:.29,transparent:true,opacity:.28,depthWrite:false,side:DoubleSide,forceSinglePass:true})));
   const spinning=withHangarLight(withEarthLight(new MeshStandardMaterial({vertexColors:true,roughness:.53,metalness:.18,side:DoubleSide,transparent:true,forceSinglePass:true})));
-  cabin(body,glass,detail);tailAndEngines(body,detail);
+  cabin(body,glass,detail,crewPanes);tailAndEngines(body,detail);
   const bulbs=new Skin(), flasher=new Skin();
   for(const side of [-1,1]) {
     body.rod([side*1.94,2.49,8.39],[side*2.04,2.49,8.39],.049,FRAME);
@@ -466,7 +468,9 @@ export function createHelicopterModel() {
   const bulbMat=withEarthLight(new MeshBasicMaterial({vertexColors:true,toneMapped:false}),{unlit:true});
   const nav=bulbs.mesh(bulbMat,"position and landing lights"), beacon=flasher.mesh(bulbMat,"anti-collision light");
   const rolling=wheels(body,paint);
+  const pulseCrew=createPulseCrew(paint,low), smallWindows=crewPanes.mesh(pane,"Retracting operator windows");
   const airframe=body.mesh(paint,"Black Hawk airframe"), windows=glass.mesh(pane,"crew glazing"), cabinParts=detail.mesh(paint,"transport cabin and fittings");
+  airframe.userData.rigidShadow=true;
   const main=mainBlades().mesh(spinning,"main rotor"), tail=tailBlades().mesh(spinning,"tail rotor");
   main.position.set(0,D.hubHeight,D.mainHubZ);
   const tailGear=new Group();tailGear.position.set(...tailHub);tailGear.rotation.z=D.tailRotorTilt;tailGear.add(tail);
@@ -499,13 +503,18 @@ export function createHelicopterModel() {
   const blurMat=withEarthLight(new MeshBasicMaterial({color:0x738080,transparent:true,opacity:0,depthWrite:false,side:DoubleSide,forceSinglePass:true}),{unlit:true});
   const blur=smear.mesh(blurMat,"rotor exposure");main.add(blur);
   windows.renderOrder=2; blur.renderOrder=3;
-  object.add(airframe,windows,cabinParts,...rolling,main,tailGear,nav,beacon,shadow.mesh,instruments.panel,tailNumber.marks,...doors,anchors.seat,anchors.eye,anchors.door,anchors.chase,...anchors.passengers,...anchors.cabinDoors);
-  let panelTime=1, flashTime=0;
+  object.add(airframe,windows,smallWindows,pulseCrew.object,cabinParts,...rolling,main,tailGear,nav,beacon,shadow.mesh,instruments.panel,tailNumber.marks,...doors,anchors.seat,anchors.eye,anchors.door,anchors.chase,...anchors.passengers,...anchors.cabinDoors);
+  let panelTime=1, flashTime=0, windowOpen=0;
   function update(dt:number, p:HelicopterVisualPose) {
     object.position.set(p.x,p.y,p.z);object.quaternion.copy(p.quaternion);
     shadow.update(p);
     if(p.doorOpen!==undefined)setDoors(p.doorOpen);
     const rpm=Math.max(0,Math.min(1.15,p.rpm)), distance=p.cameraDistance??0;
+    const open=rpm>.65||p.grounded===false?1:0;
+    windowOpen+=Math.sign(open-windowOpen)*Math.min(Math.abs(open-windowOpen),dt*1.7);
+    smallWindows.scale.y=1-windowOpen*.96;smallWindows.position.y=1.24*(1-smallWindows.scale.y);
+    smallWindows.visible=distance<145&&windowOpen<.999;
+    pulseCrew.update(dt,distance);
     // The main rotor follows the integrated flight shaft; the geared tail uses the same angular speed.
     const rotation=dt*rpm*NOMINAL_OMEGA;
     main.rotation.y=p.rotorAngle ?? (main.rotation.y+rotation)%(2*Math.PI);
@@ -532,5 +541,5 @@ export function createHelicopterModel() {
     for(const g of gs)g.dispose();for(const m of mats)m.dispose();
     instruments.texture.dispose();tailNumber.texture.dispose();
   }
-  return {object,anchors,doors,setDoors,update,dispose};
+  return {object,anchors,doors,setDoors,pulseCrew,shadowCaster:airframe,update,dispose};
 }

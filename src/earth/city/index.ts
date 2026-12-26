@@ -5,7 +5,8 @@ import {
 import { mulberry32 } from "../../engine/noise";
 import { earthUniforms } from "../light";
 import type { EarthCtx, EarthFrame, EarthModule, HeightField, SolidBox, Solids } from "../types";
-import { BuildingDamage } from "./damage";
+import { BuildingDamage, type DamageStage } from "./damage";
+import { Rubble } from "./rubble";
 import { createBoats } from "./boats";
 import { BOX_LOD, boxGeometry, roundGeometry } from "./boxes";
 import { Kit, planBuildings, type KitItem, type Part, type Plan } from "./buildings";
@@ -36,6 +37,7 @@ export interface City extends EarthModule {
   readonly solids: Solids;
   strike(box: SolidBox, burst?: boolean): boolean;
   readonly damageRevision: number;
+  damageStage(id: number): DamageStage;
   roofHeight(id: number): number;
   advanceDamage(dt: number): void;
   resetDamage(): void;
@@ -86,7 +88,9 @@ interface Chunk {
 export function createCity(): City {
   const object = new Group();
   const solids = new SolidGrid();
-  const damage = new BuildingDamage();
+  const damage = new BuildingDamage(), rubble = new Rubble();
+  object.add(rubble.object);
+  damage.onRubble = (id, bounds) => rubble.add(id, bounds);
   const neighbours: SolidBox[] = [];
   let revision = 0;
   const chunks: Chunk[] = [];
@@ -387,22 +391,27 @@ export function createCity(): City {
     init,
     update,
     shadowCasters: () => casters,
-    solids,
+    solids: {
+      query: (x,z,r,out) => rubble.append(x,z,r,out,solids.query(x,z,r,out)),
+      deckAt: (x,z,y) => solids.deckAt(x,z,y),
+    },
+    damageStage: id => damage.stage(id),
     get damageRevision() { return revision; },
     roofHeight(id) {
       const building = plan!.buildings[id];
       return (building.parts[0] as Placed).foot + damage.height(id, building.height);
     },
     strike(box, burst = false) {
-      if (box.building === undefined || !plan) return false;
+      if (box.building === undefined || !plan || damage.stage(box.building) === 3) return false;
       const b = plan.buildings[box.building], lot = b.plan;
       const n = solids.query(lot.x, lot.z, Math.hypot(lot.hx, lot.hz) + 32, neighbours);
       revision++;
       return damage.strike(box.building, (b.parts[0] as Placed).foot, b.height, neighbours, n, burst);
     },
     advanceDamage: dt => damage.update(dt),
-    resetDamage() { damage.reset(); revision++; },
+    resetDamage() { damage.reset(); rubble.reset(); revision++; },
     dispose() {
+      rubble.dispose();
       for (const t of trash) t.dispose();
       object.traverse((o) => {
         if (o instanceof Mesh || o instanceof Points) o.geometry.dispose(), (o.material as Material).dispose();

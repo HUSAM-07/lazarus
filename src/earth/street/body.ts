@@ -50,7 +50,7 @@ const FACE: readonly (readonly number[])[] = [
 ];
 
 /** Faces +x, right is +z, feet at 0, 1.76 m tall. Colour slots travel as whole numbers. */
-export function body(level: 0 | 1 | 2, transport = false): Shape {
+export function body(level: 0 | 1 | 2, transport = false, operator = false): Shape {
   const s = new Shape(), pick = (n: number) => (level === 0 ? n : level === 1 ? Math.max(4, Math.round(n * 0.5)) : 4);
   // Shape stores √colour in 8 bits: this comes out as the slot itself.
   const as = (b: Bone, c: Slot) => s.as(b, [(c / 255) ** 2, 0, 0]);
@@ -141,6 +141,13 @@ export function body(level: 0 | 1 | 2, transport = false): Shape {
     loft(thin([[1.33, -0.1, 0, 0.022, 0.07], [1.4, -0.096, 0, 0.034, 0.09], [1.48, -0.076, 0, 0.048, 0.096], [1.56, -0.045, 0, 0.066, 0.093], [1.66, -0.022, 0, 0.09, 0.09]], [0, 2, 4]), pick(14));
     as(Bone.Hat, Slot.Hat);
     loft(thin([[1.655, 0, 0, 0.107, 0.088], [1.69, 0, 0, 0.11, 0.09], [1.74, -0.008, 0, 0.09, 0.075], [1.785, -0.014, 0, 0.045, 0.04]], [0, 1, 3]), pick(10), true);
+    if(operator) {
+      as(Bone.Head, Slot.Hat);
+      s.tube([[0,1.612,-.097],[-.012,1.705,-.093],[-.026,1.752,-.040],[-.026,1.752,.04],[-.012,1.705,.093],[0,1.612,.097]],.012,6);
+      for(const side of [-1,1])s.bar([-.006,1.609,.080*side],[-.006,1.609,.108*side],.045,.040,10);
+      s.tube([[.008,1.588,.102],[.070,1.562,.094],[.095,1.552,.052]],.006,5);
+      s.bar([.084,1.552,.045],[.103,1.553,.047],.009,.009,6);
+    }
     as(Bone.Pack, Slot.Bag);
     s.box(-0.27, 1.02, -0.14, -0.1, 1.42, 0.14, "X");
     if (level === 0) for (const d of [-1, 1]) s.box(-0.1, 1.38, d * 0.1 - 0.02, 0.1, 1.455, d * 0.1 + 0.02, "xXy").box(0.09, 1.1, d * 0.1 - 0.02, 0.135, 1.42, d * 0.1 + 0.02, "x");
@@ -303,17 +310,35 @@ void main() {
          bone == 11. && !cap || bone == 8. && seatId != 0. && seatId != 3. || slot >= 7.;
   float seated = clamp(aSet.w,0.0,1.0);
   float signal = max(0.0, aSet.w-1.0);
+#ifdef PULSE_OPERATOR
+  gone=bone==7.||bone==8.||bone==9.||bone==10.||bone==11.||slot>=7.;
+  if(bone==3.||bone==4.){
+    float press=bone==4.?signal:signal*.35;
+    turn(p,n,vec2(0.,1.13)*tall,(1.23-.38*press)*smoothstep(1.21,1.06,position.y));
+    turn(p,n,vec2(0.,1.40)*tall,(.46+.27*press)*smoothstep(1.45,1.33,position.y));
+  }
+  if(bone!=1.&&bone!=2.)turn(p,n,vec2(0.,.95)*tall,-.065*signal);
+#else
   if(bone==4.0 && signal>0.0){
     turn(p,n,vec2(0.0,1.13)*tall,1.08*signal*smoothstep(1.21,1.06,position.y));
     turn(p,n,vec2(0.0,1.40)*tall,.74*signal*smoothstep(1.45,1.33,position.y));
   }
+#endif
   if (onErrand && slot >= 7.)
     gone = !(hasPaper && slot == 7. || seatId == 2. && (slot == 9. || slot == 10.) ||
              seatId == 3. && slot == 11. || seatId == 5. && slot == 12.);
   if (seated > 0.) {
     if (bone == 1.0 || bone == 2.0) {
-      if (position.y < .49) turn(p,n,vec2(.012,.49)*tall,-1.4*seated);
+      float kneeFold=1.4;
+#ifdef PULSE_OPERATOR
+      // Feet tuck under the console and rest on the internal foot shelf.
+      kneeFold=2.10;
+#endif
+      if (position.y < .49) turn(p,n,vec2(.012,.49)*tall,-kneeFold*seated);
       turn(p,n,vec2(0.,.9)*tall,1.4*seated);
+#ifdef PULSE_OPERATOR
+      p.y+=.072*seated*(1.-smoothstep(.29,.49,position.y));
+#endif
     }
     p.y -= .88*tall*seated;
   }
@@ -333,6 +358,9 @@ void main() {
   if (role == 1.0) tone = .31;
   else if (role == 2.0) tone = .85;
   else if (role == 5.0) tone = .63;
+#ifdef PULSE_OPERATOR
+  woman=step(.5,seed);tone=seed<.5?.41:.84;
+#endif
   vFaceId = woman > 0.5 ? (tone > 0.55 ? 0.0 : 2.0) : (tone > 0.5 ? 1.0 : 3.0);
   vec3 skin = tone < 0.4 ? mix(vec3(0.56, 0.33, 0.23), vec3(0.44, 0.25, 0.16), tone * 2.5) : tone < 0.72 ? mix(vec3(0.38, 0.2, 0.115), vec3(0.24, 0.12, 0.066), (tone - 0.4) * 3.1) : mix(vec3(0.15, 0.072, 0.042), vec3(0.075, 0.037, 0.023), (tone - 0.72) * 3.5);
   vCol = slot < 0.5 ? cloth(r1, r2)
@@ -371,6 +399,14 @@ void main() {
   if (slot == 10.) vCol = vec3(.8,.78,.68);
   if (slot == 11.) vCol = position.y > .798 ? vec3(.21,.23,.24) : vec3(.033,.038,.041);
   if (slot == 12.) vCol = position.y < .652 ? vec3(.09,.078,.065) : vec3(.62,.46,.29);
+#ifdef PULSE_OPERATOR
+  if(slot==0.){
+    vCol=seed<.5?vec3(.065,.128,.158):vec3(.180,.091,.055);
+    if((bone==3.||bone==4.) && position.y>1.28 && position.y<1.34)vCol=vec3(.74,.49,.15);
+  }
+  if(slot==6.)vCol=vec3(.22,.17,.075);
+  vCol+=vec3(.018,.065,.083)*signal*max(0.,n.x+.2);
+#endif
 #endif
   vHow = vec2(slot, seed);
   air(vWp);
@@ -393,6 +429,13 @@ void main() {
   if (dot(n, v) > 0.0) n = -n;
   vec3 smoothN = n;
   float slot = max(vHow.x, 0.0), seed = vHow.y, w = length(fwidth(p)), near = 1.0 - smoothstep(0.004, 0.012, w), sheen = 0.0;
+#ifdef PULSE_OPERATOR
+  if(slot==0.&&p.x>.072&&p.y>1.01&&p.y<1.438){
+    float strap=1.-smoothstep(.014,.022+w,abs(abs(p.z)-(.074+.12*(p.y-1.02))));
+    a=mix(a,vec3(.043,.051,.050),strap);
+    if(p.y>1.24&&p.y<1.285&&p.z<-.02)a=mix(a,vec3(.54,.40,.14),strap);
+  }
+#endif
   if (slot == 8.0) {
     a *= 1.0 - .75 * (1.0 - smoothstep(.008, .013 + w, abs(p.z + .224)));
     if (p.x > .049 && p.y > .79 && p.y < .87 && abs(p.z + .224) < .086) a *= .33;

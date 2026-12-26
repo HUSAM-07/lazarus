@@ -35,10 +35,13 @@ Follow the amber line on the map to the square **H**. Climb above the apron to t
 | T | Engage forward cruise. Tap T again or pull back with S to brake toward a hover |
 | H | Toggle hover assist |
 | V / Alt + mouse | Switch cameras / look around the cockpit |
-| Click or X | Fire the fictional arcade pulse while airborne |
-| Z | Trigger a violet arcade burst while airborne |
+| Hold click or X | Command the two side-door operators to alternate arcade pulses while airborne |
+| Z | Launch an arcade missile. The instrument panel shows when the next one is ready |
+| B | Cycle through the port door camera, starboard door camera and previous view |
 | Y | Unload the six passengers after shutdown, or collect them near the helicopter before the rooftop walk |
 | R, then G | Shut down on the pad, wait for the rotor and step out |
+
+A fresh procedural building takes three missile hits to bring down. The first scorches the façade, the second drops the upper floors, and the third leaves a rubble pile. The two operators stay aboard when the six passengers disembark.
 
 On the roof, face a passenger and press **E** to talk. Use **1** or **2** to ask a question and **E** to say goodbye. Walk toward the exterior lift to bring the group with you. Wait for everyone to board, then press **F** inside. On Seventh Avenue the six head for different stops around the plaza. Find them again on the map and try **3** for a follow-up. You can call the lift for the return trip.
 

@@ -121,6 +121,17 @@ export class StreetAudio {
     if (entry) thump(this.ctx, this.out, t, 125, 44, .17, v * .095);
   }
 
+  hawkShot(missile: boolean, pan: number) {
+    const t = this.ctx.currentTime;
+    if (missile) {
+      thump(this.ctx, this.out, t, 154, 52, .24, .22);
+      burst(this.ctx, this.out, t, { color: "pink", freq: 580, freqEnd: 3100, q: 1.3, peak: .32, attack: .045, decay: .32, pan });
+    } else {
+      thump(this.ctx, this.out, t, 350, 110, .095, .13);
+      burst(this.ctx, this.out, t, { color: "white", freq: 2500, freqEnd: 760, q: 3, peak: .24, decay: .11, pan });
+    }
+  }
+
   impact(distance: number, heavy: boolean) {
     const v = (heavy ? .52 : .19) / (1 + distance * .018);
     if (v < .006) return;

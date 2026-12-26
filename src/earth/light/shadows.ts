@@ -331,8 +331,9 @@ export class ShipShadow {
 
   /** Returns the shadow's strength (0: nothing drawn). */
   update(who: Object3D | null, agl: number, time: number): number {
-    if (!who || agl > 500) return 0;
-    if (who !== this.who || Math.abs(time - this.scanned) > 2) {
+    if (!who || !who.visible || agl > 500) return 0;
+    const rigid = who.userData.rigidShadow === true;
+    if (who !== this.who || (!rigid && Math.abs(time - this.scanned) > 2)) {
       this.cachedRigid = null;
       this.scan(who);
       this.who = who;
@@ -340,22 +341,22 @@ export class ShipShadow {
     }
     who.updateWorldMatrix(true, true);
     const strength = 1 - Math.min(1, Math.max(0, (agl - 350) / 150));
-    // The car's purpose-built shadow proxy has a fixed mesh and no articulated
-    // children. Its sun-space texture depends only on its world transform.
-    if (who.userData.rigidShadow === true) {
-      if (who === this.cachedRigid && this.cachedMatrix.equals(who.matrixWorld)) return strength;
+    const { camera, renderer, radius: R } = this;
+    const center = this.part.min.copy(this.offset).applyMatrix4(who.matrixWorld);
+    this.pos.set(center.x, center.y, center.z, R);
+    // A rigid silhouette moves with this uniform. Only a turn or a change in scale
+    // changes the sun-space image; tiny attitude changes accumulate against the last bake.
+    if (rigid) {
+      if (this.cachedRigid === who && this.sameOrientationAndScale(who.matrixWorld)) return strength;
       this.cachedRigid = who;
       this.cachedMatrix.copy(who.matrixWorld);
     } else this.cachedRigid = null;
-    const { camera, renderer, radius: R } = this, c = this.part.min.copy(this.offset);
-    who.localToWorld(c);
-    this.pos.set(c.x, c.y, c.z, R);
     camera.left = camera.bottom = -R;
     camera.right = camera.top = R;
     camera.far = 4 * R;
     camera.updateProjectionMatrix();
-    camera.position.copy(c).addScaledVector(EARTH.sun, 2 * R);
-    camera.lookAt(c);
+    camera.position.copy(center).addScaledVector(EARTH.sun, 2 * R);
+    camera.lookAt(center);
     camera.updateMatrixWorld();
     this.scene.children = [who];
     offscreen(renderer, () => {
@@ -367,6 +368,17 @@ export class ShipShadow {
       renderer.setClearAlpha(alpha);
     });
     return strength;
+  }
+
+  private sameOrientationAndScale(matrix: Matrix4) {
+    const a = matrix.elements, b = this.cachedMatrix.elements;
+    for (let column = 0; column < 3; column++) {
+      for (let row = 0; row < 3; row++) {
+        const i = 4 * column + row;
+        if (Math.abs(a[i] - b[i]) > 0.0005) return false;
+      }
+    }
+    return true;
   }
 
   dispose() {

@@ -125,12 +125,14 @@ varying vec3 vL;
 flat varying vec4 vTint;
 flat varying float vMat;
 void main() {
-  vec3 l = position * aSize.xyz + aOff, n = normal;
+  // The integral part counts floors; damaged pieces compress their fixed trim by the same factor as the body.
+  float storeys = floor(aSize.w), squeeze = 1.0 - 2.0 * fract(aSize.w);
+  vec3 l = position * aSize.xyz + aOff * vec3(1.0,squeeze,1.0), n = normal;
   #ifdef LATTICE
-    l.y = position.y * aSize.y / aSize.w + aOff.y;
-    if (aMat.y > aSize.w - 0.5) l = vec3(0.0);
+    l.y = position.y * aSize.y / storeys + aOff.y*squeeze;
+    if (aMat.y > storeys - 0.5) l = vec3(0.0);
     vL = vec3(abs(n.x) > 0.8 ? l.z : l.x, aOff.y, l.z);
-    if (aMat.x > 6.5) vL = vec3(l.z / aSize.z, fract(position.y) + step(0.5, position.x) , 0.0) * vec3(1.0, aSize.y / aSize.w, 1.0);
+    if (aMat.x > 6.5) vL = vec3(l.z / aSize.z, fract(position.y) + step(0.5, position.x) , 0.0) * vec3(1.0, aSize.y / storeys, 1.0);
   #else
     vL = vec3(abs(n.x) > 0.8 ? l.z : l.x, l.y, l.z);
   #endif

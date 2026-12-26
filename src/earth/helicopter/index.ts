@@ -16,9 +16,12 @@ const up = new Vector3(0,1,0);
 
 export class Helicopter {
   readonly flight: HelicopterFlight;
-  readonly model = createHelicopterModel();
+  readonly model: ReturnType<typeof createHelicopterModel>;
   readonly passengers: Passengers;
-  inside = false;
+  private cockpit = false;
+  private crewView: -1 | 0 | 1 = 0;
+  get inside() { return this.cockpit && this.crewView === 0; }
+  missileRecharge = 0;
   private occupied = false;
   private hull: SolidBox = {x:0,z:0,hx:1.08,hz:2.58,y0:0,y1:0,angle:0};
   private eye = new Vector3();
@@ -36,18 +39,23 @@ export class Helicopter {
   private guidance = document.createElement("span");
   private instruments = document.createElement("strong");
   private controls = document.createElement("span");
+  private combat = document.createElement("span");
+  private hitTime = 0;
+  private hitLabel = "";
   private refresh = 1;
   private sound?: ReturnType<typeof rotorSound>;
 
   constructor(scene: Scene, private ground: Ground, private solids: Solids, host: HTMLElement, private pilot: Person,
     private audio: () => {ctx: AudioContext; out: AudioNode} | null, private toast: (title: string, text?: string) => void, low = false) {
+    this.model = createHelicopterModel(low);
     this.flight = new HelicopterFlight(ground, solids);
     scene.add(this.model.object);
     this.passengers = new Passengers(this.model,scene,ground,solids,low);
     this.readout.className = "rotor-panel";
     this.readout.setAttribute("aria-label", "Helicopter instruments");
     this.guidance.className = "rotor-guidance";
-    this.readout.append(this.instruments, this.guidance, this.controls);
+    this.combat.className = "rotor-combat";
+    this.readout.append(this.instruments, this.guidance, this.combat, this.controls);
     host.append(this.readout);
     this.reset();
   }
@@ -77,7 +85,8 @@ export class Helicopter {
   near(p: Vector3) { return this.flight.safeExit && this.door(this.eye).distanceToSquared(p) < 2.6 ** 2; }
 
   board() {
-    this.inside = this.occupied = true;
+    this.cockpit = this.occupied = true;
+    this.crewView = 0;
     this.model.object.visible = true;
     this.passengers.detail(0);
     this.cameraFresh = true; this.lookYaw = this.lookPitch = 0;
@@ -92,6 +101,8 @@ export class Helicopter {
 
   leave() {
     this.occupied = false; this.detailLevel = -1;
+    this.crewView = 0; this.hitTime = 0; this.missileRecharge = 0;
+    this.model.pulseCrew.reset();
     this.readout.hidden = true;
     this.sound?.stop(); this.sound = undefined;
     if (this.pilot.root.parent === this.model.anchors.seat) {
@@ -113,6 +124,12 @@ export class Helicopter {
     if (level) this.pose(0,d);
   }
 
+  damagedBuilding(stage: number) {
+    this.hitLabel = ["", "Façade scorched", "Upper floors falling", "Building down"][stage];
+    this.hitTime = 2.2;
+    this.refresh = 1;
+  }
+
   private pose(dt: number, cameraDistance = 0) {
     const f = this.flight, p = f.position;
     this.hull.x = p.x; this.hull.z = p.z; this.hull.angle = -f.heading;
@@ -126,7 +143,11 @@ export class Helicopter {
       return;
     }
     if (input.justPressed("KeyV")) {
-      this.inside = !this.inside; this.cameraFresh = true;
+      this.cockpit = !this.inside; this.crewView = 0; this.cameraFresh = true;
+      this.pilot.setHeadVisible(!this.inside);
+    } else if (input.justPressed("KeyB")) {
+      this.crewView = this.crewView === 0 ? -1 : this.crewView === -1 ? 1 : 0;
+      this.cameraFresh = true;
       this.pilot.setHeadVisible(!this.inside);
     }
     if (this.inside && input.freeLook) {
@@ -142,6 +163,7 @@ export class Helicopter {
     this.pose(dt);
     this.pilot.pose(seated,dt);
     if (f.notice) { this.toast("Black Hawk",f.notice); f.notice = ""; }
+    this.hitTime = Math.max(0, this.hitTime - dt);
     if ((this.refresh += dt) < .1) return;
     this.refresh = 0;
     if (f.rotor > .005) {
@@ -151,14 +173,30 @@ export class Helicopter {
     } else if (this.sound) { this.sound.stop(); this.sound = undefined; }
     this.guidance.textContent = this.roof?.available ? approachCue(f,this.roof.center,this.cruiseAltitude) : "Times Square helipad unavailable";
     this.instruments.textContent = `BLACK HAWK    ${Math.round(f.position.y)} m MSL    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.cruiseTrim ? "CRUISE" : f.assist ? "HOVER ASSIST" : "MANUAL"}    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
+    const combatReady = !f.grounded && f.engineOn;
+    this.combat.hidden = !combatReady;
+    if (combatReady) {
+      const side = this.crewView === -1 ? "Port door" : this.crewView === 1 ? "Starboard door" : "Door crew";
+      const missile = this.missileRecharge > 0 ? `Missile recharging ${this.missileRecharge.toFixed(1)} s` : "Missile ready";
+      this.combat.textContent = side + "   ·   " + missile + (this.hitTime > 0 ? "   ·   " + this.hitLabel : "");
+    }
     const trimControl=f.cruiseTrim?"T / S · brake to hover":"T · trim forward cruise";
-    this.controls.textContent = f.grounded && !f.engineOn ? "Arrows · ground dolly     R · start outside     G · exit     Y · passengers     V · view"
-      : `Space / C · collective     WASD or mouse · cyclic     Q / E · pedals     ${f.assist && !f.grounded ? trimControl+"     " : ""}H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look     X · pulse     Z · arc burst${f.grounded ? "     R · shut down" : ""}`;
+    this.controls.textContent = f.grounded && !f.engineOn ? "Arrows · ground dolly     R · start outside     G · exit     Y · passengers     V · view     B · door cameras"
+      : `Space / C · collective     WASD or mouse · cyclic     Q / E · pedals     ${f.assist && !f.grounded ? trimControl+"     " : ""}H · assist ${f.assist ? "on" : "off"}     V · view     Alt · look     B · door cameras${combatReady ? "     Hold X / click · crew fire     Z · missile" : ""}${f.grounded ? "     R · shut down" : ""}`;
   }
 
   camera(camera: PerspectiveCamera, dt: number) {
     const f = this.flight;
-    if (this.inside) {
+    if (this.crewView) {
+      // A fixed exterior camera frames the near operator and the forward view. The pilot retains flight control.
+      this.eye.set(this.crewView * 3.65, 2.32, .75);
+      this.target.set(this.crewView * 1.02, 1.74, -1.22);
+      this.model.object.localToWorld(this.eye);
+      this.model.object.localToWorld(this.target);
+      camera.position.copy(this.eye);
+      camera.up.copy(up).applyQuaternion(f.quaternion);
+      camera.lookAt(this.target);
+    } else if (this.inside) {
       this.model.anchors.eye.getWorldPosition(camera.position);
       this.head.setFromEuler(this.gaze.set(this.lookPitch-.10,this.lookYaw,0));
       camera.quaternion.copy(f.quaternion).multiply(this.head);
@@ -170,7 +208,7 @@ export class Helicopter {
       camera.lookAt(this.target.copy(f.position).addScaledVector(up,1.55));
     }
     this.cameraFresh = false;
-    const near = this.inside ? .09 : .4;
+    const near = this.inside || this.crewView ? .09 : .4;
     if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
   }
 }

@@ -57,6 +57,7 @@ export class Billboards {
   readonly mesh: Mesh;
   private cap: number;
   private next = 0;
+  private span = 0; // distance back through the ring to the oldest live puff
   private px: Float32Array;
   private py: Float32Array;
   private pz: Float32Array;
@@ -195,6 +196,7 @@ export class Billboards {
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, p: PuffSpec) {
     const i = this.next;
     this.next = (this.next + 1) % this.cap;
+    this.span = Math.min(this.span + 1, this.cap);
     this.px[i] = x;
     this.py[i] = y;
     this.pz[i] = z;
@@ -216,12 +218,14 @@ export class Billboards {
   }
 
   update(dt: number, camera: Camera) {
+    if (!this.span) return;
     this.sunView.copy(this.sunDir).transformDirection(camera.matrixWorldInverse);
     const pos = this.iPos.array as Float32Array;
     const data = this.iData.array as Float32Array;
     let n = 0;
     // Newest first: see the note at the top.
-    for (let k = 1; k <= this.cap; k++) {
+    let oldest = 0;
+    for (let k = 1; k <= this.span; k++) {
       const i = (this.next - k + this.cap) % this.cap;
       if (this.life[i] <= 0) continue;
       const age = (this.age[i] += dt);
@@ -230,6 +234,7 @@ export class Billboards {
         this.life[i] = 0;
         continue;
       }
+      oldest = k;
       const d = Math.exp(-this.drag[i] * dt);
       this.vx[i] *= d;
       this.vy[i] *= d;
@@ -255,6 +260,7 @@ export class Billboards {
       data[o + 3] = heat;
       n++;
     }
+    this.span = oldest;
     this.geo.instanceCount = n;
     if (n > 0) {
       this.iPos.clearUpdateRanges();
@@ -268,6 +274,7 @@ export class Billboards {
 
   /** Remove every particle (mission restart). */
   clear() {
+    this.span = 0;
     this.life.fill(0);
     this.geo.instanceCount = 0;
   }

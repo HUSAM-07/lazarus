@@ -110,6 +110,7 @@ void main() {
   }
   vec2 half2 = aSize.xz;
   float par = rim > 1.5 ? 0.5 : rim > 0.5 ? 1.0 : 0.0, taper = 1.0, s, w, kind = step(0.5, n.y), unit = 0.0;
+  if (fract(aTint.w) > .7) par = 0.0;
   float street = n.z > 0.5 ? 1.0 : n.x < -0.5 ? (has(flags, 2.0) ? 1.0 : 0.0) : n.x > 0.5 ? (has(flags, 4.0) ? 1.0 : 0.0) : has(flags, 8.0) ? 1.0 : 2.0;
   vec3 l = vec3(at.x * (half2.x - aLip.x * 0.32 * par), at.y * aSize.y + aLip.y * par, at.z * (half2.y - aLip.x * 0.32 * par));
   #ifdef ROUND
@@ -130,7 +131,7 @@ void main() {
     else unit = aStyle.w;
     if (aLip.z > 0.5) {
       // Cornice: 0.55 m out, from 0.75 m under the roof to a little over it; round the corner where a street is.
-      bool on = rim > 1.5 && (aLip.z < 1.5 || has(flags, aLip.z)), front = aLip.z < 1.5 || aLip.z > 7.5;
+      bool on = fract(aTint.w) < .7 && rim > 1.5 && (aLip.z < 1.5 || has(flags, aLip.z)), front = aLip.z < 1.5 || aLip.z > 7.5;
       float out1 = 0.55 * aLip.x;
       vec2 o = front ? vec2(at.x < 0.0 ? (has(flags, 2.0) ? out1 : 0.0) : has(flags, 4.0) ? out1 : 0.0, out1) : vec2(out1, at.z > 0.0 ? out1 : has(flags, 8.0) ? out1 : 0.0);
       l = vec3(at.x * (half2.x + o.x), aSize.y + mix(-0.75, 0.52, aLip.y), at.z * (half2.y + o.y));
@@ -663,6 +664,26 @@ void main() {
   else col = facade(vWp, normalize(vN), v);
   #endif
   #endif
+  // Only damaged instances sample the fracture material. The stage rides in the existing flag word.
+  float damage = fract(vC.y);
+  if (damage > 0.1) {
+    vec2 at = vDim.w == 1.0 ? vWp.xz : vec2(vP.x, vP.y);
+    float px = max(fwidth(at.x), fwidth(at.y));
+    float grain = fnoise(at * .64 + vSt.z * 31.0, px * .64);
+    float seam = abs(at.y - vDim.y * (.48 + .16 * vSt.z)
+                     - sin(at.x * .29 + vSt.z * 14.0) * 1.5 - (grain - .5) * 2.9);
+    float scar = 1.0 - smoothstep(.16, (damage > .4 ? 2.8 : 1.5) + px, seam);
+    col = mix(col, col * .16 + vec3(.016, .012, .010), scar * .94);
+    if (damage > .7) {
+      vec2 shard = mat2(.86,.51,-.51,.86) * at / vec2(1.9,.94);
+      shard.x += floor(shard.y) * .38;
+      float edge = min(abs(fract(shard.x)-.5)*1.9,abs(fract(shard.y)-.5)*.94);
+      float joint = (1.0-smoothstep(.015,.10+px,edge)) * (1.0-smoothstep(.17,.55,px));
+      float fleck = mix(h12(floor(shard+.5)), .5, smoothstep(.12,.8,px));
+      vec3 stone = mix(vec3(.090,.072,.059), vec3(.25,.22,.18), .68*grain+.32*fleck);
+      col = stone * (1.0-.57*joint) * lit(normalize(vN),vWp,.92,eSun(vWp));
+    }
+  }
   gl_FragColor = vec4(eAerial(max(col, 0.0), vWp), 1.0);
 }
 `;

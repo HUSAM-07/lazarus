@@ -20,6 +20,7 @@ import { AirFlight, ENTRY, type AirTelemetry } from "./flight";
 import { Fragments } from "./fx/fragments";
 import { createEntryFx } from "./fx";
 import { Helicopter } from "./helicopter";
+import { CREW_PULSE_MOUNT } from "./helicopter/operators";
 import { PlayerMap, type MapResident } from "./hud/playerMap";
 import { passengers as crewStories } from "./helicopter/stories";
 import { save } from "../game/save";
@@ -59,7 +60,7 @@ export interface EarthHost {
 }
 
 /** Seconds the plasma covers the view after the swap, while the first frames upload their textures. */
-const TRANSPORT_PULSE = new Vector3(.66,1.28,-4.15);
+const MISSILE_MOUNT = new Vector3(.66,1.28,-4.15);
 const REVEAL = 1.6;
 
 /**
@@ -171,10 +172,17 @@ export class EarthSession {
         if (traffic && traffic.t < car) return { fraction: traffic.t, target: traffic.id };
         return Number.isFinite(car) ? { fraction: car, target: -1 } : null;
       },
-      fired: (barrel, burst) => {
-        if (this.walk.state !== "helicopter") ship.guns.fire(barrel);
-        else if (burst) this.helicopter.passengers.signal();
-        host.cannon();
+      fired: (barrel, missile, origin) => {
+        if (this.walk.state === "helicopter") {
+          if (!missile) this.helicopter.model.pulseCrew.fire(barrel === 0 ? 0 : 1);
+          const right = host.camera.matrixWorld.elements;
+          this.tmp.copy(origin).sub(host.camera.position);
+          const pan = (this.tmp.x * right[0] + this.tmp.y * right[1] + this.tmp.z * right[2]) / Math.max(1, this.tmp.length());
+          this.streetAudio?.hawkShot(missile, Math.max(-.75, Math.min(.75, pan)));
+        } else {
+          ship.guns.fire(barrel);
+          host.cannon();
+        }
       },
       impact: (point, target, box, burst) => {
         const street = this.world.street;
@@ -183,7 +191,18 @@ export class EarthSession {
         else if (target !== null) broke = street.traffic?.damageBy(target, .38) ?? false;
         else if (box?.streetProp !== undefined) broke = street.breakProp(box.streetProp);
         else if (box?.parkedCar !== undefined) broke = street.damageParked(box.parkedCar, .38);
-        else if (box?.building !== undefined) broke = this.world.city.strike(box, burst);
+        else if (box?.building !== undefined) {
+          const city = this.world.city, before = city.damageStage(box.building);
+          broke = city.strike(box, burst);
+          const stage = city.damageStage(box.building);
+          if (stage && stage > before) {
+            const floor = this.world.terrain.heightAt(box.x, box.z);
+            const height = stage === 3 ? floor : stage === 2 ? floor + .6 * (box.y1 - floor) : point.y;
+            this.explosions.buildingDust(stage === 1 ? point.x : box.x, height, stage === 1 ? point.z : box.z,
+              Math.max(box.hx, box.hz), stage);
+            if (this.walk.state === "helicopter") this.helicopter.damagedBuilding(stage);
+          }
+        }
         else if (box) broke = this.world.square.strike(box);
         const water = !box && target === null && point.y <= this.world.ground.waterAt(point.x, point.z) + .12 && this.world.ground.depth(point.x, point.z) > 0;
         const distance = point.distanceTo(host.camera.position);
@@ -192,15 +211,10 @@ export class EarthSession {
           this.streetAudio?.splash(.44 / (1 + distance * .015), false);
         }
         else {
-          this.impacts.spawn(point, this.tmp.set(0, 1, 0), true, broke ? 1.5 : .28);
-          if (broke) {
-            this.fragments.scatter(point, box?.building !== undefined);
-            if (box?.building !== undefined) {
-              this.explosions.blast(point, .12);
-              this.explosions.masonryDust(box.x,this.world.terrain.heightAt(box.x,box.z),box.z,Math.max(box.hx,box.hz));
-            }
-          }
-          this.streetAudio?.impact(distance, broke);
+          if (burst || (broke && box?.building !== undefined)) this.explosions.blast(point, broke ? .12 : .055);
+          else this.impacts.spawn(point, this.tmp.set(0, 1, 0), true, broke ? 1.5 : .28);
+          if (broke) this.fragments.scatter(point, box?.building !== undefined);
+          this.streetAudio?.impact(distance, broke || burst);
         }
       },
     });
@@ -399,6 +413,7 @@ export class EarthSession {
     this.active = false;
     this.pulses.clear();
     this.fragments.clear();
+    this.impacts.clear();
     this.world.street.resetDamage();
     this.world.square.resetDamage();
     this.world.city.resetDamage();
@@ -496,8 +511,9 @@ export class EarthSession {
     const emitter = rotorcraft ?? air;
     const fire = rotorcraft ? !rotorcraft.grounded && rotorcraft.engineOn : !this.walk.active;
     this.pulses.update(live ? dt : 0, live && fire && !input.freeLook && (input.fireHeld || input.down("KeyX")),
-      emitter.position, emitter.quaternion, emitter.velocity, rotorcraft ? TRANSPORT_PULSE : undefined,
-      !!rotorcraft && live && fire && !input.freeLook && input.justPressed("KeyZ"));
+      emitter.position, emitter.quaternion, emitter.velocity, rotorcraft ? CREW_PULSE_MOUNT : undefined,
+      !!rotorcraft && live && fire && !input.freeLook && input.justPressed("KeyZ"), MISSILE_MOUNT);
+    if (rotorcraft) this.helicopter.missileRecharge = this.pulses.missileRecharge;
     if (live) this.world.city.advanceDamage(dt);
     this.fragments.update(live ? dt : 0);
     this.impacts.update(live ? dt : 0);
@@ -572,7 +588,7 @@ export class EarthSession {
     f.dt = dt;
     const { walk, car, world } = this, foot = walk.onFoot, wheel = walk.driving, heli = walk.state === "helicopter", away = foot || wheel || heli;
     world.light.walker = foot ? walk.position : null;
-    world.light.shadowCaster = heli ? this.helicopter.model.object : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
+    world.light.shadowCaster = heli ? this.helicopter.model.shadowCaster : wheel || (foot && car.position.distanceTo(walk.position) < 60) ? car.caster : ship.root;
     f.focus = away ? walk.position : this.air.position;
     f.velocity = away ? walk.velocity : this.air.velocity;
     f.agl = heli ? this.helicopter.flight.agl : away ? 0 : this.tele.agl;
