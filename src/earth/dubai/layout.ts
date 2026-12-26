@@ -12,7 +12,7 @@ export const rowHalf=(j:number)=>j%5===0?8.4:5.6;
 export const airportSite=(x:number,z:number,pad=0)=>Math.abs(x-2300)<1900+pad&&Math.abs(z+5000)<700+pad;
 export function protectedSite(x:number,z:number,pad=0){
   return airportSite(x,z,pad)||Math.hypot(x,z)<290+pad||Math.hypot(x-810,z+2320)<110+pad||
-    Math.hypot(x+320,z-7000)<200+pad||Math.abs(x+1520)<125+pad&&Math.abs(z-2770)<85+pad||
+    (Math.abs(x+398)<70+pad && Math.abs(z-6964)<70+pad)||Math.abs(x+1520)<125+pad&&Math.abs(z-2770)<85+pad||
     Math.abs(x+1525)<90+pad&&Math.abs(z-4700)<85+pad;
 }
 const creek=[[-1850,-7750,160],[-1140,-7750,145],[-460,-7480,155],[180,-7210,150],[1100,-7050,190],[2100,-7180,190],[3350,-7100,310],[4350,-6470,330],[4790,-5190,270],[4770,-3500,130],[4230,-2600,115],[3800,-2060,66]];

@@ -14,8 +14,7 @@ export class ParkedView {
   private colour = new Color();
   private scale = new Vector3(1,1,1);
 
-  constructor(private parking: CityParking, geometry: BufferGeometry, private distant: boolean) {
-    const capacity = parking.cars.length;
+  constructor(capacity: number, geometry: BufferGeometry, private distant: boolean) {
     this.occupants = new Int32Array(capacity).fill(-1);
     this.revisions = new Float64Array(capacity);
     this.dents = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
@@ -67,14 +66,19 @@ export class ParkedView {
     this.object.setColorAt(0, this.colour);
   }
 
-  update(camera: PerspectiveCamera) {
+  private fleet?: CityParking;
+  update(camera: PerspectiveCamera, parking: CityParking) {
+    if (this.fleet !== parking) {
+      this.fleet = parking;
+      this.occupants.fill(-1);
+    }
     const mesh = this.object;
     const eye = camera.position;
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let n = 0, changed = false;
     const detail = 75 * camera.zoom / Math.tan(camera.fov * Math.PI / 360);
-    for (const c of this.parking.cars) {
-      if (c.id === this.parking.active || c.enclosed) continue;
+    for (const c of parking.cars) {
+      if (c.id === parking.active || c.enclosed) continue;
       const distance = eye.distanceToSquared(c.position);
       if (distance > 900**2 || this.distant !== (distance > detail*detail)) continue;
       this.bounds.center.copy(c.position);

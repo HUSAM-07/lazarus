@@ -49,6 +49,18 @@ export class StreetDialogue {
     this.root.hidden = false;
   }
 
+  local(name: string, line: string, source: {x: number; z: number}, topics: string[], carried: string) {
+    this.show(name, line, source, Infinity);
+    this.choices.replaceChildren();
+    for (const [i, label] of topics.entries()) {
+      const item = document.createElement("span"), key = document.createElement("kbd");
+      key.textContent = String(i + 1);
+      item.append(key, label);
+      this.choices.append(item);
+    }
+    if (carried) this.choices.append("Carrying " + carried);
+  }
+
   counter(cue: "order" | "serve" | "return", line: string) {
     this.close();
     this.expecting = undefined;

@@ -3,9 +3,11 @@ import { HELIPAD } from "../square/rooftop";
 import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
-import { DUBAI_SITES } from "../dubai/sites";
+import type { Neighbours } from "../dubai/neighbours";
+import { COURTS, STORES, DUBAI_SITES } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 
+const gulfStops = [...DUBAI_SITES, ...COURTS];
 const size = 176;
 const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
 const letters = ["C", "P", "L", "F"];
@@ -32,16 +34,23 @@ export class PlayerMap {
   private roof?: P2;
   private residents: readonly MapResident[] = [];
   private gulf?: HTMLCanvasElement;
+  private district = -1;
+  private neighbours?: Neighbours;
+  private gulfCount = gulfStops.length;
+  private carry = -1;
   private lastView?: View;
   private shipPin = { name: "Lazarus", mark: "L", x: 0, z: 0 };
 
   drivingGoal(ship: P2) {
     this.shipPin.x = ship.x;
     this.shipPin.z = ship.z;
-    return DUBAI_SITES[this.target] ?? this.shipPin;
+    return gulfStops[this.target] ?? this.shipPin;
   }
 
-  setDubai(map?: HTMLCanvasElement) {
+  setDubai(map?: HTMLCanvasElement, neighbours?: Neighbours) {
+    this.neighbours = neighbours;
+    this.district = this.carry = -1;
+    this.gulfCount = gulfStops.length;
     this.gulf = map;
     this.lastView = undefined;
     this.target = 0;
@@ -75,7 +84,7 @@ export class PlayerMap {
 
   next(view: View) {
     if (this.gulf) {
-      this.target = (this.target + 1) % (DUBAI_SITES.length + (view === "walking" ? 2 : 1));
+      this.target = (this.target + 1) % this.gulfCount;
       this.since = 1;
       return;
     }
@@ -91,8 +100,8 @@ export class PlayerMap {
     if (this.gulf && view !== this.lastView) {
       // On the first frame of ramp descent it is the ship that owns the exit position.
       if (view === "walking" && this.lastView === "flight" && !car.suspended && Math.hypot(ship.x-car.position.x,ship.z-car.position.z)<160)
-        this.target = DUBAI_SITES.length;
-      else if (this.target >= DUBAI_SITES.length) this.target = 0;
+        this.target = gulfStops.length;
+      else if (this.target >= gulfStops.length) this.target = 0;
       this.since = 1;
       this.lastView = view;
     }
@@ -185,16 +194,39 @@ export class PlayerMap {
   }
 
   private drawDubai(view: View, p: P2, heading: number, altitude: number, car: Car, ship: P2) {
-    const places = [...DUBAI_SITES];
-    if (view !== "driving" && !car.suspended) places.push({ name: "Airport GT", mark: "G", x: car.position.x, z: car.position.z });
+    const places = [...gulfStops];
+    const area = view === "walking" ? COURTS.findIndex(c => Math.hypot(c.x-p.x,c.z-p.z)<48) : -1;
+    if (area >= 0 && this.neighbours) {
+      const start = places.length;
+      places.push(STORES[area*2], STORES[area*2+1]);
+      for (const a of this.neighbours.actors) if (!a.vendor && (a.i>>1) === area)
+        places.push({name:a.name + " · " + (a.wait>0 ? a.route[a.stop][4] : "Walking"), mark:a.name[0], x:a.x, z:a.z});
+      const delivery = this.neighbours.delivery(area);
+      if (area !== this.district || delivery !== this.carry && delivery >= 0)
+        this.target = delivery >= 0 ? start+2+delivery%2 : start;
+      this.carry = delivery;
+    }
+    // Keep pin order stable as the player crosses between parked vehicles.
+    // Outside a court the first non-landmark pin is always the airport car.
+    if (area < 0 && this.district >= 0 && this.target >= gulfStops.length)
+      this.target = view === "driving" ? 0 : DUBAI_SITES.length + this.district;
+    if (view !== "driving") {
+      for (const v of car.fleetCars) {
+        if (v.suspended || v.damage >= 1) continue;
+        if (area >= 0 && Math.floor((v.id-1)/2) !== area && Math.hypot(v.x-COURTS[area].x,v.z-COURTS[area].z)>55) continue;
+        places.push({name:v.id ? v.name : "Airport GT", mark:"G", x:v.x, z:v.z});
+      }
+    }
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
+    this.district = area;
+    this.gulfCount = places.length;
     if (this.target >= places.length) this.target = 0;
     const goal = places[this.target];
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
     this.label.textContent = goal.name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
     const overview = view === "flight" && (altitude > 180 || distance > 3200);
-    const span = overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : 390;
+    const span = overview ? 15800 : view === "flight" ? 3400 : view === "driving" ? 1050 : area >= 0 ? 62 : 390;
     const k = size / span, mid = size / 2;
     const x = (at: P2) => mid + (at.x - (overview ? 0 : p.x)) * k;
     const y = (at: P2) => mid + (at.z - (overview ? 900 : p.z)) * k;
@@ -202,7 +234,16 @@ export class PlayerMap {
     g.fillStyle = "#16323e";
     g.fillRect(0, 0, size, size);
     const edge = { x: -10000, z: -10000 };
-    g.drawImage(this.gulf!, x(edge), y(edge), 20000*k, 20000*k);
+    if (area < 0) g.drawImage(this.gulf!, x(edge), y(edge), 20000*k, 20000*k);
+    else {
+      const c = COURTS[area];
+      g.fillStyle="#665747"; g.fillRect(x(c)-24*k,y(c)-12*k,48*k,26*k);
+      g.fillStyle="#21363c"; g.fillRect(x(c)-18*k,y(c)+14*k,36*k,10*k);
+      g.fillStyle="#b69569";
+      for (const dx of [-14,0]) g.fillRect(x(c)+dx*k,y(c)-10*k,13.8*k,10*k);
+      g.fillStyle="#80ad83";
+      for (const dx of [-20,-14,-8,-2,2,8,14,20]) g.fillRect(x(c)+(dx-1)*k,y(c)+11*k,2*k,2*k);
+    }
     g.save();
     g.beginPath(); g.moveTo(x(p),y(p));
     if (view === "driving" && car.route.length >= 4) {
@@ -218,6 +259,7 @@ export class PlayerMap {
     g.font = "bold 10px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
     for (let i = 1; i <= places.length; i++) {
       const site = places[(this.target + i) % places.length];
+      if (site !== goal && (site === COURTS[area] || (overview && COURTS.includes(site)))) continue;
       const dx = x(site) - mid, dy = y(site) - mid;
       const rim = Math.min(1, (mid - 8) / Math.max(1, Math.abs(dx), Math.abs(dy)));
       if (rim < 1 && site !== goal) continue;

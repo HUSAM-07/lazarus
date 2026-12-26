@@ -1,8 +1,10 @@
 import {Color,DoubleSide,DynamicDrawUsage,Group,InstancedMesh,Object3D,PlaneGeometry,ShaderMaterial,Vector3,type BufferGeometry} from "three";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
-import {body,peopleMaterial,PERSON} from "../street/body";
+import {body,peopleMaterial,PERSON,STRIDE} from "../street/body";
 import {Crowd,Shape,type V3} from "../street/mesh";
 import type {EarthCtx,EarthFrame,SolidBox} from "../types";
+import type {Neighbours} from "./neighbours";
+import {COURTS} from "./sites";
 import type {Road} from "./city";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
 
@@ -74,19 +76,21 @@ function propsMat(){return new ShaderMaterial({side:DoubleSide,uniforms:{...eart
     #include <colorspace_fragment>
   }`});}
 interface Loop {i:number;j:number;cx:number;cz:number;seed:number;phase:Float64Array;speed:Float64Array;last:number;}
-export function streetLife(ctx:EarthCtx,roads:Road[]){
+export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const group=new Group(),mat=propsMat(),low=ctx.quality==="low",dummy=new Object3D();
   const instance=(g:BufferGeometry,cap:number,name:string)=>{
     const m=new InstancedMesh(g,mat,cap);m.name=name;m.count=0;m.frustumCulled=false;m.instanceMatrix.setUsage(DynamicDrawUsage);group.add(m);return m;
   };
   const closePalm=instance(palm(false),low?34:72,"Date palms, individual fronds"),farPalm=instance(palm(true),low?660:1150,"Date palm avenues");
   const lights=instance(lamp(),low?64:145,"Twin boulevard streetlights"),cars=instance(sedan(),low?135:225,"Dubai moving taxis and saloons");
+  const locals=new Crowd(body(low?1:0).geometry(),peopleMaterial(low),neighbours.actors.length,PERSON,"Dubai regulars");
+  group.add(locals.mesh);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
   const dark=new ShaderMaterial({uniforms:{...earthUniforms},transparent:true,depthWrite:false,vertexShader:`
     ${EARTH_LIGHT_GLSL} varying vec2 card;void main(){card=uv*2.-1.;vec3 wp=(instanceMatrix*vec4(position,1.)).xyz;
     gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);}`,
     fragmentShader:`varying vec2 card;void main(){float a=1.-smoothstep(.38,1.,dot(card,card));gl_FragColor=vec4(.028,.026,.020,.35*a);}`});
-  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most);
+  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most+locals.most);
   contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
   function contact(x:number,z:number,angle:number,w:number,d:number){
     if(contacts.count>=contacts.instanceMatrix.count)return;
@@ -149,6 +153,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[]){
         const count=r.express?6:4;
         for(let k=0;k<count;k++)for(const side of [-1,1]){
           const u=(k+.5)/count,w=(r.wide+2.1)*side,x=r.ax+dx*u+nx*w,z=r.az+dz*u+nz*w;
+          if(Math.abs(x-COURTS[1].x)<16 && Math.abs(z-COURTS[1].z-24)<3)continue;
           const d=(p.x-x)**2+(p.z-z)**2+p.y*p.y,seed=noise(Math.floor(x),Math.floor(z));
           if(k%3===0&&d<280**2)add(lights,x,6.14,z,Math.atan2(nz*side,-nx*side),1);
           else add(d<(low?84:128)**2?closePalm:farPalm,x,6.14,z,seed*6.28,.83+.38*seed);
@@ -157,6 +162,33 @@ export function streetLife(ctx:EarthCtx,roads:Road[]){
       for(const mesh of [closePalm,farPalm,lights]){mesh.instanceMatrix.needsUpdate=true;mesh.visible=mesh.count>0;}
     }
     cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
+    locals.open();
+    for(const a of neighbours.actors){
+      if((a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2>120**2)continue;
+      const o=locals.next(),d=locals.data;
+      d[o]=a.x;d[o+1]=a.y;d[o+2]=a.z;d[o+3]=a.yaw;
+      d[o+4]=a.phase;d[o+5]=a.walk;d[o+6]=a.seed;d[o+7]=neighbours.pose(a);
+      contact(a.x+.10,a.z+.08,a.yaw,.87,.57);
+    }
+    locals.flush();
+    // One shared batch for passing families on the outer paving, clear of the doors.
+    for (const site of COURTS) {
+      if ((p.x-site.x)**2+(p.z-site.z)**2+p.y*p.y > 100**2) continue;
+      for(let j=0;j<(low?6:10);j++){
+        const seed=noise(j,77),half=37+Math.PI*3.1;
+        const distance=f.time*(j%2===0?1.16:1.27);
+        const t=(distance+(j+seed*.5)*2*half/(low?6:10))%(2*half);
+        const s=t%half,dir=t<half?1:-1,turn=Math.max(0,s-37)/3.1;
+        const x=site.x+dir*(Math.min(s,37)-18.5+3.1*Math.sin(turn));
+        const z=site.z+7.1-dir*3.1*Math.cos(turn);
+        const yaw=(dir===1?0:Math.PI)-turn;
+        const o=pedestrians.next(),d=pedestrians.data;
+        if(o<0)break;
+        d[o]=x;d[o+1]=6.13;d[o+2]=z;d[o+3]=yaw;
+        d[o+4]=distance*2*Math.PI/STRIDE+seed*5;d[o+5]=.9;d[o+6]=seed;d[o+7]=0;
+        contact(x+.1,z+.08,yaw,.82,.51);
+      }
+    }
     for(const loop of local){
       const dd=(loop.cx-p.x)**2+(loop.cz-p.z)**2;
       if(f.time-loop.last>2||f.time<loop.last){

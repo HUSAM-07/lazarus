@@ -74,6 +74,7 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
+  walkStart?: {x:number; z:number};
   readonly connection: IntercityFlight;
   readonly tele: AirTelemetry;
   /** Out of the ship: on foot, or at the wheel. */
@@ -168,13 +169,14 @@ export class EarthSession {
       },
       renderer, ground: this.world.ground, solids: this.world.solids, quality: host.quality,
       plan: () => this.world.city.plan, street: this.world.street, airport: this.world.airport,
-      hudRoot: host.hudRoot, sharedMap: true, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
+      sharedScene:this.world.scene, hudRoot: host.hudRoot, sharedMap: true, audioOut: () => host.audioOut(), toast: (t, s) => host.toast(t, s),
     });
     this.cargo = new VehicleBay(ship.root, this.world.ground, this.world.solids, this.world.street,
       (title, text) => host.toast(title, text), seconds => host.crew.sound.rampMotor(seconds));
     const lift = { query: () => 0, deckAt: (x: number, z: number, y: number) => this.cargo.deckAt(x,z,y) };
     this.world.solids.add(lift);
     this.world.gulfSolids.add(lift);
+    this.world.gulfSolids.add(this.car.gulfParking);
     this.impacts = new ImpactFX(this.world.scene);
     this.explosions = new Explosions(this.world.scene, EARTH.sun, this.impacts);
     this.fragments = new Fragments(this.world.scene, this.world.ground);
@@ -202,7 +204,7 @@ export class EarthSession {
         if (target === -1) broke = this.car.damageBy(.38, point);
         else if (target !== null) broke = street.traffic?.damageBy(target, .38) ?? false;
         else if (box?.streetProp !== undefined) broke = street.breakProp(box.streetProp);
-        else if (box?.parkedCar !== undefined) broke = street.damageParked(box.parkedCar, .38);
+        else if (box?.parkedCar !== undefined) broke = this.world.inDubai ? this.car.gulfParking.damageParked(box.parkedCar,.38) : street.damageParked(box.parkedCar, .38);
         else if (box?.building !== undefined) {
           const city = this.world.city, before = city.damageStage(box.building);
           broke = city.strike(box, burst);
@@ -380,7 +382,7 @@ export class EarthSession {
     this.explosions.clear();
     this.world.setDubai(dubai);
     const chart = dubai ? this.world.dubaiMap : undefined;
-    this.map.setDubai(chart);
+    this.map.setDubai(chart, dubai ? this.world.neighbours : undefined);
     this.car.setDubai(chart, dubai ? this.world.dubaiRoads : undefined);
     this.air.setField(dubai ? DXB : undefined);
     this.hudExtra.dubai = dubai;
@@ -428,6 +430,7 @@ export class EarthSession {
 
   /** Give everything back to space. */
   leave(ascent = false) {
+    this.walkStart = undefined;
     this.startInTransport = false;
     this.connection.reset();
     if (!ascent && this.world.inDubai) {
@@ -441,6 +444,8 @@ export class EarthSession {
       this.helicopter.reset();
       this.world.square.rooftop.reset();
       this.dialogue.reset();
+      this.world.neighbours?.reset();
+      this.car.gulfParking.reset();
     }
     if (!this.active) {
       if (!ascent && this.cargo.attached) { this.cargo.reset(); this.car.reset(); this.air.payloadKg = 0; }
@@ -524,6 +529,12 @@ export class EarthSession {
     else if (live && this.cargo.flightReady) {
       air.time = time; // so she floats on the same waves that are drawn
       air.update(dt, input);
+      if (this.walkStart && tele.landed) {
+        const {x,z} = this.walkStart;
+        this.walkStart = undefined;
+        belly.rampTarget = 1;
+        this.walk.startAt(x-7,z+6.5,x-7,z);
+      }
       if (this.startInTransport && tele.landed) {
         this.startInTransport = false;
         belly.rampTarget = 1;
@@ -536,6 +547,8 @@ export class EarthSession {
     this.cargo.update(live ? dt : 0, this.walk, this.car, input, tele.landed && !tele.afloat && belly.gear > .97);
     air.payloadKg = this.cargo.massKg;
     if (!dubai) this.world.airport.advance(live ? dt : 0, this.walk.active ? this.walk.position : air.position);
+    if (live && dubai) this.world.neighbours?.tick(dt, this.walk, input, this.dialogue, this.streetAudio, this.passerby);
+    else this.world.neighbours?.close();
     if (!live || !this.walk.active) this.dialogue.close();
     // Turbulence inside clouds, buffet near the stall and through Mach 1: small, so it reads as air, not as damage.
     const d = this.world.clouds.densityAt?.(air.position.x, air.position.y, air.position.z) ?? 0;
@@ -586,7 +599,7 @@ export class EarthSession {
           this.passerby(actor.position.x, actor.position.z, actor.position.distanceTo(cam.position));
       }
     }
-    this.streetAudio?.update(people?.crowdLevel ?? 0, view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
+    this.streetAudio?.update(people?.crowdLevel ?? (dubai ? this.world.neighbours?.crowdLevel ?? 0 : 0), view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
     if (live && input.justPressed("KeyJ")) {
       save.settings.earthMap = !save.settings.earthMap;
       save.write();

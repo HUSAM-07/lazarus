@@ -115,6 +115,11 @@ kbd {
   .wordmark { font-size: 10vh; }
   .lede { margin-top: 1.5vh; font-size: 16px; }
 }
+.dubai-walks { display:flex; align-items:center; gap:1.2em; width:100%; padding: .75em 0; border-bottom:1px solid var(--hair); font: 500 clamp(13px,1.8vh,16px) var(--text,system-ui); }
+.dubai-walks span { font-size:.72em; color:var(--muted); text-transform:uppercase; letter-spacing:.12em; }
+.dubai-walks button { background:transparent; border:none; color:var(--ice); padding:4px 0; cursor:pointer; }
+.dubai-walks button:hover, .dubai-walks button:focus-visible { color:white; text-decoration:underline; text-underline-offset:5px; }
+#menu { overflow-y:auto; justify-content:safe flex-end; }
 .menu-item .idx { color: var(--muted); font-size: 11px; }
 .menu-item::after { content: "\2192"; margin-left: auto; opacity: 0; transform: translateX(-8px); transition: 0.35s var(--ease); }
 .menu-item:hover, .menu-item:focus-visible { padding-left: 10px; outline: none; }

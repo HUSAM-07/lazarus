@@ -61,6 +61,8 @@ export class Menus {
       rooftop: () => h.launch("rooftop"),
       intercity: () => h.launch("intercity"),
       dubai: () => h.launch("dubai"),
+      burj: () => h.launch("burj"),
+      marina: () => h.launch("marina"),
       settings: () => this.openSettings("menu"),
     });
     on("missions", { back: () => this.show("menu") });

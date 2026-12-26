@@ -41,6 +41,7 @@ export class EarthWorld {
   private preparingGulf?: Promise<void>;
   private gulfHeight?: HeightField;
   dubaiMap?: HTMLCanvasElement;
+  neighbours?: import("./dubai/neighbours").Neighbours;
   dubaiRoads?: DubaiNavigation;
   private shadowReady = 0;
   /** 0..1 while building; 1 = ready to enter. */
@@ -152,6 +153,7 @@ export class EarthWorld {
       pen.setTransform(1536/20000, 0, 0, 1536/20000, 768, 768);
       paintDubai(pen);
       await ctx.breathe();
+      this.neighbours = district.neighbours;
       this.dubaiRoads = new DubaiNavigation();
       this.dubaiMap = chart;
     } catch (error) {

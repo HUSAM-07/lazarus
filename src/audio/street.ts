@@ -140,6 +140,20 @@ export class StreetAudio {
     burst(this.ctx, this.out, t, { color: "pink", freq: heavy ? 1200 : 2400, freqEnd: 530, peak: v, decay: heavy ? .5 : .11 });
   }
 
+  doorbell() {
+    const ctx = this.ctx;
+    for (const [frequency, delay] of [[1120, 0], [1510, .092]]) {
+      const t = ctx.currentTime + delay, bell = ctx.createOscillator(), gain = ctx.createGain();
+      bell.frequency.value = frequency;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(.044, t + .005);
+      gain.gain.exponentialRampToValueAtTime(.0001, t + .78);
+      bell.connect(gain).connect(this.out);
+      bell.start(t);
+      bell.stop(t + .8);
+    }
+  }
+
   coffee() {
     const t = this.ctx.currentTime;
     burst(this.ctx, this.out, t, { color: "pink", freq: 1560, freqEnd: 2900, peak: .13, attack: .22, decay: 1.2 });

@@ -2,7 +2,7 @@ import { Vector3, type Object3D, type PerspectiveCamera, type Quaternion, type W
 import { createCarAudio } from "../../audio/car";
 import type { Input } from "../../engine/input";
 import { Ground } from "../ground";
-import { DUBAI_SITES, DXB_CAR } from "../dubai/sites";
+import { DUBAI_SITES, DXB_CAR, GULF_CARS } from "../dubai/sites";
 import type { DubaiNavigation } from "../dubai/navigation";
 import { CAR_BAY, FIELD, HANGAR } from "../layout";
 import type { SolidBox, Solids } from "../types";
@@ -15,7 +15,7 @@ import { CarBody, type Mover, type Traffic } from "./physics";
 import { Roads, TIMES_SQUARE, type CityPlan } from "./roads";
 import { roomFor } from "./room";
 import { CarScreen } from "./screen";
-import { CityParking, type ParkingStreet } from "./parking";
+import { CityParking, FleetCar, type ParkingStreet } from "./parking";
 import { ParkedView } from "./parkedView";
 import { SEAT, SPEC } from "./spec";
 
@@ -46,6 +46,7 @@ export interface CarDeps {
   airport?: { carAt(x: number | null, z?: number, angle?: number): void } | null;
   hudRoot: HTMLElement;
   sharedMap?: boolean;
+  sharedScene?: Object3D;
   scenery?(box: SolidBox): void;
   audioOut?(): { ctx: AudioContext; out: AudioNode } | null;
   toast?(title: string, text?: string): void;
@@ -96,6 +97,8 @@ export function createCar(deps: CarDeps) {
   const camera = new CarCamera(ground, solids, hit);
   const nyParking = new CityParking(), gulfParking = new CityParking();
   let parking = nyParking;
+  gulfParking.init(undefined, DXB_CAR);
+  for (const bay of GULF_CARS) gulfParking.cars.push(new FleetCar(gulfParking.cars.length,bay.name,bay));
   const inDubai = () => parking === gulfParking;
   let navigation: DubaiNavigation | undefined;
   const grip = (x: number, z: number) => inDubai() ? (x > 3950 ? .62 : 1) : roads.grip(x, z);
@@ -106,7 +109,7 @@ export function createCar(deps: CarDeps) {
   model.traffic = street ?? null;
   const body = new CarBody(ground, solids, { raise: (x, z) => inDubai() ? 0 : roads.raise(x, z), grip }, {
     scenery: deps.scenery,
-    parked: (id, power) => street?.damageParked?.(id, power),
+    parked: (id, power) => inDubai() ? gulfParking.damageParked(id,power) : street?.damageParked?.(id, power),
     bump: (v) => {
       tele.knocks++;
       tele.hardest = Math.max(tele.hardest, v);
@@ -147,7 +150,8 @@ export function createCar(deps: CarDeps) {
   /** Back on the nearest road, in the right-hand lane, where nobody is standing: here, or a car's length further on or back, up to 48 m. */
   function recover() {
     if (inDubai()) {
-      placeAt(DXB_CAR.x, DXB_CAR.z, DXB_CAR.y + 1, 0, 1);
+      const home = parking.cars[parking.active].home;
+      placeAt(home.x, home.z, home.y + 1, Math.cos(home.angle), -Math.sin(home.angle));
       stuck = 0;
       return;
     }
@@ -325,7 +329,6 @@ export function createCar(deps: CarDeps) {
     setDubai(map?: HTMLCanvasElement, routes?: DubaiNavigation) {
       if (inDubai() === !!map) return;
       remember();
-      if (!gulfParking.cars.length) gulfParking.init(undefined, DXB_CAR);
       parking = map ? gulfParking : nyParking;
       const parked = parking.cars[parking.active];
       model.setPaint(parked.paint);
@@ -346,6 +349,7 @@ export function createCar(deps: CarDeps) {
       pose(0);
       telemetry(0);
     },
+    gulfParking,
     get vehicleId() { return parking.active; },
     get fleetCars() { return parking.cars; },
     get suspended() { return parking.cars[parking.active]?.suspended ?? false; },
@@ -444,9 +448,9 @@ export function createCar(deps: CarDeps) {
       if (street?.object && parking.cars.length > 1) {
         for (const distant of [false, true]) {
           const shape = await model.makeParkedShape(breathe, distant);
-          const view = new ParkedView(parking, shape, distant);
+          const view = new ParkedView(Math.max(parking.cars.length, gulfParking.cars.length), shape, distant);
           curbViews.push(view);
-          street.object.add(view.object);
+          (deps.sharedScene ?? street.object).add(view.object);
         }
       }
       screen.refresh();
@@ -530,7 +534,7 @@ export function createCar(deps: CarDeps) {
     /** Before every frame that is drawn on the Earth, once the camera is placed. `marked`: show the way to it. */
     beforeRender(cam: PerspectiveCamera, dt: number, marked: boolean) {
       if (!ready) return;
-      if (!inDubai()) for (const view of curbViews) view.update(cam);
+      for (const view of curbViews) view.update(cam, parking);
       const near = tmp.copy(cam.position).sub(body.position).length();
       if (body.damage >= 1) {
         hazards = (hazards + dt) % 0.78;
@@ -547,7 +551,7 @@ export function createCar(deps: CarDeps) {
       const h = Math.abs(body.position.x - HANGAR.x) < HANGAR.hx && Math.abs(body.position.z - HANGAR.z) < HANGAR.hz;
       deps.airport?.carAt(h && !this.suspended ? body.position.x : null, body.position.z, Math.atan2(-nose.z, nose.x));
       if (near < 5 && dash > 0.02) screen.update(dt, tele, place, chart);
-      hud.mark(marked && near > 14 ? body.position : null, cam, near);
+      hud.mark(marked && (!inDubai() || near < 125) && near > 14 ? body.position : null, cam, near);
     },
 
     /** Point of the car's frame → world. */
@@ -589,7 +593,6 @@ export function createCar(deps: CarDeps) {
       audio?.stop();
       audio = null;
       parking.reset();
-      gulfParking.reset();
       model.setPaint(parking.cars[0].paint);
       toHangar(); remember();
       since = 1;

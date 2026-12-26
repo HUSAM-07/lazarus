@@ -72,7 +72,7 @@ import { save, type Settings } from "./game/save";
 import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
-import { DXB } from "./earth/dubai/sites";
+import { COURTS, DXB } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = new Hud();
@@ -714,7 +714,7 @@ function boot() {
     scars.reset();
     harborDamage.restore();
     const rooftopStart = id === "rooftop";
-    const intercity = id === "dubai" || id === "intercity";
+    const intercity = id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
     const def = missionById(rooftopStart || intercity ? "free" : id);
     if (!def) return;
     earthSide?.leave();
@@ -780,6 +780,7 @@ function boot() {
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
+    if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
     if (id === "dubai") return wakeOnPad("Dubai", "U to explore · P to land at DXB · I for New York");
     if (id === "intercity") return wakeOnPad("New York to Dubai", "Departure from Idlewild");
     if (rooftopStart) return wakeOnPad("Times Square rooftop flight","Idlewild hangar",true);
@@ -797,7 +798,8 @@ function boot() {
   /** Wait for the selected Earth region before starting the flight clock. */
   let homeward = 0;
   function wakeOnPad(title: string, code: string, rooftopStart = false) {
-    const turn = (homeward = ++wakes), dubai = currentId === "dubai";
+    const court = currentId === "burj" ? COURTS[0] : currentId === "marina" ? COURTS[1] : undefined;
+    const turn = (homeward = ++wakes), dubai = currentId === "dubai" || !!court;
     mode = "paused";
     hud.show(false);
     fadeEl.classList.add("wait");
@@ -826,7 +828,10 @@ function boot() {
       const feet = Math.min(...ship.belly!.feet.map((f) => f.y));
       if (dubai) {
         earthSide.setDubai(true);
-        overDubai();
+        if (court) {
+          goDown({position:new Vector3(DXB.x, DXB.y-feet+.05, DXB.z), velocity:new Vector3(), quaternion:new Quaternion(), gear:true});
+          earthSide.walkStart = court;
+        } else overDubai();
       } else goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
       earthSide!.startInTransport = rooftopStart;
       shipPrev.copy(craft.position);
@@ -1783,7 +1788,7 @@ function boot() {
       e.car.cameraPose(camera, sim);
       wasOnFoot = true; // stepping out eases, it doesn't cut
     } else if (e.walk.onFoot && mode !== "menu") {
-      e.walk.cameraPose(evaCam);
+      e.walk.cameraPose(evaCam, e.world.inDubai ? e.world.neighbours?.speaker : undefined);
       followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, 50); // a car's door or a shop window is nearer than a metre
     } else if (mode === "flying" || mode === "paused") {
       if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);

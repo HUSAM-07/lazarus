@@ -167,6 +167,19 @@ export class EarthWalk {
     this.person?.root.removeFromParent();
   }
 
+  startAt(x:number,z:number,lookX:number,lookZ:number) {
+    this.frame.add(this.suit.root);
+    this.suit.root.visible = true;
+    this.position.set(x, this.ground.footing(x,z,7,this.hit), z);
+    const at = this.tmp.copy(this.position);
+    at.y += R;
+    this.astro.firstPerson = this.astro.scripted = false;
+    this.astro.camPitch = .115;
+    this.person?.setHeadVisible(true);
+    this.astro.place(at,this.tmp2.set(lookX,at.y,lookZ));
+    this.state = "walking";
+  }
+
   exit(afloat = false) {
     if (this.state !== "aboard") return;
     if (afloat) {
@@ -454,7 +467,7 @@ export class EarthWalk {
         if (c.state !== "driving") c.start(null);
         if (!this.told) {
           this.told = true;
-          if (this.ground.height.region === "dubai") this.hooks.toast("Dubai", "Follow the apron exit south · U to select a destination");
+          if (this.ground.height.region === "dubai") this.hooks.toast("Dubai", c.vehicleId === 0 ? "Follow the apron exit south · U to select a destination" : "U to choose a route · G to park and step out");
           else this.hooks.toast("Manhattan", c.vehicleId === 0 ? "Out of the west door · follow the blue line to Times Square" : "G to park · U to select a destination");
         }
       }
@@ -605,7 +618,30 @@ export class EarthWalk {
     return Math.hypot(p.x, R + y, p.z);
   }
 
-  cameraPose(cam: PerspectiveCamera) {
+  // A single short segment from the head keeps the follow camera on the
+  // player's side of walls and shop ceilings, even when backing out.
+  private clipCamera = (eye: Vector3) => {
+    const a = this.astro.position, y = a.y - R + 1.55;
+    const dx = eye.x-a.x, dy = eye.y-R-y, dz = eye.z-a.z;
+    const n = this.solids.query(a.x,a.z,Math.hypot(dx,dz)+.35,this.boxes);
+    let limit = 1;
+    for (let k=0;k<n;k++) {
+      const b = this.boxes[k];
+      if (b.y1 < Math.min(y,y+dy)-.2 || b.y0 > Math.max(y,y+dy)+.2) continue;
+      const c = Math.cos(b.angle), s = Math.sin(b.angle);
+      const x = (a.x-b.x)*c-(a.z-b.z)*s, z = (a.x-b.x)*s+(a.z-b.z)*c;
+      const u = dx*c-dz*s || 1e-9, v = dx*s+dz*c || 1e-9, w = dy || 1e-9;
+      const x1=(-b.hx-.2-x)/u, x2=(b.hx+.2-x)/u;
+      const z1=(-b.hz-.2-z)/v, z2=(b.hz+.2-z)/v;
+      const y1=(b.y0-.2-y)/w, y2=(b.y1+.2-y)/w;
+      const enter=Math.max(Math.min(x1,x2),Math.min(y1,y2),Math.min(z1,z2));
+      const leave=Math.min(Math.max(x1,x2),Math.max(y1,y2),Math.max(z1,z2));
+      if (enter>0 && enter<=leave && enter<limit) limit=enter;
+    }
+    if (limit<1) eye.set(a.x+dx*limit,R+y+dy*limit,a.z+dz*limit);
+  };
+
+  cameraPose(cam: PerspectiveCamera, speaker?: {x:number; y:number; z:number}) {
     const a = this.astro;
     if (!a.firstPerson && (this.state === "ladderDown" || this.state === "ladderUp")) {
       this.ship.localToWorld(cam.position.set(11.4, 2.3, -11.3));
@@ -620,10 +656,26 @@ export class EarthWalk {
       cam.lookAt(this.tmp.set(this.position.x, this.position.y + 1.1, this.position.z));
       return;
     }
+    if (speaker && !a.firstPerson && this.state === "walking") {
+      // Ease over the shoulder in the normal follow camera. Frame the face
+      // above the subtitles and keep the player's shoulder off centre.
+      const p = this.position, dx = speaker.x-p.x, dz = speaker.z-p.z;
+      const d = Math.hypot(dx,dz);
+      if (d > .55) {
+        const x = dx/d, z = dz/d;
+        const back = Math.max(.8,1.7-d);
+        cam.position.set(p.x-x*back-z*.72,R+p.y+1.74,p.z-z*back+x*.72);
+        this.clipCamera(cam.position);
+        cam.position.y -= R;
+        cam.up.set(0,1,0);
+        cam.lookAt(speaker.x+z*.28,speaker.y+1.31,speaker.z-x*.28);
+        return;
+      }
+    }
     a.cameraPose(cam, (p) => {
       const ground = this.groundRadius(p, 0.2);
       return a.swimming ? Math.max(ground, this.waterRadius(p, this.time)) : ground;
-    });
+    }, this.ground.height.region === "dubai" ? this.clipCamera : undefined);
     // First person reads the helmet's place in the world; third person works in the walker's frame.
     if (!a.firstPerson) cam.position.y -= R;
     else if (a.swimming) {

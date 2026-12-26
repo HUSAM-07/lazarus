@@ -27,7 +27,9 @@ const reservedAccess=(x:number,z:number)=>z>=-4330&&z<=-4120&&Math.abs(x-2355)<4
   x< -1190&&((x> -1490&&Math.abs(z-2770)<53)||(x> -1380&&Math.abs(z-4700)<53));
 function roadAllowed(x:number,z:number){
   return !airportSite(x,z,0)&&Math.hypot(x,z)>288&&Math.hypot(x-810,z+2320)>69&&
-    shoreDistance(x,z)>9&&mainlandHeight(x,z)<6.35&&urban(x,z);
+    mainlandHeight(x,z)<6.35&&(urban(x,z) ||
+      // Street 45 has a level bank just inside the procedural building setback.
+      (z===streetZ(45) && x===streetX(-2,z) && shoreDistance(x,z)>60));
 }
 export function forRoads(visit:(road:Road)=>void){
   const add=(ax:number,az:number,bx:number,bz:number,wide:number,express:boolean,force=false,bridge=false)=>{
@@ -176,25 +178,40 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
         if(hi&&h>90&&n%2===1)for(const s of [-1,1])g.tower(x+s*(rx+.92),z,1.7,rz*.78,9.6,9.96,4,0,1,12,.61,seed);
       }
     }
-    if(j%3===0)await ctx.breathe();
-  }
-  for(const [k,t] of tiles){
-    const cell={x:(Math.floor(k/256)-20+.5)*950,z:(k%256-100+.5)*950} as typeof levels[number];
-    if(t.walls.pos.length){
-      cell.close=new Mesh(t.walls.geometry(),mat);cell.close.name="Dubai façades "+k;group.add(cell.close);
-      if(t.far.pos.length){cell.far=new Mesh(t.far.geometry(),mat);cell.far.name="Dubai distant skyline";group.add(cell.far);
-        reflection.add(new Mesh(cell.far.geometry,mat));}
+    if(j%3===0) {
+      await finishRows(streetZ(j+1));
+      await ctx.breathe();
     }
-    if(t.roads.pos.length){cell.paving=new Mesh(t.roads.geometry(),mat);cell.paving.name="Dubai streets";group.add(cell.paving);}
-    if(t.shadow.length){const g=new BufferGeometry();g.setAttribute("position",new Float32BufferAttribute(t.shadow,3));g.computeBoundingSphere();
-      cell.shade=new Mesh(g,shadowMat);cell.shade.name="Dubai building ground shadows";group.add(cell.shade);}
-    levels.push(cell);await ctx.breathe();
+  }
+  await finishRows(Infinity);
+
+  // Plots arrive in increasing street order. Once a tile is complete its
+  // scratch arrays can be released before building the next neighbourhood.
+  async function finishRows(beforeZ:number){
+    for(const [k,t] of tiles){
+      if((k%256-99)*950>beforeZ)continue;
+      const cell={x:(Math.floor(k/256)-20+.5)*950,z:(k%256-100+.5)*950} as typeof levels[number];
+      if(t.walls.pos.length){
+        cell.close=new Mesh(t.walls.geometry(),mat);cell.close.name="Dubai façades "+k;group.add(cell.close);
+        if(t.far.pos.length){cell.far=new Mesh(t.far.geometry(),mat);cell.far.name="Dubai distant skyline";group.add(cell.far);
+          reflection.add(new Mesh(cell.far.geometry,mat));}
+      }
+      if(t.roads.pos.length){cell.paving=new Mesh(t.roads.geometry(),mat);cell.paving.name="Dubai streets";group.add(cell.paving);}
+      if(t.shadow.length){const g=new BufferGeometry();g.setAttribute("position",new Float32BufferAttribute(t.shadow,3));g.computeBoundingSphere();
+        cell.shade=new Mesh(g,shadowMat);cell.shade.name="Dubai building ground shadows";group.add(cell.shade);}
+      levels.push(cell);
+      tiles.delete(k);
+      await ctx.breathe();
+    }
   }
   let lastX=Infinity,lastZ=Infinity,lastY=Infinity;
   function update(p:Vector3){
     if((lastX-p.x)**2+(lastZ-p.z)**2+(lastY-p.y)**2<38**2)return;
     lastX=p.x;lastZ=p.z;lastY=p.y;
-    const near=(ctx.quality==="low"?1550:2450)+650;
+    // On foot keep the skyline silhouettes, reserving shop-height detail
+    // for districts close enough to see. Restore the wider ring on climb.
+    const ground=1-Math.min(1,Math.max(0,(p.y-18)/170));
+    const near=(ctx.quality==="low"?2200:3100)-ground*(ctx.quality==="low"?570:900);
     for(const t of levels){
       const d=(t.x-p.x)**2+(t.z-p.z)**2+(p.y*.65)**2;
       if(t.close)t.close.visible=d<near*near;

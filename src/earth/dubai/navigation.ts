@@ -1,6 +1,6 @@
 import type { P2 } from "../layout";
 import { forRoads } from "./city";
-import { DXB_CAR } from "./sites";
+import { COURTS, DXB_CAR } from "./sites";
 
 interface Junction extends P2 {
   edges: { node: Junction; length: number }[];
@@ -41,6 +41,18 @@ export class DubaiNavigation {
     join(node(-1362,4700),node(-2480,4700));
     join(node(-2480,4700),node(-2990,4700));
     join(node(-1455,2770),node(-1648,2770));
+    // Short driveways leave the route at the bays, clear of the pedestrian courts.
+    for (const c of COURTS) {
+      const z = c.z + 18;
+      let closest = this.nodes[0], best = Infinity;
+      for (const n of this.nodes) {
+        const d = (n.x-c.x)**2+(n.z-z)**2;
+        if (d < best) { closest=n; best=d; }
+      }
+      const turn = node(c.x, closest.z);
+      join(node(c.x,z),turn);
+      join(turn,closest);
+    }
     // The four roundabout spurs and two island approaches meet between grid vertices.
     for (const n of this.nodes) {
       if (n.edges.length !== 1) continue;
