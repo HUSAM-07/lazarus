@@ -1,5 +1,5 @@
 import { residentScale } from "./face";
-import type { Local } from "./neighbours";
+type Gait = { id: number; walk: number; phase: number; stride: number };
 
 // Solve once per visible resident rather than repeating inverse kinematics on
 // every vertex. Rest lengths from figure.ts: hip .91, knee .493, ankle .076.
@@ -30,11 +30,11 @@ function foot(d:Float32Array,k:number,cycle:number,side:number,walk:number,run:n
   d[k+3]=x;
 }
 
-export function bodyMotion() {
+export function bodyMotion(scales: readonly number[] = residentScale, count = scales.length) {
   // Persist the arms between work, idle and conversation, including interrupted lines.
-  const arms=new Float32Array(residentScale.length*8);
-  return (d:Float32Array,o:number,a:Local,pose:number,time:number,dt:number)=>{
-    const id=a.id,seed=id*1.73, t=time+seed, scale=residentScale[id];
+  const arms=new Float32Array(count*8);
+  return (d:Float32Array,o:number,a:Gait,pose:number,time:number,dt:number,slot=a.id)=>{
+    const id=a.id,seed=slot*1.73, t=time+seed, scale=scales[id];
     const walk=saturate(a.walk), run=saturate(a.walk-1), ph=a.phase%TAU;
     const cycle=ph/TAU, stride=a.stride/scale;
     const wave=Math.sin(ph), breath=Math.sin(time*(1.4+id*.052)+seed);
@@ -71,7 +71,7 @@ export function bodyMotion() {
       }else if(pose===2){
         lift=-.2; elbow=.55; across=.08; palm=.22;
       }
-      const k=id*8+hand*4, dest=o+8+4*hand;
+      const k=slot*8+hand*4, dest=o+8+4*hand;
       const fade=1-Math.exp(-dt*(walk>.5?19:8));
       arms[k]+=(lift-arms[k])*fade;
       arms[k+1]+=(elbow-arms[k+1])*fade;

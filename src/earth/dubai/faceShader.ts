@@ -25,7 +25,7 @@ void shapeDubaiHair(inout vec3 p, int id) {
     top = .001; body = -.001; nape = -.009;
   } else if (id == 1) { // Omar, brushed up and away from a side part.
     fringe = .011 * front + .012 * temples - .013 * front * smoothstep(-.82, .13, z);
-    top = .023 + .020 * spread * front * smoothstep(-.30, .80, z);
+    top = .013 + .015 * spread * front * smoothstep(-.30, .80, z);
     body = .010 * front + .001; sweep = .010;
   } else if (id == 2) { // Ravi, low sides with tight waves across the top.
     fringe = -.003 * front + .014 * temples;
@@ -54,7 +54,13 @@ void shapeDubaiHair(inout vec3 p, int id) {
   float sideburn = smoothstep(.11, .25, c) * (1.0 - smoothstep(.26, .42, c));
   float aboveEar = 1.0 - smoothstep(.04, .26, abs(c + .04));
   float shortCut = id == 1 || id == 2 || id == 7 ? 1.0 : .48;
-  float edge = fringe + back * nape + aboveEar * .011 - sideburn * mix(.008, .019, shortCut);
+  // A soft, irregular temple outline avoids a continuous helmet edge.
+  float babyHair = sin(a*37.0)*sin(a*21.0) + .6*sin(a*61.0);
+  float edge = fringe + back * nape + aboveEar * .011 - sideburn * mix(.008, .019, shortCut)
+               + .0019*babyHair*(.4+.6*front);
+  #ifdef DUBAI_VISITOR
+  edge += id==0 || id==3 ? -.024*back : 0.0;
+  #endif
   float clearance = .30 + .81 * smoothstep(1.665, 1.731, position.y);
   float fit = max(0.0, -edge) * clearance - max(0.0, edge) * .22 * max(0.0, c);
   float wisp = aUv.y >= 2.0 ? .0012 * ripple : 0.0;
@@ -64,19 +70,27 @@ void shapeDubaiHair(inout vec3 p, int id) {
 }
 
 void poseResidentHead(inout vec3 p, float bone, int id) {
-  float open = aExpression.y, roundMouth = aExpression.z, smile = aExpression.w;
+  float open = pow(clamp(aExpression.y,0.,1.),1.35), roundMouth = aExpression.z, smile = .55*aExpression.w;
   float width = id == 3 || id == 6 ? .95 : id == 4 || id == 7 ? 1.07 : 1.0;
   float headLength = id == 0 || id == 3 ? .96 : id == 4 ? 1.055 : 1.0;
   float head = smoothstep(1.47, 1.545, p.y);
-  p.z *= mix(1.0, width, head);
+  float lowerFace = 1.0-smoothstep(1.531, 1.623, p.y);
+  float cheek = exp(-pow((p.y-1.604)/.044,2.0)) * smoothstep(.023,.073,abs(p.z));
+  float jawWidth = id==2||id==4 ? .076 : id==0||id==3||id==5 ? -.063 : -.012;
+  p.z *= mix(1.0, width + lowerFace*jawWidth, head);
+  p.x += head*cheek*(id==0||id==3||id==6 ? .007 : -.003);
+  if (bone==5.0) {
+    float nose=exp(-pow((p.y-1.605)/.034,2.0)-pow(p.z/.025,2.0))*smoothstep(.075,.102,p.x);
+    p.x+=nose*(id==2||id==4 ? .009 : id==0||id==5 ? -.006 : .001);
+  }
   p.y += (p.y - 1.63) * (headLength - 1.0) * head;
   if (bone == 5.0) {
     // The lower jaw hinges near the ear. Round vowels push the lips forward.
     float jaw = (1.0 - smoothstep(1.535, 1.581, p.y)) * smoothstep(1.478, 1.522, p.y);
     float front = smoothstep(-.004, .069, p.x);
     float muzzle = front * exp(-pow(abs((p.y - 1.562) / .021), 2.0) - pow(abs(p.z / .035), 2.0));
-    p.y -= .015 * open * jaw * mix(.37, 1.0, front);
-    p.x += (.010 * roundMouth - .0015 * open) * muzzle - .005 * open * jaw * front;
+    p.y -= .011 * open * jaw * mix(.45, 1.0, front);
+    p.x += (.005 * roundMouth - .002 * open) * muzzle - .004 * open * jaw * front;
     p.y += .0035 * smile * front * exp(-pow(abs((p.y - 1.581) / .025), 2.0) - pow(abs((abs(p.z) - .046) / .028), 2.0));
   } else if (bone == 6.0) {
     shapeDubaiHair(p, id);
@@ -159,19 +173,19 @@ vec3 dubaiSkinDetail(vec3 p, vec3 skin, int id, float pixel, float detail) {
 vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
   float footprint = max(.00028, length(fwidth(p)));
   skin = dubaiSkinDetail(p, skin, id, footprint, detail);
-  float front = smoothstep(.024, .071, p.x) * (1.0 - smoothstep(.057, .075, abs(p.z)));
+  float front = smoothstep(.014, .068, p.x) * (1.0 - smoothstep(.054, .079, abs(p.z)));
   if (front <= 0.0 || detail <= 0.0) return skin;
   vec2 q = vec2(-p.z, p.y), sampleAt = q;
-  float open = vExpression.x, roundMouth = vExpression.y, smile = vExpression.z, blink = vExpression.w;
+  float open = pow(clamp(vExpression.x,0.,1.),1.35), roundMouth = vExpression.y, smile = .55*vExpression.z, blink = vExpression.w;
   float pixelY = max(.00024, min(.004, fwidth(p.y) * .59));
 
   float lens = q.x / (1.0 + .18 * smile - .29 * roundMouth);
   float mouthWidth = max(0.0, 1.0 - pow(abs(lens / .0265), 2.0));
   float mouthSpan = pow(mouthWidth, .70);
-  float cornerLift = .010 * smile * smoothstep(.006, .025, abs(lens)) - .003 * roundMouth * mouthSpan;
+  float cornerLift = .006 * smile * smoothstep(.006, .025, abs(lens)) - .003 * roundMouth * mouthSpan;
   float lipY = 1.562 + cornerLift;
   float lipRange = (1.0 - smoothstep(.016, .031, abs(q.y - lipY))) * (1.0 - smoothstep(.027, .046, abs(q.x)));
-  float gap = open * (.016 + .005 * roundMouth) * mouthSpan;
+  float gap = open * (.013 + .005 * roundMouth) * mouthSpan;
   float top = lipY + .30 * gap;
   float bottom = lipY - .70 * gap;
   float upper = q.y - top, lower = q.y - bottom;
@@ -198,12 +212,15 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
   float brow = (1.0 - smoothstep(.008, .021, abs(eyeY-.023)))
              * (1.0 - smoothstep(.017, .032, abs(e)));
   sampleAt.y -= brow * (.0036 * smile + .0029 * open) * (1.0 - .35*blink);
-  float portraitWeight = front * smoothstep(1.502, 1.537, p.y) * (1.0 - smoothstep(1.706, 1.733, p.y));
+  float portraitWeight = front * smoothstep(1.493, 1.531, p.y) * (1.0 - smoothstep(1.706, 1.733, p.y));
   vec3 face = skin;
   if (uDubaiPortraitReady > .5 && portraitWeight > .0) {
     // Follow the curve of the temple outside the eye anchors and keep the
     // outer samples inside the original cheek rather than the backdrop.
-    sampleAt.x *= 1.0 - .20 * smoothstep(.044, .076, abs(q.x));
+    sampleAt.x *= 1.0 - .26 * smoothstep(.043, .077, abs(q.x));
+    // The texel for each lip is sampled only on its own side of the seam.
+    // During a vowel this avoids stretching the dark crease over both lips.
+    sampleAt.y += lipRange * sign(q.y-lipY) * min(.0025,gap*.22);
     vec3 picture = dubaiPortraitAt(id, dubaiFaceUV(sampleAt, id));
     face = mix(face, picture, portraitWeight * detail);
   } else {
@@ -224,20 +241,21 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
     vec3 cavity = mix(vec3(.026, .0065, .0062), vec3(.066, .015, .016), fromTop / max(.004, gap));
     float tongueTop = bottom + .0056 * (1.0 - across * across);
     float tongue = (1.0 - smoothstep(tongueTop - .0012, tongueTop + .0012, q.y)) * smoothstep(.0018, .0035, lower);
-    cavity = mix(cavity, vec3(.23, .060, .067), tongue * (.60 + .32 * open));
+    cavity = mix(cavity, vec3(.116, .028, .034), tongue * (.32 + .43 * open));
 
     // A curved upper dental arch, visible only through the moving aperture.
-    float enamelY = .0040 + .0036 * smile - .0020 * roundMouth - .0031 * pow(across, 1.40);
+    float enamelY = .0036 + .0024 * smile - .0015 * roundMouth - .0025 * pow(across, 1.40);
     float enamel = (1.0 - smoothstep(enamelY - pixelY, enamelY + pixelY, fromTop)) * (1.0 - smoothstep(.67, .89, across));
     float seam = 1.0 - smoothstep(.025, .105, abs(fract(lens * (113.0 + across * 65.0) + .5) - .5));
-    vec3 tooth = vec3(.59, .54, .43) * (1.0 - .17 * seam) * mix(.78, 1.0, 1.0 - across);
+    float depthShade=exp(-fromTop*114.0);
+    vec3 tooth = vec3(.40, .35, .29) * (1.0 - .25 * seam) * mix(.51, 1.0, 1.0 - across) * (.65+.35*depthShade);
     cavity = mix(cavity, tooth, enamel * smoothstep(.003, .009, gap));
     face = mix(face, cavity, inner * detail);
   }
   return face;
 }
 
-vec3 dubaiHair(vec3 p, vec3 hair, int id, float detail, float pixel) {
+vec3 dubaiHair(vec3 p, vec3 hair, int id, float detail, float pixel, vec2 scalpUV) {
   if (detail <= .0) return hair * .88;
   float y = p.y - 1.63, angle = atan(p.z, p.x + .015);
   float curl = id == 3 ? 1.0 : id == 6 ? .77 : id == 2 ? .61 : .19;
@@ -249,11 +267,18 @@ vec3 dubaiHair(vec3 p, vec3 hair, int id, float detail, float pixel) {
   float flow = (p.x - .63 * y + .24 * acrossPart) * 37.0;
   float varied = vnoise(vec2(ribbon * .44, flow * .51) + vec2(float(id) * 21.0, 0.0));
   float locks = fnoise(vec2(ribbon * 1.70, flow * .52), pixel * 240.0);
+  float arc=scalpUV.x * 6.2831853;
+  float strand=sin(arc*191.0 + ribbon*8.0 + 2.4*locks + flow*.48);
+  float ridge=sin(arc*47.0 + 2.8*scalpUV.y + locks*2.0);
+  hair *= 1.0+ridge*.15*detail;
   float fibers = fnoise(vec2(ribbon * 9.80 + .24 * locks, flow * .65), pixel * 950.0);
+  fibers += strand*.18*(1.0-smoothstep(.0004,.0016,pixel));
   float sheen = pow(max(0.0, .42 * varied + .58 * locks), 2.0);
   vec3 glint = id == 4 ? vec3(.24,.211,.189) : vec3(.038,.026,.021);
   if (id == 4) hair = mix(vec3(.051,.043,.040), vec3(.26,.24,.223), .24 * varied + .50 * locks + .26 * fibers);
-  else hair *= .48 + .66 * locks + .24 * fibers;
+  else hair *= .43 + .64 * locks + .46 * fibers;
+  float edgeShadow=1.0-smoothstep(.016,.20,scalpUV.y);
+  hair *= 1.0-.24*edgeShadow;
   hair += glint * sheen * (.25 + .74 * fibers) * (id == 6 ? .44 : 1.0);
   float line = 1.0 - smoothstep(.00075, .0032, abs(acrossPart + .030 * y));
   float scalp = line * smoothstep(.036, .077, p.x) * smoothstep(1.713, 1.738, p.y)

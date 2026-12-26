@@ -9,6 +9,10 @@ const varyings = /* glsl */ `
 varying vec3 vWp, vN, vP;
 flat varying vec3 vBase;
 flat varying vec3 vPart;
+varying vec2 vHairUV;
+#ifdef DUBAI_VISITOR
+flat varying float vWear;
+#endif
 `;
 
 const vertexShader = /* glsl */ `
@@ -35,13 +39,19 @@ void main(){
   float bone=aPaint.a, slot=aPaint.r, side=sign(position.z);
   bool head=bone==5. || bone==6. || bone==10.;
   bool leg=bone==1. || bone==2., arm=bone==3. || bone==4.;
+  #ifdef DUBAI_VISITOR
+  bool apron=false;
+  vWear=aSet.z;
+  #else
   bool apron=id==0 || id==6;
+  #endif
   bool hide=(bone==7. && !apron) || (bone==10. && id!=0 && id!=5);
   vExpression=vec4(aExpression.yzw,aLook.w);
   vGaze=clamp(aLook.x*2.6,-1.,1.);
   vPart=vec3(float(id),bone,slot);
   vBase=slot==4. ? uDubaiHair[id].rgb : uDubaiSkin[id].rgb;
   vP=position;
+  vHairUV=aUv;
 
   float wide=id==0?.92:id==1?1.045:id==2?1.09:id==3?.87:id==4?1.12:id==5?.958:id==6?.89:1.024;
   float waist=id==2?1.12:id==4?1.18:id==7?.93:id==5?1.02:.98;
@@ -172,7 +182,15 @@ vec3 fabric(vec3 p,int id,float bone,float slot) {
   if(uWardrobeReady<.5)return vec3(.086,.109,.13);
   float side=abs(p.z);
   float u,v;
+  #ifdef DUBAI_VISITOR
+  // The background crowd uses civilian garments. Colour and cut are
+  // independent of face, so people do not repeat as complete outfits.
+  int style=int(vWear*6.);
+  id=style+1+(style>=5?1:0);
+  bool apron=false;
+  #else
   bool apron=id==0||id==6;
+  #endif
   if(bone==3.||bone==4.){
     float center=mix(.237,.165,smoothstep(1.2,1.438,p.y));
     float around=atan(side-center,p.x+.005);
@@ -210,7 +228,14 @@ vec3 fabric(vec3 p,int id,float bone,float slot) {
     base=mix(base,panel,join);
   }
   if(apron && bone==0. && p.x<0. && abs(p.y-.976)<.019)base=garment(id,vec2(124.,286.));
+  #ifdef DUBAI_VISITOR
+  float colour=fract(vWear*17.7);
+  vec3 dye=mix(vec3(.69,.86,1.13),vec3(1.10,.86,.66),colour);
+  if(colour>.73)base=mix(vec3(dot(base,vec3(.30,.58,.12))),base,.24);
+  return base*dye*(.82+.52*colour);
+  #else
   return base*1.18;
+  #endif
 }
 void main(){
   vec3 p=vP,n=normalize(vN),v=normalize(vWp-cameraPosition);
@@ -226,6 +251,10 @@ void main(){
   if(slot==0. || slot==5. || slot==6. || slot==1.){
     if(slot==1.){
       a=(id==1||id==4)?vec3(.30,.215,.145):id==3||id==6?vec3(.036,.063,.098):vec3(.029,.034,.041);
+      #ifdef DUBAI_VISITOR
+      float fabricChoice=fract(vWear*23.61);
+      a=mix(vec3(.033,.063,.084),vec3(.29,.233,.157),fabricChoice*fabricChoice);
+      #endif
       float seam=abs(abs(p.z)-.093)-.069;
       a*=.84+.16*smoothstep(0.,.006,abs(seam));
     }else a=fabric(p,id,bone,slot);
@@ -247,7 +276,7 @@ void main(){
       // Occlusion beneath the chin and reflected light above the collar.
       float throat=1.-smoothstep(1.498,1.544,p.y);
       float shadow=throat*smoothstep(-.019,.026,p.x);
-      a*=mix(vec3(1.),vec3(.71,.86,.98),throat);
+      a*=mix(vec3(1.),vec3(.84,.92,1.),throat);
       a*=1.-shadow*(.23+.25*smoothstep(1.455,1.508,p.y));
       ao*=.69+.31*smoothstep(1.47,1.55,p.y);
     }else{
@@ -264,8 +293,13 @@ void main(){
     }
     sheen=.135;
   }else if(slot==4.){
-    a=dubaiHair(p,a,id,detail,pixel);
-    sheen=.35;
+    // Feather the first few millimetres of the hair line into the skin.
+    // Use the actual strand coordinate so the irregular edge follows the head.
+    float clumps=sin(vHairUV.x*6.2831853*67.)*.5+.5;
+    if(vHairUV.y<.024*clumps*detail)discard;
+    a=dubaiHair(p,a,id,detail,pixel,vHairUV);
+    roughness=.63;
+    sheen=.22;
   }else if(slot==3.||slot==8.){
     a=id==7||id==3?vec3(.51,.47,.38):id==2||id==4?vec3(.105,.049,.028):vec3(.029,.031,.034);
     if(p.y<.027||slot==8.)a=id==2||id==4?vec3(.025):vec3(.59,.555,.49);
@@ -281,7 +315,7 @@ void main(){
   }
   float sun=sunAt(vWp),nl=dot(n,eSunDir);
   vec3 col=a*(lit(n,vWp,ao,sun)+eAmbient(vec3(0.,1.,0.))*.084*ao);
-  if(skin)col+=a*vec3(1.,.37,.22)*eSunAt(vWp.y)*sun*.074*smoothstep(-.41,.05,nl)*(1.-smoothstep(.03,.51,nl));
+  if(skin)col+=a*vec3(1.,.62,.43)*eSunAt(vWp.y)*sun*.031*smoothstep(-.41,.05,nl)*(1.-smoothstep(.03,.51,nl));
   col+=sheen*(pow(1.-clamp(-dot(n,v),0.,1.),4.)*eAmbient(n)*.17+sunSpec(n,v,roughness,.04,sun));
   gl_FragColor=vec4(hazed(max(col,0.),vWp),1.);
 }
@@ -296,10 +330,10 @@ function loadWardrobe(){
 }
 
 let wardrobe: ReturnType<typeof loadWardrobe> | undefined;
-export function figureMaterial(low:boolean){
+export function figureMaterial(low:boolean, visitor=false){
   return new ShaderMaterial({
-    uniforms:{...earthUniforms,...dubaiPortraits(),...(wardrobe??=loadWardrobe())},
-    defines:low?{LOW:"",DUBAI_RESIDENT:""}:{DUBAI_RESIDENT:""},
+    uniforms:{...earthUniforms,...dubaiPortraits(visitor),...(wardrobe??=loadWardrobe())},
+    defines:{DUBAI_RESIDENT:"",...(low?{LOW:""}:{}),...(visitor?{DUBAI_VISITOR:""}:{})},
     vertexShader,fragmentShader,
   });
 }

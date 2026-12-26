@@ -1,6 +1,6 @@
 import {Color,DoubleSide,DynamicDrawUsage,Group,InstancedMesh,Object3D,PlaneGeometry,ShaderMaterial,Vector3,type BufferGeometry} from "three";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
-import {body,peopleMaterial,PERSON,STRIDE} from "../street/body";
+import {body,peopleMaterial,PERSON} from "../street/body";
 import {Crowd,Shape,type V3} from "../street/mesh";
 import type {EarthCtx,EarthFrame,SolidBox} from "../types";
 import type {Neighbours} from "./neighbours";
@@ -9,6 +9,7 @@ import {figure} from "./figure";
 import {figureMaterial} from "./figureMaterial";
 import {bodyMotion,motionLayout} from "./motion";
 import {COURTS} from "./sites";
+import {dubaiVisitors} from "./visitors";
 import type {Road} from "./city";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
 
@@ -88,14 +89,16 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const closePalm=instance(palm(false),low?34:72,"Date palms, individual fronds"),farPalm=instance(palm(true),low?660:1150,"Date palm avenues");
   const lights=instance(lamp(),low?64:145,"Twin boulevard streetlights"),cars=instance(sedan(),low?135:225,"Dubai moving taxis and saloons");
   const expressions=residentExpressions(),motion=bodyMotion();
-  const locals=new Crowd(figure(low),figureMaterial(low),neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
+  const simplerFigure=figure(true);
+  const locals=new Crowd(low ? simplerFigure : figure(false),figureMaterial(low),neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
   group.add(locals.mesh);
+  const visitors=dubaiVisitors(group,low,simplerFigure,neighbours);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
   const dark=new ShaderMaterial({uniforms:{...earthUniforms},transparent:true,depthWrite:false,vertexShader:`
     ${EARTH_LIGHT_GLSL} varying vec2 card;void main(){card=uv*2.-1.;vec3 wp=(instanceMatrix*vec4(position,1.)).xyz;
     gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);}`,
     fragmentShader:`varying vec2 card;void main(){float a=1.-smoothstep(.38,1.,dot(card,card));gl_FragColor=vec4(.028,.026,.020,.35*a);}`});
-  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most+3*locals.most);
+  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most+3*locals.most+visitors.cap);
   contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
   function contact(x:number,z:number,angle:number,w:number,d:number){
     if(contacts.count>=contacts.instanceMatrix.count)return;
@@ -128,6 +131,8 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     return count;
   }
   const points=new Float64Array(8),at=new Float64Array(3);
+  const nearCourt=(x:number,z:number,r:number)=>COURTS.some(site=>
+    (x-site.x)**2+(z-site.z-6)**2<r*r);
   function cornerAt(loop:Loop,t:number,offset:number){
     const a=streetZ(loop.j),b=streetZ(loop.j+1);
     const x=streetX(loop.i,a),xx=streetX(loop.i,b);
@@ -190,26 +195,8 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       }
     }
     locals.flush();
-    // Pass on the outside of the two resident lanes and behind the stopping
-    // places in the shade. The outer edge still clears the palm planters.
-    const radius=3.55;
-    for (const site of COURTS) {
-      if ((p.x-site.x)**2+(p.z-site.z)**2+p.y*p.y > 100**2) continue;
-      for(let j=0;j<(low?6:10);j++){
-        const seed=noise(j,77),half=37+Math.PI*radius;
-        const distance=f.time*(j%2===0?1.16:1.27);
-        const t=(distance+(j+seed*.5)*2*half/(low?6:10))%(2*half);
-        const s=t%half,dir=t<half?1:-1,turn=Math.max(0,s-37)/radius;
-        const x=site.x+dir*(Math.min(s,37)-18.5+radius*Math.sin(turn));
-        const z=site.z+7.2-dir*radius*Math.cos(turn);
-        const yaw=(dir===1?0:Math.PI)-turn;
-        const o=pedestrians.next(),d=pedestrians.data;
-        if(o<0)break;
-        d[o]=x;d[o+1]=6.13;d[o+2]=z;d[o+3]=yaw;
-        d[o+4]=distance*2*Math.PI/STRIDE+seed*5;d[o+5]=.9;d[o+6]=seed;d[o+7]=0;
-        contact(x+.1,z+.08,yaw,.82,.51);
-      }
-    }
+    visitors.open(f);
+    visitors.aroundShops(f,contact);
     for(const loop of local){
       const dd=(loop.cx-p.x)**2+(loop.cz-p.z)**2;
       if(f.time-loop.last>2||f.time<loop.last){
@@ -242,6 +229,13 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
         const offset=(seg%2===0?rowHalf(loop.j+(seg===2?1:0)):roadHalf(loop.i+(seg===1?1:0)))+1.2+seed*.69;
         cornerAt(loop,phase,offset);
         if((at[0]-p.x)**2+(at[1]-p.z)**2>130**2)continue;
+        if(nearCourt(at[0],at[1],35))continue;
+        if(nearCourt(at[0],at[1],165)){
+          const speed=Math.hypot(BLOCK,streetZ(loop.j+1)-streetZ(loop.j))*.65*(.0064+seed*.003);
+          if(visitors.passing(f,at[0],at[1],at[2],seed,speed,28+Math.floor(seed*28)))
+            contact(at[0]+.10,at[1]+.08,at[2],.82,.51);
+          continue;
+        }
         const o=pedestrians.next();if(o<0)break;const a=pedestrians.data;contact(at[0]+.10,at[1]+.08,at[2],.82,.51);
         a[o]=at[0];a[o+1]=6.145;a[o+2]=at[1];a[o+3]=at[2];a[o+4]=f.time*(4.4+seed*1.6)+seed*3;a[o+5]=.81+seed*.28;a[o+6]=seed;a[o+7]=seed>.84?1:0;
       }
@@ -251,10 +245,17 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       const seed=noise(i,881),rx=138+(i%3)*3,rz=132+(i%3)*3,a=seed*6.283+f.time*(i%2?1:-1)*(.0072+seed*.0017);
       const x=rx*Math.cos(a),z=rz*Math.sin(a);
       if(Math.cos(a)>.48||Math.hypot(p.x-x,p.z-z)>135)continue;
-      const o=pedestrians.next();if(o<0)break;const data=pedestrians.data,yaw=Math.atan2(-rz*Math.cos(a),-rx*Math.sin(a))+(i%2?0:Math.PI);
+      const yaw=Math.atan2(-rz*Math.cos(a),-rx*Math.sin(a))+(i%2?0:Math.PI);
+      const speed=Math.hypot(rz*Math.cos(a),rx*Math.sin(a))*(.0072+seed*.0017);
+      if(visitors.passing(f,x,z,yaw,seed,speed,i)){
+        contact(x+.10,z+.08,yaw,.82,.51);
+        continue;
+      }
+      const o=pedestrians.next();if(o<0)break;const data=pedestrians.data;
       data[o]=x;data[o+1]=6.16;data[o+2]=z;data[o+3]=yaw;data[o+4]=f.time*(4.7+seed*.8);data[o+5]=.92;data[o+6]=seed;data[o+7]=i%7===0?1:0;
       contact(x+.10,z+.08,yaw,.82,.51);
     }
+    visitors.flush();
     contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
     cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
   }

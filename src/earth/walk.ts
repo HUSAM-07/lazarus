@@ -663,8 +663,8 @@ export class EarthWalk {
       const d = Math.hypot(dx,dz);
       if (d > .55) {
         const x = dx/d, z = dz/d;
-        const back = Math.max(.8,1.7-d);
-        cam.position.set(p.x-x*back-z*.72,R+p.y+1.74,p.z-z*back+x*.72);
+        const back = Math.max(1.11,2.12-d);
+        cam.position.set(p.x-x*back-z*.72,R+p.y+1.70,p.z-z*back+x*.72);
         this.clipCamera(cam.position);
         cam.position.y -= R;
         cam.up.set(0,1,0);

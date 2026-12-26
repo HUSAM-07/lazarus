@@ -70,12 +70,26 @@ const rgb = (hex: number) => {
   return new Vector4(r, g, b, 0);
 };
 
-function loadPortraits() {
+const visitorReferences: readonly FaceReference[] = [
+  { eye:[139,264,250,263], lip:[151,385,198,386,245,384], nose:[195,324,347], chin:468, hairline:[205,130], skin:0xb78d77, hair:0x261e1a },
+  { eye:[143,235,255,235], lip:[149,364,200,366,243,364], nose:[199,311,333], chin:465, hairline:[199,149], skin:0xa17c66, hair:0x231e1b },
+  { eye:[130,244,253,242], lip:[143,372,195,375,245,371], nose:[193,317,336], chin:462, hairline:[192,103], skin:0x876451, hair:0x201a18 },
+  { eye:[145,258,268,256], lip:[163,381,207,381,250,379], nose:[205,320,345], chin:467, hairline:[204,136], skin:0xb79182, hair:0x34271f },
+  { eye:[139,255,257,251], lip:[153,375,199,378,243,375], nose:[200,316,341], chin:469, hairline:[192,109], skin:0xa7826b, hair:0x796b62 },
+  { eye:[136,252,254,253], lip:[146,382,196,382,245,380], nose:[195,321,345], chin:462, hairline:[199,128], skin:0xc29c8a, hair:0x59412d },
+  { eye:[140,260,249,259], lip:[151,379,197,381,245,379], nose:[195,326,346], chin:460, hairline:[192,143], skin:0x9b6a50, hair:0x211b18 },
+  { eye:[146,255,258,252], lip:[156,376,203,377,248,374], nose:[199,324,347], chin:469, hairline:[197,140], skin:0xb88d76, hair:0x231c18 },
+];
+type FaceReference = {eye:readonly number[]; lip:readonly number[]; nose:readonly number[];
+  chin:number; hairline:readonly number[]; skin:number; hair:number};
+export const visitorScale = [.912,1.06,1.038,.966,.958,.986,.942,1.012];
+
+function loadPortraits(url: string, faces: readonly FaceReference[], scales: readonly number[]) {
   const ready = { value: 0 };
-  const texture = new TextureLoader().load(import.meta.env.BASE_URL + "earth/dubai-faces.jpg", () => { ready.value = 1; });
+  const texture = new TextureLoader().load(import.meta.env.BASE_URL + "earth/" + url, () => { ready.value = 1; });
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
-  const rows = (get: (face: typeof references[number], id: number) => Vector4) => ({ value: references.map(get) });
+  const rows = (get: (face: FaceReference, id: number) => Vector4) => ({ value: faces.map(get) });
   return {
     uDubaiPortrait: { value: texture },
     uDubaiPortraitReady: ready,
@@ -83,10 +97,13 @@ function loadPortraits() {
     uDubaiMouth: rows(f => new Vector4(f.lip[2] / 384, f.lip[3] / 512, f.lip[0] / 384, f.lip[4] / 384)),
     uDubaiProfile: rows(f => new Vector4(f.nose[0] / 384, f.nose[1] / 512, f.chin / 512, f.hairline[1] / 512)),
     uDubaiDetail: rows(f => new Vector4(f.nose[2] / 512, f.lip[1] / 512, f.lip[5] / 512, f.hairline[0] / 384)),
-    uDubaiSkin: rows((f,id) => rgb(f.skin).setW(residentScale[id])),
+    uDubaiSkin: rows((f,id) => rgb(f.skin).setW(scales[id])),
     uDubaiHair: rows(f => rgb(f.hair)),
   };
 }
 
 let portraits: ReturnType<typeof loadPortraits> | undefined;
-export const dubaiPortraits = () => portraits ??= loadPortraits();
+let visitors: ReturnType<typeof loadPortraits> | undefined;
+export const dubaiPortraits = (crowd = false) => crowd
+  ? visitors ??= loadPortraits("dubai-visitors.jpg", visitorReferences, visitorScale)
+  : portraits ??= loadPortraits("dubai-faces.jpg", references, residentScale);

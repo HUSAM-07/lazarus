@@ -105,7 +105,7 @@ function scalp(a: number, f: number): V3 {
 }
 
 export function residentHair(s: Shape, low: boolean): void {
-  const sides = low ? 30 : 54;
+  const sides = low ? 30 : 64;
   const bands = low ? [0, .08, .32, .57, .80, .96, 1] : [0, .04, .10, .19, .32, .47, .61, .74, .85, .93, .98, 1];
   const surface = bands.map(f => Array.from({ length: sides }, (_, i) => scalp(i * 2 * Math.PI / sides, f)));
   surface.push(Array.from({ length: sides }, (): V3 => [-.015, 1.776, 0]));
@@ -114,7 +114,7 @@ export function residentHair(s: Shape, low: boolean): void {
   s.skin(surface, (j, i) => [i / sides, bands[j] ?? 1.015]);
 
   // Tapered ribbons where individual locks leave the silhouette.
-  const count = low ? 10 : 24;
+  const count = low ? 10 : 34;
   for (let j = 0; j < count; j++) {
     const a = j * Math.PI * 2 / count;
     const base = j % 3 === 0 ? .27 : .49 + .14 * Math.sin(j * 6.9);

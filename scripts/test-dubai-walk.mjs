@@ -58,6 +58,22 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.defines.LOW!==undefined'),!!process.env.LOW);
     assert.equal(await p.ev('e.car.fleetCars.length'),5);
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").geometry.instanceCount'),4);
+    const crowdReady = `(() => {
+      const scene=e.world.scene;
+      const near=scene.getObjectByName("Dubai visitors near"), mid=scene.getObjectByName("Dubai visitors");
+      const crowds=[near,mid].filter(Boolean);
+      const faces=new Set(), outfits=new Set();
+      for (const {geometry,material} of crowds) {
+        if (material.uniforms.uDubaiPortraitReady.value!==1) return false;
+        const face=geometry.getAttribute("aExpression"), set=geometry.getAttribute("aSet");
+        for(let j=0;j<geometry.instanceCount;j++) {
+          faces.add(face.getX(j));outfits.add(set.getZ(j));
+        }
+      }
+      return (!near || near.geometry.instanceCount<=6) && !!mid && mid.geometry.instanceCount<=24 &&
+        faces.size>=3 && outfits.size>=3;
+    })()`;
+    await p.until(crowdReady,8);
     await snap("start");
     const z=area?7009:273;
     for(let k=0;k<2;k++){

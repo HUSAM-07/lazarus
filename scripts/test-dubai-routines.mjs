@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 import {rolldown} from "rolldown";
 
-const modules = ["arcade", "neighbours", "routines", "sites", "voiceCues", "figure", "motion", "face"];
+const modules = ["arcade", "neighbours", "routines", "sites", "voiceCues", "figure", "motion", "face", "visitors"];
 const app = await rolldown({input:"routines",plugins:[{
   name:"routines",resolveId:id=>id==="routines"?id:null,
   load:id=>id==="routines"?modules.map(name=>
@@ -11,7 +11,7 @@ const app = await rolldown({input:"routines",plugins:[{
 const code = (await app.generate({format:"esm"})).output[0].code;
 await app.close();
 const {arcades, Neighbours, bodyMotion, residentScale, figure, motionLayout, DUBAI_PERSON, locals, voiceCues, COURTS, STORES, DUBAI_DAY_SECONDS, DUBAI_DAY_MINUTES,
-  dubaiTimeLabel, routineAt} = await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+  dubaiTimeLabel, routineAt, courtVisitors, stepVisitors} = await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
 
 const noInput = {justPressed: () => false};
 const offscreen = {state: "driving"};
@@ -55,6 +55,25 @@ const distance = day.actors.map(() => 0);
 const away = day.actors.map(() => 0);
 const otherShop = new Set();
 const dt = .05;
+for (const low of [false,true]) for (let area=0;area<COURTS.length;area++) {
+  const site=COURTS[area], visitors=courtVisitors(area,low);
+  const initial=visitors.map(a=>a.phase);
+  let yielded=false;
+  for (let i=0;i<2800;i++) {
+    const person=visitors[0], before=person.speed;
+    const focus=i>30 && i<90 ? {x:site.x+person.x+.9*Math.cos(person.heading),z:site.z+person.z-.9*Math.sin(person.heading)} : undefined;
+    stepVisitors(visitors,i*dt,dt,focus,site,{actors:[]});
+    if (focus && person.speed<before-.02) yielded=true;
+    for (const a of visitors) {
+      const x=site.x+a.x,z=site.z+a.z;
+      assert.ok(!fixtures.some(b=>Math.abs(x-b.x)<b.hx+.23&&Math.abs(z-b.z)<b.hz+.23),"Clear visitor route at "+[x,z]);
+      assert.ok(Math.abs(a.x)<23 && a.z>3.55 && a.z<10.79);
+      assert.ok(visitors.every(b=>b===a||Math.hypot(b.x-a.x,b.z-a.z)>.51),"Crowd spacing");
+    }
+  }
+  assert.ok(yielded && visitors.every((a,i)=>Math.abs(a.phase-initial[i])>.01));
+}
+console.log("PASS high and low crowd walk paths, fixture clearance, spacing, player yielding and gait advance");
 const steps = Math.round(DUBAI_DAY_SECONDS / dt);
 for (let frame = 0; frame < steps; frame++) {
   const previous = day.actors.map(({x,z}) => ({x,z}));
