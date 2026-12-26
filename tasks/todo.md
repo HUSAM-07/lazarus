@@ -607,12 +607,14 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Stop the Gulf showing through the land when Dubai is seen from high up.
 - [x] Check each step of the flight for jumps, turns and camera cuts (`scripts/test-intercity.mjs`); film it and time its frames (`scripts/intercity-film.mjs`).
 
-## Complete Dubai, near film quality (survey of 26 December 2026, not started)
+## Complete Dubai, near film quality (survey of 26 December 2026)
 
 In the order in which they would change the picture most:
 
-- [ ] Ground: bare flat sand between buildings. Pavements, kerbs, planting, road markings, worn asphalt, beach and quays, at the standard of the New York streets.
-- [ ] Light: buildings cast no real shadows on streets or each other, and corners have no contact shade. Bring Dubai into New York's shadow and reflection system.
+- [x] Ground: pavements with kerbs, junctions, crossings and lane markings, worn asphalt, hedges, flower beds, trees, benches, the park round the Burj Khalifa. How: `docs/earth/dubai-streets.md`.
+- [ ] Beach and quays (with the Marina and creek below).
+- [x] Shadows: buildings on streets and each other, from the same baked system as New York; palms, trees, lamps, cars and people on the ground.
+- [ ] Contact shade in corners, and buildings mirrored in glass.
 - [ ] Towers: flat window grids in three colours. Real glass reflections, varied crowns and podiums, ground floors with entrances; the Burj Khalifa first.
 - [ ] Palms and planting: seven-leaf cones. Real date palms, hedges, lawns.
 - [ ] Palm Jumeirah: empty sand strips. Villas, gardens, beaches, the crescent hotels.

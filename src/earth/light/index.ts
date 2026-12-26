@@ -1,11 +1,10 @@
-import { AmbientLight, DirectionalLight, ShaderChunk, Vector3, type Material, type Object3D, type Texture, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
-import type { Vector4 } from "three";
+import { AmbientLight, DirectionalLight, ShaderChunk, Vector3, Vector4, type Material, type Object3D, type Texture, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
 import { EARTH } from "../layout";
 import type { EarthCtx, EarthFrame, EarthModule } from "../types";
 import { Atmosphere, horizonY, skySlice, sunlightAt } from "./atmosphere";
 import { Dome, ENV_GLSL, SkyReflections } from "./dome";
-import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms, fillAt } from "./glsl";
-import { ShipShadow, StaticShadows } from "./shadows";
+import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms, fillAt, SHADOW_LAYERS } from "./glsl";
+import { ShipShadow, StaticShadows, type ShadowPlan } from "./shadows";
 
 /** Stands in the shader once sky light and reflections have the open air's values: patches that change them indoors go here. */
 export const INDIRECT_DONE = "/* earth: indirect light done */";
@@ -84,6 +83,10 @@ export interface EarthLight extends EarthModule {
   readonly env: Texture | null;
   /** Build the static shadow of terrain and `casters` (call once they exist). */
   bakeShadows(ctx: EarthCtx, casters: Object3D[]): Promise<void>;
+  /** The same for a second region with maps of its own. They wait until `useRegion(true)`. */
+  bakeRegion(ctx: EarthCtx, casters: Object3D[], plan: ShadowPlan): Promise<void>;
+  /** Whose shadows every surface reads: the second region's, or New York's. */
+  useRegion(second: boolean): void;
   /** Geometry moved within a procedural lot. Fold its current height into the sun atlas. */
   buildingChanged(id:number,scale:number):void;
   /** The ship: casts a moving shadow on whatever is under it. Null: none. */
@@ -95,6 +98,17 @@ export interface EarthLight extends EarthModule {
 export function createLight(): EarthLight {
   let renderer: WebGLRenderer, air: Atmosphere | null = null, dome: Dome | null = null, shadows: StaticShadows | null = null, ship: ShipShadow | null = null;
   let env: Texture | null = null;
+  /** Each region's maps with the uniforms that place them. */
+  interface Maps { shadows: StaticShadows; rects: Vector4[]; texels: Vector4[] }
+  let home: Maps | null = null, away: Maps | null = null, second = false;
+  const size = (ctx: EarthCtx) => ctx.quality === "low" ? [896, 1120] as const : [1792, 2240] as const;
+  const blank = () => Array.from({ length: SHADOW_LAYERS }, () => new Vector4());
+  const show = () => {
+    const maps = second ? away : home;
+    u.eShadowRect.value = maps?.rects ?? blank();
+    u.eShadowTexel.value = maps?.texels ?? blank();
+    if (maps) u.eShadowTex.value = maps.shadows.texture;
+  };
   const reflections = new SkyReflections();
   const sunHere = new Vector3();
   let lampAt = -Infinity;
@@ -130,9 +144,30 @@ export function createLight(): EarthLight {
       ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06), dome.group);
     },
     async bakeShadows(ctx, casters) {
-      shadows ??= new StaticShadows(ctx.renderer, ctx.quality === "low" ? [896, 1120] : [1792, 2240]);
-      await shadows.bake(ctx, casters, u.eShadowRect.value as Vector4[], u.eShadowTexel.value as Vector4[]);
-      u.eShadowTex.value = shadows.texture;
+      shadows ??= new StaticShadows(ctx.renderer, size(ctx));
+      home = { shadows, rects: blank(), texels: blank() };
+      await shadows.bake(ctx, casters, home.rects, home.texels);
+      show();
+    },
+    async bakeRegion(ctx, casters, plan) {
+      const maps = { shadows: new StaticShadows(ctx.renderer, size(ctx), plan), rects: blank(), texels: blank() };
+      // What stands casts, whichever level of detail happens to be showing.
+      const hidden = casters.filter((c) => !c.visible);
+      for (const c of hidden) c.visible = true;
+      try {
+        await maps.shadows.bake(ctx, casters, maps.rects, maps.texels);
+      } catch (error) {
+        maps.shadows.dispose();
+        throw error;
+      } finally {
+        for (const c of hidden) c.visible = false;
+      }
+      away = maps;
+      show();
+    },
+    useRegion(on) {
+      second = on;
+      show();
     },
     buildingChanged(id,scale) { shadows?.buildingChanged(id,scale); },
     update(f: EarthFrame) {
@@ -159,6 +194,7 @@ export function createLight(): EarthLight {
       air?.dispose();
       dome?.dispose();
       shadows?.dispose();
+      away?.shadows.dispose();
       ship?.dispose();
       reflections.dispose();
     },

@@ -194,6 +194,7 @@ export function arcades(group:Group,solids:CitySolids,low:boolean) {
     return {site,shell,near};
   });
   return {
+    casters:courts.map(c=>c.shell),
     update(p:Vector3) {
       for(const {site,shell,near} of courts){
         const d=(p.x-site.x)**2+(p.z-site.z)**2+(p.y-7)**2;

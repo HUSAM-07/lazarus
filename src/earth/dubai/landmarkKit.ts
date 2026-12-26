@@ -1,5 +1,5 @@
 import {BufferGeometry,Color,DoubleSide,Float32BufferAttribute,Mesh,MeshStandardMaterial} from "three";
-import {withEarthLight} from "../light";
+import {INDIRECT_DONE,withEarthLight} from "../light";
 import type {Point} from "./landmarkIslands";
 
 export type P2=[number,number];
@@ -47,8 +47,15 @@ export function landmarkMaterial(){
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         if(dSurface>5.5 && dSurface<6.5) totalEmissiveRadiance+=diffuseColor.rgb*1.4;`);
   };
-  m.customProgramCacheKey=()=>"dubai-landmark-facades-v1";
-  return withEarthLight(m);
+  m.customProgramCacheKey=()=>"dubai-landmark-facades-v2";
+  withEarthLight(m);
+  const lit=m.onBeforeCompile;
+  m.onBeforeCompile=(s,r)=>{
+    lit.call(m,s,r);
+    // In the shade of the towers, their sunlit walls send some light back.
+    s.fragmentShader=s.fragmentShader.replace(INDIRECT_DONE,`iblIrradiance+=eSunAt(vEarthWp.y)*.055*(1.-eLit);\n${INDIRECT_DONE}`);
+  };
+  return m;
 }
 export const ellipse=(x:number,z:number,rx:number,rz:number,n=32):P2[]=>Array.from({length:n},(_,i)=>[x+rx*Math.cos(i*Math.PI*2/n),z+rz*Math.sin(i*Math.PI*2/n)]);
 export function rectangle(x:number,z:number,w:number,d:number,angle=0):P2[]{

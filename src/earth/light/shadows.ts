@@ -1,5 +1,5 @@
 import {
-  BatchedMesh, ClampToEdgeWrapping, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
+  BatchedMesh, ClampToEdgeWrapping, DataTexture, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
   Scene, ShaderMaterial, Sphere, Box3, Matrix4, Vector2, Vector3, Vector4, WebGLArrayRenderTarget, WebGLRenderTarget, type Material, type Object3D, type WebGLRenderer,
 } from "three";
 import { EARTH, FIELD, fromGrid, GRID } from "../layout";
@@ -32,7 +32,7 @@ import { cityCaster, ShadowRows, STRIP_HEIGHT, STRIP_ROWS, type ShadowStripJob }
 const tan = EARTH.sun.y / Math.hypot(EARTH.sun.x, EARTH.sun.z);
 const along = (x: number, z: number) => x * SUN_FLAT.x + z * SUN_FLAT.y;
 const across = (x: number, z: number) => -x * SUN_FLAT.y + z * SUN_FLAT.x;
-interface Layer {
+export interface ShadowLayer {
   /** Middle (metres towards the sun, metres across), and size in each. */
   u: number;
   v: number;
@@ -44,15 +44,21 @@ interface Layer {
   from: number;
   casters: boolean;
 }
+/** One region's six maps. `eLand` (glsl.ts) reads 0 and 1 as neighbours sharing a lean, then 2, 3 and the two wide ones. */
+export interface ShadowPlan {
+  layers: readonly ShadowLayer[];
+  /** Nothing but the casters stands in the sun's way: leave the terrain out. */
+  flat?: boolean;
+}
 /** Metres towards the sun per metre across, going up an avenue. */
 const LEAN = along(GRID.sin, -GRID.cos) / across(GRID.sin, -GRID.cos);
-const island = (v: number): Layer => {
+const island = (v: number): ShadowLayer => {
   // The middle of the island (e = 140) at this v.
   const o = fromGrid(0, 140), v0 = across(o.x, o.z);
   return { u: along(o.x, o.z) + (v - v0) * LEAN, v, su: 3480, sv: 4000, lean: LEAN, passes: 10, from: 3, casters: true };
 };
 const BATTERY = across(GRID.x, GRID.z);
-const LAYERS: Layer[] = [
+const LAYERS: ShadowLayer[] = [
   island(BATTERY + 1700),
   island(BATTERY + 5685),
   { u: along(FIELD.center.x, FIELD.center.z), v: across(FIELD.center.x, FIELD.center.z), su: 3640, sv: 1760, lean: 0, passes: 10, from: 3, casters: true },
@@ -60,6 +66,7 @@ const LAYERS: Layer[] = [
   { u: 0, v: 0, su: 36000, sv: 36000, lean: 0, passes: 10, from: 5, casters: false },
   { u: 0, v: 0, su: EARTH.outerSize, sv: EARTH.outerSize, lean: 0, passes: 7, from: -1, casters: false },
 ];
+export const NEW_YORK_SHADOWS: ShadowPlan = { layers: LAYERS };
 /** Coarse to fine. */
 const ORDER = [5, 4, 3, 0, 1, 2];
 const BAND = 256;
@@ -170,6 +177,7 @@ export class StaticShadows {
     private renderer: WebGLRenderer,
     /** Texels towards the sun, and across. Fewer the first way: along it a shadow is a straight ramp, which filtering gives back whole. */
     private size: readonly [number, number],
+    private plan: ShadowPlan = NEW_YORK_SHADOWS,
   ) {
     this.rt = new WebGLArrayRenderTarget(size[0], size[1], SHADOW_LAYERS - 1, { type: HalfFloatType, format: RGFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
     this.rt.texture.wrapS = this.rt.texture.wrapT = ClampToEdgeWrapping;
@@ -180,12 +188,14 @@ export class StaticShadows {
   }
 
   async bake(ctx: EarthCtx, casters: Object3D[], rects: Vector4[], texels: Vector4[]) {
-    const { renderer, rt } = this, [n, m] = this.size;
+    const { renderer, rt } = this, [n, m] = this.size, { layers, flat } = this.plan;
+    const level = flat ? new DataTexture(new Uint8Array(4), 1, 1) : undefined;
+    if (level) level.needsUpdate = true, this.kept.push(level);
     const opts = { type: FloatType, format: RGFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false } as const;
     const ping = [new WebGLRenderTarget(n, BAND, opts), new WebGLRenderTarget(n, BAND, opts)];
     const tops = new WebGLRenderTarget(n, BAND, { ...opts, format: RedFormat, depthBuffer: true });
     const start = passMaterial(START_FRAG, {
-      tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer }, tCasters: { value: tops.texture }, tShadow: { value: rt.texture },
+      tInner: { value: level ?? ctx.height.inner }, tOuter: { value: level ?? ctx.height.outer }, tCasters: { value: tops.texture }, tShadow: { value: rt.texture },
       tFixed: { value: tops.texture }, uHasFixed: { value: 0 }, uFirstRow: { value: 0 },
       uRect: { value: new Vector4() }, uKind: { value: new Vector3() }, uPart: { value: new Vector2(1, 0) }, uFrom: { value: new Vector4() }, uFromTexel: { value: 0 }, uLayer: { value: -1 },
     });
@@ -220,7 +230,7 @@ export class StaticShadows {
     scene.children = casters;
 
     for (const k of ORDER) {
-      const L = LAYERS[k], { sheet, part, at: left } = place(k), wide = n * part, tu = L.su / wide, tv = L.sv / m, u0 = L.u - L.lean * L.v - L.su / 2, v0 = L.v - L.sv / 2, withCasters = L.casters && casters.length > 0;
+      const L = layers[k], { sheet, part, at: left } = place(k), wide = n * part, tu = L.su / wide, tv = L.sv / m, u0 = L.u - L.lean * L.v - L.su / 2, v0 = L.v - L.sv / 2, withCasters = L.casters && casters.length > 0;
       for (let row = 0; row < m; row += BAND) {
         const rows = Math.min(BAND, m - row);
         offscreen(renderer, () => {
@@ -266,7 +276,7 @@ export class StaticShadows {
       for (const material of [start, sweep, store, caster]) material.dispose();
       return;
     }
-    const rows = this.rows = new ShadowRows(crowd, casters.filter((o) => o !== crowd), caster, LAYERS, n, m, tan);
+    const rows = this.rows = new ShadowRows(crowd, casters.filter((o) => o !== crowd), caster, layers as ShadowLayer[], n, m, tan);
     await rows.index(ctx.breathe);
     const work = [new WebGLRenderTarget(n, STRIP_HEIGHT, opts), new WebGLRenderTarget(n, STRIP_HEIGHT, opts)];
     const liveTops = new WebGLRenderTarget(n, STRIP_HEIGHT, { ...opts, format: RedFormat, depthBuffer: true });
@@ -282,7 +292,7 @@ export class StaticShadows {
       t.scissorTest = true;
     };
     this.patch = (job) => {
-      const { row, layer: k, left, right } = job, l = LAYERS[k], tu = l.su / n, tv = l.sv / m;
+      const { row, layer: k, left, right } = job, l = layers[k], tu = l.su / n, tv = l.sv / m;
       const base = rects[k], v0 = base.y + (row - 1) * tv, reach = 1 << l.passes;
       const region = rows.getScene(job);
       const initialRight = Math.min(n, right + reach - 1);

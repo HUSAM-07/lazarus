@@ -1,8 +1,8 @@
-import {BufferGeometry,DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, type Material,type Vector3} from "three";
-import {earthUniforms,withEarthLight} from "../light";
+import {Group, Mesh, type Material,type Vector3} from "three";
 import type {EarthCtx,SolidBox,Solids} from "../types";
 import type {Address} from "./shops";
 import {Surface} from "./geometry";
+import {Streets} from "./streets";
 import {BLOCK,ROW,airportSite,bend,highway,mainlandHeight,noise,protectedSite,roadHalf,rowHalf,shoreDistance,streetX,streetZ,urban} from "./layout";
 
 export class CitySolids implements Solids{
@@ -21,8 +21,8 @@ export class CitySolids implements Solids{
     return count;
   }
 }
-export interface Road {ax:number;az:number;bx:number;bz:number;wide:number;express:boolean;bridge?:boolean;}
-export interface District {group:Group;reflection:Group;roads:Road[];addresses:Address[];update(camera:Vector3):void;}
+export interface Road {ax:number;az:number;bx:number;bz:number;wide:number;express:boolean;bridge?:boolean;/** Its place in the street grid: from (i, j) along the avenue, or along the row. */at?:{i:number;j:number;row:boolean};}
+export interface District {group:Group;reflection:Group;roads:Road[];addresses:Address[];casters:Mesh[];streets:Streets;update(camera:Vector3):void;}
 const reservedAccess=(x:number,z:number)=>z>=-4330&&z<=-4120&&Math.abs(x-2355)<47||
   x< -1190&&((x> -1490&&Math.abs(z-2770)<53)||(x> -1380&&Math.abs(z-4700)<53));
 function roadAllowed(x:number,z:number){
@@ -32,15 +32,15 @@ function roadAllowed(x:number,z:number){
       (z===streetZ(45) && x===streetX(-2,z) && shoreDistance(x,z)>60));
 }
 export function forRoads(visit:(road:Road)=>void){
-  const add=(ax:number,az:number,bx:number,bz:number,wide:number,express:boolean,force=false,bridge=false)=>{
+  const add=(ax:number,az:number,bx:number,bz:number,wide:number,express:boolean,force=false,bridge=false,at?:Road["at"])=>{
     if(!force&&(!roadAllowed((ax+bx)/2,(az+bz)/2)||!roadAllowed(ax,az)||!roadAllowed(bx,bz)))return;
-    visit({ax,az,bx,bz,wide,express,bridge});
+    visit({ax,az,bx,bz,wide,express,bridge,at});
   };
   for(let j=-67;j<68;j++){
     const z=streetZ(j),next=streetZ(j+1);
     for(let i=-9;i<=21;i++){
-      add(streetX(i,z),z,streetX(i,next),next,roadHalf(i),highway(i));
-      add(streetX(i,z),z,streetX(i+1,z),z,rowHalf(j),false);
+      add(streetX(i,z),z,streetX(i,next),next,roadHalf(i),highway(i),false,false,{i,j,row:false});
+      add(streetX(i,z),z,streetX(i+1,z),z,rowHalf(j),false,false,false,{i,j,row:true});
     }
   }
   // Bend onto Al Khail from the airport service road. Measured terminal entrance faces south.
@@ -67,7 +67,7 @@ function strip(out:Surface,road:Road,half:number,y:number,style:number,t:number)
   if(len<.01)return;
   const nx=dz/len*half,nz=-dx/len*half;
   // Across the lanes first (U), then along traffic (V).
-  out.quad([ax+nx,y,az+nz],[ax-nx,y,az-nz],[bx-nx,y,bz-nz],[bx+nx,y,bz+nz],style,t,.31,half*2,len);
+  out.quad([ax+nx,y,az+nz],[ax-nx,y,az-nz],[bx-nx,y,bz-nz],[bx+nx,y,bz+nz],style,t,style===7?Math.round(len*10):.31,half*2,len);
 }
 function towerHeight(x:number,z:number,r:number){
   const downtown=Math.exp(-((x+80)**2/750**2+z*z/1550**2));
@@ -77,26 +77,21 @@ function towerHeight(x:number,z:number,r:number){
   return 8+18*r+(328*downtown+209*marina+95*corridor+62*deira)*(.12+.88*r*r);
 }
 export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids):Promise<District>{
-  const group=new Group(),reflection=new Group(),roads:Road[]=[],addresses:Address[]=[];
+  const group=new Group(),reflection=new Group(),roads:Road[]=[],addresses:Address[]=[],casters:Mesh[]=[];
   group.name="Dubai districts";reflection.name="Dubai skyline facing the Gulf";
-  const levels:{close?:Mesh;far?:Mesh;paving?:Mesh;shade?:Mesh;x:number;z:number}[]=[];
-  const tiles=new Map<number,{walls:Surface;far:Surface;roads:Surface;shadow:number[]}>();
+  const levels:{close?:Mesh;far?:Mesh;paving?:Mesh;x:number;z:number}[]=[];
+  const tiles=new Map<number,{walls:Surface;far:Surface;roads:Surface}>();
   const tile=(x:number,z:number)=>{
     const k=(Math.floor(x/950)+20)*256+Math.floor(z/950)+100;
-    let t=tiles.get(k);if(!t){t={walls:new Surface(),far:new Surface(),roads:new Surface(),shadow:[]};tiles.set(k,t);}return t;
+    let t=tiles.get(k);if(!t){t={walls:new Surface(),far:new Surface(),roads:new Surface()};tiles.set(k,t);}return t;
   };
-  const shadowDir=earthUniforms.eSunDir.value as {x:number;y:number;z:number};
-  const shadowMat=withEarthLight(new MeshBasicMaterial({color:0x483f38,transparent:true,opacity:.31,depthWrite:false,side:DoubleSide}),{unlit:true});
-  function shadow(out:number[],x:number,z:number,rx:number,rz:number,h:number){
-    const dx=-h*shadowDir.x/shadowDir.y,dz=-h*shadowDir.z/shadowDir.y;
-    const left=[x+Math.sign(dz)*rx,6.205,z-Math.sign(dx)*rz],right=[x-Math.sign(dz)*rx,6.205,z+Math.sign(dx)*rz];
-    const p=[left,right,[right[0]+dx,6.205,right[2]+dz],[left[0]+dx,6.205,left[2]+dz]];
-    for(const i of [0,2,1,0,3,2])out.push(...p[i]);
-  }
-  forRoads(r=>{
-    roads.push(r);const x=(r.ax+r.bx)/2,z=(r.az+r.bz)/2,t=tile(x,z).roads;
-    strip(t,r,r.wide+3.25,r.bridge?6.15:6.090,8,.60);strip(t,r,r.wide,r.bridge?6.17:6.110,7,.35);
+  forRoads(r=>roads.push(r));
+  const streets=new Streets(roads);
+  await streets.lay((x,z)=>tile(x,z).roads,ctx.breathe);
+  for(const r of roads){
+    const t=tile((r.ax+r.bx)/2,(r.az+r.bz)/2).roads;
     if(r.bridge){
+      strip(t,r,r.wide+3.25,6.15,8,.60);strip(t,r,r.wide,6.17,7,r.wide);
       const dx=r.bx-r.ax,dz=r.bz-r.az,len=Math.hypot(dx,dz),fx=dx/len,fz=dz/len,angle=Math.atan2(fx,fz);
       const n=Math.ceil(len/24),half=len/n*.5;
       for(let i=0;i<n;i++){
@@ -112,12 +107,11 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
         if(i%3===0&&shoreDistance(xx,zz)<0)t.tower(xx,zz,1.7,2, -9,4.82,8,.4,1,6,.35,.65,angle);
       }
     }
-    if(r.express)strip(t,r,1.55,6.123,9,.25);
-  });
+  }
   let buildings=0;
   for(let j=-66;j<67;j++){
     for(let i=-9;i<21;i++){
-      const z0=streetZ(j),cx=streetX(i,z0+ROW/2)+BLOCK/2,cz=z0+ROW/2;
+      const paved=streets.paved(i,j),z0=streetZ(j),cx=streetX(i,z0+ROW/2)+BLOCK/2,cz=z0+ROW/2;
       const belt=Math.exp(-(((cx+260)/750)**2+((cz-500)/3400)**2));
       const splits=noise(i,j,1)<.36&&belt<.6?1:2,rows=noise(i,j,12)<.45&&belt<.55?1:2;
       const wLand=BLOCK-roadHalf(i)-roadHalf(i+1)-13,dLand=ROW-rowHalf(j)-rowHalf(j+1)-13;
@@ -126,11 +120,11 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
         if(!urban(x,z)||protectedSite(x,z,38)||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
         const ground=tile(x,z),g=ground.walls,sw=wLand/splits*.5,sd=dLand/rows*.5;
         if(r(2)<.14){
-          g.surface(x,z,sw*.95,sd*.95,6.063,8,.62,r(11));
-          g.surface(x,z,sw*.84,sd*.81,6.08,9,.4+.5*r(20));
-          g.surface(x,z,1.24,sd*.83,6.085,8,.68);
-          g.surface(x,z,sw*.89,1.28,6.088,8,.59);
-          for(const side of [-1,1])g.tower(x+side*sw*.43,z-sd*.45,2.5,2.5,6.08,6.36,8,.42,1,10,.81,.64);
+          if(!paved)g.surface(x,z,sw*.95,sd*.95,6.12,8,.62,r(11));
+          g.surface(x,z,sw*.84,sd*.81,6.185,9,.4+.5*r(20));
+          g.surface(x,z,1.24,sd*.83,6.205,8,.68);
+          g.surface(x,z,sw*.89,1.28,6.21,8,.59);
+          for(const side of [-1,1])g.tower(x+side*sw*.43,z-sd*.45,2.5,2.5,6.18,6.46,8,.42,1,10,.81,.64);
           continue;
         }
         buildings++;
@@ -138,12 +132,11 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
         const tone=r(7),seed=r(8),sides=hi?(r(9)<.22?14:r(11)<.88?8:4):r(27)<.2?8:4;
         const thick=hi?4.1+r(22)*8:0,angle=(bend(z+1)-bend(z))*(r(15)>.3?1:0);
         if(hi){
-          g.surface(x,z,sw*.94,sd*.93,6.075,8,.63,r(22));
           g.tower(x,z,rx+3,rz+3,6.10,6+thick,8,.09,1,4.8,.58,seed,angle);
           solids.add({x,z,hx:rx+3,hz:rz+3,angle,y0:6,y1:6+thick});
         }
-        // A street-level base closes the sandy gaps around developed plots. Palms and shops sit on the same paving.
-        ground.roads.surface(x,z,sw*.992,sd*.991,6.068,8,.30+.32*tone,seed);
+        // Outside the paved blocks a street-level base closes the sandy gaps around developed plots. Palms and shops sit on the same paving.
+        if(!paved)ground.roads.surface(x,z,sw*.992,sd*.991,6.068,8,.30+.32*tone,seed);
         if(rx>8&&rz>8){
           const face=r(22)<.5?(ix===0?-Math.PI/2:Math.PI/2):(iz===0?Math.PI:0),a=angle+face;
           const radius=Math.abs(Math.sin(face))>.5?rx:rz,span=Math.abs(Math.sin(face))>.5?rz:rx;
@@ -173,7 +166,6 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
         g.tower(x+rx*.12,z-rz*.08,rx*topScale,rz*topScale,end,crown,hi?sides:4,cut,.90,hi?1:11,tone*.8,seed,angle+twist,angle+twist,hi&&r(63)<.32?(crown-end)*.82:0);
         solids.add({x:x+rx*.12,z:z-rz*.08,hx:rx*topScale,hz:rz*topScale,angle,y0:end,y1:crown});
         if(hi&&h>160&&r(41)>.62)g.tower(x,z,2.15,2.15,end,end+h*.14,8,.43,.14,6,.60,.3,angle);
-        if(h>14)shadow(ground.shadow,x,z,rx,rz,h);
         // Ground level colonnades, canvas shop shades and plinths under the more prominent façades.
         if(hi&&h>90&&n%2===1)for(const s of [-1,1])g.tower(x+s*(rx+.92),z,1.7,rz*.78,9.6,9.96,4,0,1,12,.61,seed);
       }
@@ -192,13 +184,11 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
       if((k%256-99)*950>beforeZ)continue;
       const cell={x:(Math.floor(k/256)-20+.5)*950,z:(k%256-100+.5)*950} as typeof levels[number];
       if(t.walls.pos.length){
-        cell.close=new Mesh(t.walls.geometry(),mat);cell.close.name="Dubai façades "+k;group.add(cell.close);
+        cell.close=new Mesh(t.walls.geometry(),mat);cell.close.name="Dubai façades "+k;group.add(cell.close);casters.push(cell.close);
         if(t.far.pos.length){cell.far=new Mesh(t.far.geometry(),mat);cell.far.name="Dubai distant skyline";group.add(cell.far);
           reflection.add(new Mesh(cell.far.geometry,mat));}
       }
       if(t.roads.pos.length){cell.paving=new Mesh(t.roads.geometry(),mat);cell.paving.name="Dubai streets";group.add(cell.paving);}
-      if(t.shadow.length){const g=new BufferGeometry();g.setAttribute("position",new Float32BufferAttribute(t.shadow,3));g.computeBoundingSphere();
-        cell.shade=new Mesh(g,shadowMat);cell.shade.name="Dubai building ground shadows";group.add(cell.shade);}
       levels.push(cell);
       tiles.delete(k);
       await ctx.breathe();
@@ -217,9 +207,8 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids)
       if(t.close)t.close.visible=d<near*near;
       if(t.far)t.far.visible=d>=near*near&&d<16500**2;
       if(t.paving)t.paving.visible=d<5400**2;
-      if(t.shade)t.shade.visible=d<3200**2;
     }
   }
   group.userData.buildings=buildings;group.userData.roadSegments=roads.length;group.userData.shopfronts=addresses.length;
-  return {group,reflection,roads,addresses,update};
+  return {group,reflection,roads,addresses,casters,streets,update};
 }

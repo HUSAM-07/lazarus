@@ -5,7 +5,6 @@ import {Batch,landmarkMaterial} from "./landmarkKit";
 import {burj,frame,sail} from "./landmarkBuildings";
 import {crescentResort,island,islandStrips} from "./landmarkPalm";
 import {airfield} from "./landmarkAirport";
-import {landmarkShadows} from "./landmarkShadows";
 import {airportSigns} from "./landmarkSigns";
 import {DubaiFlights} from "./landmarkFlights";
 
@@ -13,7 +12,7 @@ interface CloseDetail {mesh:Mesh;range:number}
 export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids}{
   const object=new Group(),grid=new SolidGrid(),close:CloseDetail[]=[],meshes:Mesh[]=[];
   object.name="Dubai landmarks";
-  let shade:Awaited<ReturnType<typeof landmarkShadows>>,signs:ReturnType<typeof airportSigns>,flights:DubaiFlights|undefined,material:MeshStandardMaterial|undefined,low=false;
+  let signs:ReturnType<typeof airportSigns>,flights:DubaiFlights|undefined,material:MeshStandardMaterial|undefined,low=false;
   const solids:Solids={
     query(x,z,r,out){const n=grid.query(x,z,r,out);return flights?flights.query(x,z,r,out,n):n;},
     deckAt(x,z,y){
@@ -53,16 +52,16 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
       await ctx.breathe();
       signs=airportSigns();if(signs)object.add(signs.mesh);
       flights=new DubaiFlights(material,grid);object.add(flights.group);
-      shade=await landmarkShadows(grid.boxes,ctx.breathe);if(shade)object.add(shade.mesh);
       await grid.buildSlowly(ctx.breathe);
     },
+    shadowCasters:()=>meshes.filter(m=>!close.some(c=>c.mesh===m)),
     update(f){
       const ratio=(low?.59:1)*Math.min(1.4,f.height/(Math.tan(f.camera.fov*Math.PI/360)*1550));
       for(const {mesh,range} of close)mesh.visible=distance(f.camera.position,mesh)<range*ratio;
       flights?.update(f.dt,f.focus);
     },
     dispose(){
-      flights?.dispose();flights=undefined;signs?.dispose();shade?.dispose();
+      flights?.dispose();flights=undefined;signs?.dispose();
       for(const mesh of meshes)mesh.geometry.dispose();
       material?.dispose();meshes.length=close.length=0;object.clear();
     }

@@ -1,11 +1,11 @@
-import { Scene, type Mesh, type Object3D, type PerspectiveCamera, type Vector4, type WebGLRenderer } from "three";
+import { Scene, type Mesh, type Object3D, type PerspectiveCamera, type WebGLRenderer } from "three";
 import type { Pass } from "postprocessing";
 import { createAirport } from "./airport";
 import { createCity } from "./city";
 import { createClouds } from "./clouds";
 import { Ground } from "./ground";
 import { createLandmarks } from "./landmarks";
-import { createLight, earthUniforms } from "./light";
+import { createLight } from "./light";
 import { createNature } from "./nature";
 import { TimesSquare } from "./square";
 import { SolidHub } from "./solids";
@@ -45,7 +45,6 @@ export class EarthWorld {
   dubaiMap?: HTMLCanvasElement;
   neighbours?: import("./dubai/neighbours").Neighbours;
   dubaiRoads?: DubaiNavigation;
-  private shadowReady = 0;
   private crossing?: CrossingGround;
   private preparingCrossing?: Promise<void>;
   /** How far the globe between the cities is laid over the landscape: 0 none, 1 it is all you see. */
@@ -130,15 +129,15 @@ export class EarthWorld {
   }
 
   private async buildDubai() {
-    const [{ createDubai, paintDubai, DubaiNavigation }, { createDubaiLandmarks }] = await Promise.all([
+    const [{ createDubai, paintDubai, DubaiNavigation, DUBAI_SHADOWS }, { createDubaiLandmarks }] = await Promise.all([
       import("./dubai"), import("./dubai/landmarks"),
     ]);
     const district = createDubai(), landmarks = createDubaiLandmarks();
     const height: HeightField = {
       region: "dubai", inner: this.terrain.inner, outer: this.terrain.outer,
       heightAt: (x, z) => district.heightAt(x, z),
-      normalAt: (x, z, out) => out.set(district.heightAt(x-1,z)-district.heightAt(x+1,z), 2,
-        district.heightAt(x,z-1)-district.heightAt(x,z+1)).normalize(),
+      normalAt: (x, z, out) => out.set(district.terrainAt(x-1,z)-district.terrainAt(x+1,z), 2,
+        district.terrainAt(x,z-1)-district.terrainAt(x,z+1)).normalize(),
       forestAt: () => 0,
     };
     let started = performance.now();
@@ -157,6 +156,7 @@ export class EarthWorld {
         await part.init(ctx);
         await this.renderer.compileAsync(part.object, this.camera, this.scene);
       }
+      await this.light.bakeRegion(ctx, modules.flatMap((m) => m.shadowCasters?.() ?? []), DUBAI_SHADOWS);
       const chart = document.createElement("canvas");
       chart.width = chart.height = 1536;
       const pen = chart.getContext("2d")!;
@@ -247,9 +247,7 @@ export class EarthWorld {
         this.veiled.push(o);
       });
     this.seen.dubai ||= active;
-    const ny = (earthUniforms.eShadowTexel.value as Vector4[])[0];
-    if (active) this.shadowReady = ny.w;
-    ny.w = active ? 0 : this.shadowReady;
+    this.light.useRegion(active);
   }
 
   get passes(): Pass[] {
