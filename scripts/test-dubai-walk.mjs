@@ -9,7 +9,7 @@ const capture=process.env.SHOTS;
 if(capture)mkdirSync(capture,{recursive:true});
 for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
   const area=district==="burj"?0:1;
-  const p=await open((process.env.GAME_URL??"http://localhost:5198")+"/",{width:1280,height:800,maxSeconds:215});
+  const p=await open((process.env.GAME_URL??"http://localhost:5198")+"/play/",{width:1280,height:800,maxSeconds:215});
   const snap=async name=>{if(capture)await p.shot(join(capture,district+"-"+name+".png"));};
   const tap=async code=>{
     await p.ev('i.press("'+code+'")');await sleep(125);

@@ -5,6 +5,7 @@ export default defineConfig({
     target: "es2022",
     chunkSizeWarningLimit: 1500,
     rolldownOptions: {
+      input: { index: "index.html", play: "play/index.html" },
       output: {
         // three + postprocessing (~700 kB) change far less often than the game.
         // In their own hashed chunk, a game update re-downloads only the game code.

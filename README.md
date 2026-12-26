@@ -9,6 +9,10 @@ npm run build     # type-check + production build → dist/
 npm run deploy    # build + deploy to Cloudflare (needs `npx cf auth login` once)
 ```
 
+The illustrated introduction lives at `/`. **Play game** opens the game menu at `/play/`.
+Bookmark that route to skip the introduction. Click **Sound off** or press **M** to hear the
+intro music. The landing page and game use separate Vite entries so the intro never boots WebGL.
+
 **Controls:** click LAUNCH (locks the mouse). Mouse steers (virtual joystick), `W`/`S` thrust/brake, `Shift` boost, `A`/`D` strafe, `Space`/`C` up/down, `Q`/`E` roll, `G` fan the wings + arm cannons / fold for cruise (faster boost), left click (or `X`) fire, right click (or `Z`) launch a missile at the locked rock (hold the reticle on a rock to lock), `V` camera, `M` mute, `Esc` releases the mouse.
 
 Cannons overheat if you hold the trigger too long. Small rocks shatter after a few hits; the huge moon shards are indestructible.

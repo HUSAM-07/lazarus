@@ -1,0 +1,347 @@
+@font-face{font-family:Frama;src:url(/fonts/PPFrama-Black.woff2) format("woff2");font-weight:900;font-display:swap}
+@font-face{font-family:Frama;src:url(/fonts/PPFramaText-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+
+:root {
+  --ink: #0b0c10;
+  --paper: #faf9f5;
+  --signal: #ff642c;
+  --edge: clamp(14px, 1.6vw, 32px);
+  --rail: clamp(54px, 5vw, 82px);
+  --bar: clamp(48px, 4.1vw, 68px);
+  --left: calc(var(--edge) + var(--rail) + 2.5vw);
+  --right: calc(var(--edge) + 2.5vw);
+  --top: calc(var(--edge) + var(--bar) + 4vh);
+  --mono: 500 clamp(11px, .88vw, 16px)/1.1 "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --cut: polygon(0 0,100% 0,100% 100%,15px 100%,0 calc(100% - 15px));
+  --folder: polygon(0 0,40% 0,calc(40% + 1.7vw) 1.7vw,100% 1.7vw,100% 100%,0 100%);
+  font: 400 clamp(15px, 1.23vw, 22px)/1.35 Frama, Arial, sans-serif;
+  background: var(--ink);
+  color: white;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+* { box-sizing: border-box }
+::-webkit-scrollbar { display: none }
+body, h1, h2, h3, p, figure { margin: 0 }
+h1, h2, h3 { font-weight: 900; text-transform: uppercase; letter-spacing: -.009em; word-spacing: .035em; line-height: .875 }
+h2 { font-size: min(7.05vw, 13.2svh) }
+a, button { color: inherit; text-decoration: none; font: inherit; text-transform: inherit; letter-spacing: inherit }
+button { cursor: pointer; border: 0; padding: 0; background: none }
+:focus-visible { outline: 3px solid var(--signal); outline-offset: -3px }
+img, svg { display: block; width: 100%; height: 100%; object-fit: cover }
+.definitions { position: absolute; width: 0; height: 0 }
+::selection { background: var(--signal); color: var(--ink) }
+
+/* The fixed instrument frame is transparent to swipes and clicks inside it. */
+.frame, .play, .index, .next, .scroll, .modes, .pager, figcaption {
+  font: var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .035em;
+}
+.frame {
+  --line: rgb(255 255 255 / .46);
+  position: fixed;
+  z-index: 2;
+  inset: var(--edge);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  pointer-events: none;
+  transition: color .24s, border-color .24s;
+}
+.frame.light { --line: rgb(0 0 0 / .35) }
+.frame.light, .rail .light { color: var(--ink) }
+.rail { color: white }
+.rail a, .rail button { transition: color .2s }
+.frame :is(a, button) { pointer-events: auto }
+.bar {
+  position: relative;
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.progress {
+  position: absolute;
+  inset: auto 0 -1px var(--rail);
+  height: 2px;
+  background: var(--signal);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.menu-toggle { height: 100%; width: var(--rail); display: grid; place-items: center; border-right: 1px solid var(--line) }
+.menu-toggle span { width: 40%; height: 8px; border-block: 2px solid; transition: height .2s }
+.menu-toggle:hover span { height: 13px }
+.brand, .links, .play, .next, .scroll, .index { display: inline-flex; align-items: center }
+.brand { margin-left: 2.4vw; font: 900 clamp(18px,1.6vw,30px)/1 Frama, sans-serif; letter-spacing: -.009em }
+.brand svg { width: 1.35em; height: 1.35em; margin-right: .24em }
+.links { position: absolute; left: 50%; transform: translateX(-50%); gap: 3.8vw; height: 100% }
+.links a { height: 100%; display: grid; align-items: center; position: relative }
+.links a::before, .index::before, .modes button::before {
+  content: ""; width: .6em; height: .6em; background: var(--signal);
+}
+.links a::before { position: absolute; left: -1.25em; transform: scale(0); transition: transform .2s }
+.links a:is([aria-current], :hover)::before { transform: scale(1) }
+.play {
+  height: var(--bar);
+  padding-inline: 1.7em;
+  gap: 1.3em;
+  font-weight: bold;
+  clip-path: var(--cut);
+  background: white;
+  color: var(--ink);
+  transition: background .2s, color .2s;
+}
+.bar .play { margin: -1px -1px 0 auto; border-top-right-radius: 10px }
+.light .play { color: white; background: var(--ink) }
+.play:is(:hover,:focus-visible) { background: var(--signal); color: var(--ink) }
+.play svg, .next svg, .scroll svg, .pager svg { width: 1.55em; height: 1.55em; transition: transform .25s }
+.play svg { transform: rotate(-45deg) }
+.play:hover svg { transform: rotate(0) }
+.rail { position: absolute; inset: var(--bar) auto 0 0; width: var(--rail); border-right: 1px solid var(--line) }
+.dial { position: absolute; top: 50%; transform: translateY(-50%); width: 100%; stroke: currentColor; fill: none }
+.orbit { transform-origin: center }
+.sound { position: absolute; bottom: 0; width: 100%; display: grid; justify-items: center; gap: 17px; padding: 16px 0 22px }
+.sound span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .9em; letter-spacing: .07em }
+.sound b { display: flex; gap: 3px; align-items: center; height: 24px }
+.sound i { height: 35%; width: 2px; background: currentColor; transition: transform .2s }
+.sound i:nth-child(2), .sound i:nth-child(4) { height: 62% }
+.sound i:nth-child(3) { height: 100% }
+.sound:is(:hover, [aria-pressed=true]) b { color: var(--signal) }
+.sound[aria-pressed=true] i { animation: beat .75s infinite alternate ease-in-out }
+.sound[aria-pressed=true] i:nth-child(2n) { animation-delay: -.4s }
+.sound[aria-pressed=true] i:nth-child(3n) { animation-delay: -.65s }
+@keyframes beat { from { transform: scaleY(.3) } to { transform: scaleY(1.3) } }
+
+html:has(dialog[open]) { overflow: hidden }
+dialog {
+  color: white; background: var(--ink);
+  position: fixed;
+  inset: var(--edge) auto var(--edge) var(--edge);
+  margin: 0; border: none; border-radius: 10px;
+  width: min(46vw, 78vh); min-width: min(395px, 92vw);
+  padding: 0 2.5vw 4vh; max-height: none;
+}
+dialog[open] { display: flex; flex-direction: column; gap: 3vh; align-items: flex-start; animation: slide .35s ease-out }
+dialog::backdrop { background: rgb(237 237 233 / .7); backdrop-filter: blur(6px) }
+@keyframes slide { from { transform: translateX(-100%) } }
+.menu-head { width: 100%; display: flex; align-items: center; justify-content: space-between; height: calc(var(--bar) + 1rem); border-bottom: 1px solid #555 }
+.menu-head svg { width: 2.5rem; height: 2.5rem }
+.menu-head button { font-size: 2.25rem; width: 48px }
+dialog nav { margin-block: auto; display: grid; text-transform: uppercase; width: 100% }
+dialog nav a { width: fit-content; font: 900 min(5.85vw, 10svh)/1 Frama, sans-serif; letter-spacing: -.009em; padding: .075em .25em .06em .14em; clip-path: var(--cut) }
+dialog nav a:is(:hover, :focus-visible, [aria-current]) { background: var(--signal); color: var(--ink) }
+
+/* The initial artwork folds into the middle panel of the story spread. */
+.sequence { height: 210svh; position: relative; background: var(--paper) }
+#story { position: absolute; bottom: 0; height: 100svh; width: 100%; pointer-events: none }
+.stage, .page { height: 100svh; position: relative; overflow: hidden }
+.stage { position: sticky; top: 0 }
+.poster, .opening, .backdrop { position: absolute; inset: 0; pointer-events: none }
+.poster { overflow: hidden; background: var(--ink); transform-origin: 0 0 }
+.pilot { object-position: 42% 37%; transform: scale(1.035); transition: transform 1s cubic-bezier(.2,.7,.2,1) }
+.poster::after, .flight::before, .missions::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, #0206159c, transparent 25%, transparent 46%, #03081955 95%),
+              radial-gradient(ellipse 24% 31% at 13% 9%, #060b1ea8, transparent);
+}
+.embers { position: absolute; inset: 0; overflow: hidden }
+.embers i {
+  position: absolute; border-radius: 50%; width: 3px; height: 3px;
+  background: #ffcf8c; box-shadow: 0 0 6px 1px #ff682d;
+  animation: drift 8s linear infinite;
+}
+@keyframes drift {
+  0% { opacity: 0; transform: translate3d(4vw, -3vh, 0) }
+  25%, 65% { opacity: .95 }
+  100% { opacity: 0; transform: translate3d(-10vw, 12vh, 0) }
+}
+.opening { text-shadow: 0 1px 18px #0002 }
+.intro { position: absolute; top: var(--top); left: var(--left); text-shadow: 0 1px 6px #000; max-width: 17em; font-size: clamp(13px, 1.04vw, 20px); text-wrap: pretty }
+h1 { position: absolute; bottom: calc(var(--edge) + 4.5svh); width: 100%; font-size: min(11.35vw, 18.9svh); line-height: .845; letter-spacing: -.009em }
+h1 span { display: block; position: relative; width: max-content; margin-left: 38vw; animation: rise .8s .45s both cubic-bezier(.2,.75,.3,1) }
+h1 span:nth-child(2) { margin-left: 48vw; animation-delay: .53s }
+h1 span:last-child { margin-left: 13vw; animation-delay: .61s }
+h1 span::before { content: attr(data-id); font: var(--mono); font-size: max(.08em,10px); letter-spacing: 0; position: absolute; top: 8%; right: 101.5% }
+@keyframes rise { from { opacity: 0; translate: 0 25%; clip-path: inset(0 0 100%) } to { opacity: 1; translate: 0; clip-path: inset(-5% -5% -5% -15%) } }
+.scroll { position: absolute; bottom: calc(var(--edge) + 3vh); right: var(--right); gap: 1.1em; padding-block: 12px; pointer-events: auto }
+.scroll svg, .next svg { transform: rotate(45deg) }
+.scroll:hover svg, .next:hover svg { transform: translate(3px, 3px) rotate(90deg) }
+.index { gap: .8em; margin-bottom: 3.5vh }
+.next { gap: 1em; border-bottom: 1px solid; padding-block: .8em; margin-top: 2.8vh }
+.story, .earth { background: var(--paper); color: var(--ink) }
+.story-copy, .flight-copy { position: absolute; top: calc(var(--top) + 3.5vh); left: var(--left) }
+.story h2 { margin-left: 3.5vw; text-indent: -3.5vw }
+.details { position: absolute; bottom: 8%; left: var(--left); width: 22vw; font-size: min(1.22vw,2.25svh) }
+.cut { width: 86%; height: 17svh; margin-bottom: 3.2svh; clip-path: var(--folder) }
+.pilot-panel { position: absolute; bottom: 8%; left: 35%; width: 24%; height: 35% }
+.eva { position: absolute; top: 19%; height: 72%; width: 34vw; right: var(--right) }
+.eva img { clip-path: polygon(0 0, 100% 0, 100% 94%, 91% 100%, 0 100%); object-position: 50% 58% }
+figcaption { display: flex; justify-content: space-between; margin-top: 1.2vh }
+
+/* Full-bleed flight and reentry scenes sandwich the two-city spread. */
+.flight, .missions { isolation: isolate }
+.flight::before, .missions::before { z-index: -1; background: linear-gradient(#050612a8, transparent 30%, transparent 57%, #050612ed 100%), linear-gradient(90deg,#07061588,transparent 55%) }
+.backdrop { z-index: -2 }
+.flight-info { position: absolute; left: var(--left); bottom: 9%; width: 27em; max-width: 50vw }
+.flight-info p { min-height: 4.1em }
+.modes, .pager { display: flex; align-items: center; border-bottom: 1px solid #fff7; margin-bottom: 1rem }
+.modes { gap: 2em }
+.modes button { display: flex; align-items: center; gap: .65em; height: 44px }
+.modes button::before { background: transparent; border: 1px solid }
+.modes button:is(:hover, [aria-pressed=true])::before { background: var(--signal); border-color: var(--signal) }
+.earth { display: flex; padding: calc(var(--top) + 2vh) var(--right) 8vh var(--left); align-items: center }
+.earth-copy { width: 42% }
+.earth-copy h2 { font-size: min(5.36vw, 12svh); margin-bottom: 6vh }
+.earth-copy p:not(.index) { width: 80%; max-width: 24em; min-height: 5.4em }
+.cities { display: flex; gap: 1vw; height: 100%; width: 58% }
+.cities button { flex: 1; position: relative; overflow: hidden; clip-path: var(--folder); transition: flex .6s cubic-bezier(.3,.7,0,1); color: white }
+.cities button[aria-pressed=true] { flex: 2 }
+.cities button:last-child { clip-path: polygon(0 1.7vw,100% 1.7vw,100% calc(100% - 2vw),calc(100% - 2vw) 100%,0 100%) }
+.cities img { position: absolute; top: 0; left: 0; transition: transform .8s }
+.cities button:hover img { transform: scale(1.05) }
+.cities button:focus-visible span { text-decoration: underline }
+.cities span {
+  display: flex; align-items: center; gap: .55em;
+  position: absolute; inset: auto 0 0; padding: 15vh 1.4vw 2vw;
+  background: linear-gradient(transparent, #030517d1);
+  text-transform: uppercase; font: 900 1.99vw/1 Frama; letter-spacing: -.009em; white-space: nowrap;
+}
+.cities span::before { content: "+"; color: var(--ink); background: white; width: 1.3em; height: 1.3em; display: grid; place-items: center; font: 400 .75em/1 Frama }
+.cities [aria-pressed=true] span::before { content: ""; background: var(--signal); width: .42em; height: .42em }
+.campaign { position: absolute; top: calc(var(--top) + 2vh); left: var(--left) }
+.campaign h2 { font-size: min(8.3vw, 14svh) }
+.brief { width: 24em; max-width: 42vw; margin: 4vh 0 2vh }
+.pager { margin-bottom: 2.4vh }
+.pager span { margin-right: auto }
+.pager button { display: grid; place-items: center; width: 46px; height: 44px; border-left: 1px solid #fff7 }
+.pager button:hover { background: var(--signal); color: var(--ink) }
+.pager button:first-of-type svg { transform: rotate(180deg) }
+h3 { font-size: 1.6em; line-height: 1; margin-bottom: 1.2vh }
+.brief p { min-height: 4.15em; text-wrap: pretty; text-shadow: 0 1px 5px #000 }
+.missions::before { background: linear-gradient(#01061588, transparent 40%), linear-gradient(90deg,#040618cf, #0506156e 37%, transparent 63%) }
+.missions .scroll svg { transform: rotate(-90deg) }
+.missions .play { height: max(46px, 4.5vw); padding-inline: 2.4em; gap: 3em }
+@media (min-aspect-ratio: 2/1) and (min-height: 621px) {
+  .brief { font-size: 2.35svh }
+  .missions .play { height: 8svh }
+}
+
+/* A browser without view timelines gets the same spread with static panels. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .flight-copy, .earth-copy, .campaign, .cities button {
+      animation: enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 45%;
+    }
+    .cities button { animation-name: fan; animation-range-end: cover 49% }
+    .cities button:last-child { animation-range-end: cover 54%; --tilt: 5deg }
+  }
+}
+@keyframes enter { from { opacity: 0; translate: 0 8vh } }
+@keyframes fan { from { translate: 0 22vh; rotate: var(--tilt, -6deg) } }
+
+.reveal {
+  position: fixed; inset: 0; z-index: 3; pointer-events: none;
+  display: grid; place-items: center;
+  background: var(--paper); color: var(--ink);
+  animation: shutter .72s .2s cubic-bezier(.74,0,.19,1) forwards;
+}
+.reveal svg { width: min(32vw, 45vh); height: min(32vw, 45vh); animation: takeoff .8s cubic-bezier(.4,0,.3,1) }
+@keyframes shutter {
+  from { clip-path: polygon(0 0,50% 0,50% 100%,50% 100%,50% 0,100% 0,100% 100%,0 100%) }
+  to { clip-path: polygon(0 0,0 0,0 100%,100% 100%,100% 0,100% 0,100% 100%,0 100%); visibility: hidden }
+}
+@keyframes takeoff { from { transform: scale(.82) } to { transform: scale(1.65) } }
+
+@media (max-aspect-ratio: 5/4) {
+  .links { left: 58%; gap: 2.6vw }
+  .details { width: 25vw; font-size: 15px }
+  .pilot-panel { left: 39%; width: 20%; height: 30% }
+  .earth { flex-direction: column; align-items: stretch; gap: 3vh }
+  .earth-copy { width: 100%; position: relative }
+  .earth-copy h2 { font-size: 6.5vw; margin: 0 }
+  .earth-copy p:not(.index) { position: absolute; right: 0; width: 46%; top: 0 }
+  .earth-copy .next { position: absolute; left: 54%; bottom: 0 }
+  .cities { width: 100% }
+  .cities span { font-size: 3.6vw; padding: 15vh 2.5vw 3vw }
+  h1 span:last-child { margin-left: 16vw }
+  .flight-info { max-width: 63vw }
+}
+@media (max-width: 860px), (max-aspect-ratio: 4/5) {
+  :root { --left: calc(var(--rail) + var(--edge) + 4vw); --right: calc(var(--edge) + 4vw); --edge: 10px; --rail: 44px; --bar: 46px }
+  .links { display: none }
+  .play { gap: .65em; padding-inline: 1.15em }
+  .brand { margin-left: 3vw; font-size: 17px }
+  .frame { border-radius: 7px }
+  .bar .play { border-top-right-radius: 7px }
+  dialog { min-width: calc(100vw - 2 * var(--edge)); max-width: none; padding-inline: 5vw }
+  dialog nav a { font-size: min(13.25vw, 10svh) }
+  .details { font-size: 14px }
+  .intro { max-width: 16em }
+  .scroll { font-size: 10px }
+}
+@media (max-aspect-ratio: 4/5), (max-width: 650px) and (orientation: portrait) {
+  .pilot { object-position: 34% center }
+  .poster::after { background: linear-gradient(#04051bc4, transparent 34%, #070f235c 76%, #04051bbd) }
+  h1 { font-size: min(15vw, calc((100vw - var(--left) - 10vw) / 4.62)); bottom: 15svh; line-height: .88 }
+  h1 span, h1 span:nth-child(2), h1 span:last-child { margin-left: calc(var(--left) + 6vw) }
+  h1 span:nth-child(2) { margin-left: 40vw }
+  h1 span::before { font-size: 9px; right: 103% }
+  .story-copy { top: var(--top) }
+  .story h2, .flight h2, .earth h2, .campaign h2 { font-size: min(11.4vw, 9.4svh) }
+  .index { margin-bottom: 2.5svh }
+  .eva { top: 35%; width: 40%; height: 31% }
+  figcaption { font-size: 9px }
+  figcaption span { display: none }
+  .pilot-panel { left: var(--left); width: 30%; height: 22%; bottom: 37% }
+  .details { width: auto; right: var(--right); bottom: 6%; font-size: min(4vw,2.12svh) }
+  .cut { display: none }
+  .next { margin-top: 1.6vh }
+  .flight .backdrop { object-position: 62% 50% }
+  .flight-info { width: auto; right: var(--right); bottom: 14%; max-width: none }
+  .modes { justify-content: space-between; gap: 0; letter-spacing: 0; font-size: 10px }
+  .earth { padding-top: var(--top); padding-bottom: 6vh }
+  .earth-copy p:not(.index) { position: static; margin-top: 3vh; width: 100%; min-height: 5.4em }
+  .earth-copy .next { position: static }
+  .cities { gap: 2vw }
+  .cities button[aria-pressed=true] { flex: 1.65 }
+  .cities span { font-size: 4vw; padding: 12vh 2vw 4vw }
+  .cities button:not([aria-pressed=true]) span { writing-mode: vertical-rl; font-size: 5vw }
+  .missions .backdrop { object-position: 81% center }
+  .missions::before { background: linear-gradient(#01041a9e, #03021133 35%, #040518d4 63%, #040516df) }
+  .campaign { right: var(--right); top: var(--top); bottom: 13%; display: flex; flex-direction: column; align-items: flex-start }
+  .brief { width: 100%; max-width: none; margin: auto 0 2vh }
+  h3 { font-size: 1.32rem }
+  .brief p { font-size: 14px }
+  .scroll { bottom: calc(var(--edge) + 2svh) }
+}
+@media (max-height: 620px) and (orientation: landscape) {
+  :root { --bar: 38px; --top: calc(var(--edge) + var(--bar) + 3vh); --rail: 42px; font-size: clamp(12px, 2.6svh, 15px) }
+  .dial { top: 35%; height: 25% }
+  .sound { gap: 10px; padding: 8px 0 }
+  .sound span { font-size: 9px }
+  .intro { font-size: 11px }
+  .story-copy { top: var(--top) }
+  .details { font-size: inherit; width: 23vw }
+  .cut { display: none }
+  .eva { top: 22%; height: 65% }
+  .index, .modes, .pager { margin-bottom: 1.8vh }
+  .earth { flex-direction: row; gap: 0 }
+  .earth-copy { width: 43% }
+  .earth-copy h2 { font-size: 5.05vw; margin-bottom: 3vh }
+  .earth-copy p:not(.index), .earth-copy .next { position: static; width: 92%; min-height: 0 }
+  .cities { width: 57% }
+  .cities span { font-size: 2.2vw; padding: 10vh 1.5vw 2vw }
+  .campaign { top: var(--top) }
+  .campaign h2 { font-size: 9svh }
+  .brief { margin: 1vh 0; max-width: 50vw; width: 32em }
+  .brief p { min-height: 3em }
+  .missions .play, .pager button { height: 36px }
+  .next { margin-top: 1vh }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+  *, *::before, *::after { animation: none !important; transition: none !important }
+  .reveal, .embers { display: none }
+}

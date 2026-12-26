@@ -17,6 +17,8 @@ const click = async (sel) => {
 const vis = (id) => `!document.getElementById("${id}").classList.contains("hidden")`;
 try {
   const t0 = Date.now();
+  await p.until('document.querySelector(".bar .play, #menu")', 30);
+  if (await p.ev('!!document.querySelector(".bar .play")')) await click(".bar .play");
   await p.until(vis("menu"), 60);
   console.log("menu after", ((Date.now() - t0) / 1000).toFixed(1), "s", await p.ev("[...document.scripts].map(s=>s.src.split('/').pop()).join(' ')"));
   for (const id of ids) {
