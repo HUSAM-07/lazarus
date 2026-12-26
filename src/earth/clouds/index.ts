@@ -11,6 +11,8 @@ import { COMPOSITE_FRAG, FULL_VERT, marchFrag, RESOLVE_FRAG, SHADOW_FRAG, SHAPE 
 import { bakeBlueNoise, bakeCells, bakeRegion, CELL_RES, DECK, REGION_RES, smooth } from "./weather";
 
 export interface EarthClouds extends EarthModule {
+  /** 0..1: how much of the deck shows. At 0 nothing is marched. */
+  fade: number;
   /** How thick the cloud is at a point: 0 clear … 1 solid (the white-out). Cheap; call it every frame. */
   densityAt(x: number, y: number, z: number): number;
 }
@@ -49,7 +51,7 @@ class CloudPass extends Pass {
     uWind: { value: this.wind }, uMarch: { value: new Vector2(1, 1) }, uHist: { value: new Vector2(1, 1) }, uFull: { value: new Vector2(1, 1) },
     uJitter: { value: new Vector2() }, uProjInv: { value: new Matrix4() }, uCamera: { value: new Matrix4() }, uPrevViewProj: { value: this.prevViewProj },
     uProj: { value: new Vector4() }, uMove: { value: new Vector3() }, uFrame: { value: 0 }, uFrameFoot: { value: 0.003 }, uReset: { value: 1 },
-    uCurveK: { value: 1 / (2 * EARTH.curveRadius) }, uRect: { value: this.rect.clone() }, uRes: { value: 1 },
+    uFade: { value: 1 }, uCurveK: { value: 1 / (2 * EARTH.curveRadius) }, uRect: { value: this.rect.clone() }, uRes: { value: 1 },
   };
 
   constructor(private eye: PerspectiveCamera, private low: boolean) {
@@ -141,6 +143,14 @@ class CloudPass extends Pass {
     const depth = input.depthTexture ?? this.depth;
     if (!this.built || !depth) return;
     cam.updateMatrixWorld();
+    if (this.u.uFade.value === 0) {
+      // Over the globe between the cities: hand the picture on as it is, and start afresh when the deck is back.
+      u.tDepth.value = depth;
+      u.tScene.value = input.texture;
+      this.draw(r, this.composite, this.renderToScreen ? null : output);
+      this.reset = true;
+      return;
+    }
     this.drawShadow(r);
 
     const e = cam.projectionMatrix.elements;
@@ -217,6 +227,8 @@ export function createClouds(): EarthClouds {
   return {
     name: "clouds",
     passes,
+    get fade() { return (pass?.u.uFade.value as number | undefined) ?? 1; },
+    set fade(v) { if (pass) pass.u.uFade.value = v; },
     async init(ctx) {
       pass = new CloudPass(ctx.camera, ctx.quality === "low");
       const c = await bakeCells(ctx.breathe), g = await bakeRegion(ctx.breathe), blue = await bakeBlueNoise(ctx.breathe);

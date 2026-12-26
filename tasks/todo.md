@@ -599,3 +599,25 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Load a separate procedural Dubai region with scheduled jets, an airport car, moving traffic and pedestrians, islands, bridges, desert and waterfront landmarks.
 - [x] Connect Idlewild and Dubai International with assisted departures, a skippable great-circle chart and pilot-controlled or automatic approaches.
 - [x] Route the car to five landmarks and back on the same road segments used to draw the district. Keep New York parking and navigation separate.
+
+## New York to Dubai in one shot
+
+- [x] Replace the flat chart and the cut with one flight: climb to 33 km, the great circle over the Atlantic and Europe, re-entry, automatic landing. Both directions, chase and cockpit views, I to fly faster.
+- [x] Draw the Earth between the cities from its real coasts, ranges and climates (`src/earth/crossing/`). Exchange the two city maps while only the globe is in sight.
+- [x] Stop the Gulf showing through the land when Dubai is seen from high up.
+- [x] Check each step of the flight for jumps, turns and camera cuts (`scripts/test-intercity.mjs`); film it and time its frames (`scripts/intercity-film.mjs`).
+
+## Complete Dubai, near film quality (survey of 26 December 2026, not started)
+
+In the order in which they would change the picture most:
+
+- [ ] Ground: bare flat sand between buildings. Pavements, kerbs, planting, road markings, worn asphalt, beach and quays, at the standard of the New York streets.
+- [ ] Light: buildings cast no real shadows on streets or each other, and corners have no contact shade. Bring Dubai into New York's shadow and reflection system.
+- [ ] Towers: flat window grids in three colours. Real glass reflections, varied crowns and podiums, ground floors with entrances; the Burj Khalifa first.
+- [ ] Palms and planting: seven-leaf cones. Real date palms, hedges, lawns.
+- [ ] Palm Jumeirah: empty sand strips. Villas, gardens, beaches, the crescent hotels.
+- [ ] Marina and creek: no quay walls, boats or promenade. Yachts, dhows, abras.
+- [ ] Sheikh Zayed Road, the metro, interchanges, denser traffic.
+- [ ] Airport: a bare apron. Stands, jet bridges, vehicles, markings.
+- [ ] Gulf water: replace the simple waves with New York's water.
+- [ ] Desert: dunes repeat in visible waves from the air.

@@ -285,6 +285,45 @@ export class AirFlight implements Craft {
     this.hover = this.tele.agl > 0.25 ? WEIGHT * (1 - smooth(45, 90, v * Math.sqrt(this.air.density / 1.225))) : 0;
   }
 
+  /** Carried along a drawn path (the flight between the cities): the instruments, the sound and the fire follow, the physics rests. */
+  carry(position: Vector3, quaternion: Quaternion, velocity: Vector3, dt: number, thrust: number, heat: number) {
+    const t = this.tele;
+    this.position.copy(position);
+    this.quaternion.copy(quaternion);
+    this.velocity.copy(velocity);
+    this.angular.set(0, 0, 0);
+    this.fwdInput = this.strafeInput = this.liftInput = 0;
+    this.look();
+    const ease = 1 - Math.exp(-3 * dt);
+    t.gear = Math.max(0, t.gear - dt / 3.2);
+    t.hover = Math.max(0, t.hover - dt * 0.8);
+    t.heat += (heat - t.heat) * ease;
+    t.skin += (Math.max(this.air.temperature, 1750 * heat) - t.skin) * (1 - Math.exp(-0.6 * dt));
+    t.landed = t.afloat = false;
+    t.g = 1;
+    t.aoa = t.slip = t.stall = t.dodge = t.airbrake = 0;
+    t.aim = t.touch = null;
+    t.surface = this.under;
+    this.throttle += (0.12 + 0.88 * thrust - this.throttle) * ease;
+    t.throttle = t.thrust = this.throttle;
+    this.boosting = thrust > 0.3;
+    if (this.wasFast ? t.mach < 0.98 : t.mach > 1.01) {
+      this.wasFast = !this.wasFast;
+      this.events.boom();
+    }
+  }
+
+  /** From being carried back to flying, with nothing to see: no jump of the camera. */
+  handOver() {
+    const cuts = this.aim.cuts, heat = this.tele.heat, skin = this.tele.skin, fast = this.wasFast, throttle = this.throttle;
+    this.enter(this.t1.copy(this.position), this.dq.copy(this.quaternion), this.t2.copy(this.velocity));
+    this.aim.cuts = this.view.cuts = cuts;
+    this.tele.heat = heat;
+    this.tele.skin = skin;
+    this.wasFast = fast;
+    this.throttle = throttle;
+  }
+
   reset(position: Vector3, lookAt: Vector3, velocity?: Vector3) {
     this.t1.set(0, 0, -1);
     this.dq.setFromUnitVectors(this.t1, this.t2.subVectors(lookAt, position).normalize());

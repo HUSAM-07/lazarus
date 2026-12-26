@@ -319,6 +319,7 @@ export const COMPOSITE_FRAG = /* glsl */ `
 precision highp float;
 layout(location = 0) out vec4 oColor;
 uniform sampler2D tScene, tColor, tAux, tDepth;
+uniform float uFade;
 uniform vec2 uHist, uFull;
 uniform mat4 uProjInv;
 uniform vec4 uProj;
@@ -330,11 +331,12 @@ void main() {
   float len = length(v.xyz / v.w) / abs(v.z / v.w);
   float scene = z >= 0.9999999 ? 400.0 : min(-uProj.y / (z * 2.0 - 1.0 + uProj.x) * len * 1e-3, 400.0);
   vec3 scn = texelFetch(tScene, px, 0).rgb;
+  if (uFade <= 0.0) { oColor = vec4(scn, 1.0); return; }
   // Nearly everywhere the four neighbours see to the same depth as this pixel: one filtered sample will do.
   vec4 m = texture(tAux, uv);
   float cap = max(m.x * 1.6, 1.0);
   if (abs(min(m.z, cap) - min(scene, cap)) < 0.015 * min(scene, cap)) {
-    vec4 s = texture(tColor, uv);
+    vec4 s = mix(vec4(0.0, 0.0, 0.0, 1.0), texture(tColor, uv), uFade);
     oColor = vec4(scn * s.a + s.rgb, 1.0);
     return;
   }
@@ -354,7 +356,7 @@ void main() {
     float w = (b.x * b.y + 1e-3) / (1.0 + 600.0 * rel * rel);
     sum += s * w; wSum += w;
   }
-  sum /= wSum;
+  sum = mix(vec4(0.0, 0.0, 0.0, 1.0), sum / wSum, uFade);
   oColor = vec4(scn * sum.a + sum.rgb, 1.0);
 }`;
 

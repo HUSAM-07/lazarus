@@ -62,7 +62,10 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
   const mat=new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms,mirrorVP:projected,mirrored:{value:target.texture},hasMirror:enabled},vertexShader:`
     ${EARTH_LIGHT_GLSL}
     varying vec3 wp; varying vec4 mirrorUV;uniform mat4 mirrorVP;
-    void main(){wp=(modelMatrix*vec4(position,1.)).xyz;vec3 p=eBend(wp);mirrorUV=mirrorVP*vec4(p,1.);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+    void main(){wp=(modelMatrix*vec4(position,1.)).xyz;vec3 p=eBend(wp);mirrorUV=mirrorVP*vec4(p,1.);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      // From the air the depth buffer can't tell the Gulf from a shore 6 m above it, and far tiles of land sag below its
+      // curve. The surface is given the depth of one up to 6% farther off; the land then leaves its own bed out (SEABED).
+      gl_Position.z+=projectionMatrix[3][2]*(1./(1.+.06*smoothstep(150.,1200.,cameraPosition.y))-1.);}`,
     fragmentShader:`
     ${EARTH_LIGHT_GLSL}
     varying vec3 wp;varying vec4 mirrorUV;uniform sampler2D mirrored;uniform float hasMirror;

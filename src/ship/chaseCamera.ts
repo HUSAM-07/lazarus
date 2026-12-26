@@ -129,6 +129,8 @@ export class ChaseCamera {
   private headYaw = 0;
   private headPitch = 0;
   private looking = false;
+  /** A camera move laid over the chase shot in air: swung `yaw` round her, `weight` of the way to its own `pitch`, `reach` times as far off. */
+  readonly film = { yaw: 0, pitch: 0, weight: 0, reach: 1 };
   private qa = new Quaternion();
   private qb = new Quaternion();
   private probe = new Vector3();
@@ -349,10 +351,11 @@ export class ChaseCamera {
     this.tilt += (slow * (0.07 + 0.13 * (1 - smooth(90, 220, height))) * smooth(-0.5, -0.1, aim.pitch) * (1 - smooth(0, 0.4, this.over)) - this.tilt) * ease(1.6);
 
     // ---- how she stands in the picture: the shot's own place, closer when slow
-    const size = 0.88 + 0.12 * smooth(20, 140, V);
+    const film = this.film, filmed = this.calm ? 0 : film.weight, swing = this.orbitYaw + film.yaw * (filmed > 0 ? 1 : 0);
+    const size = (0.88 + 0.12 * smooth(20, 140, V)) * (1 + (film.reach - 1) * filmed), nod = (pitch: number) => pitch + (film.pitch - pitch) * filmed;
     const place = (out: Vector3, yaw: number, pitch: number, over: number) => {
-      this.qa.setFromAxisAngle(AXIS_Y, this.orbitYaw - yaw);
-      this.qb.setFromAxisAngle(AXIS_X, Math.max(-1.45, Math.min(1.45, pitch + this.orbitPitch - this.tilt - over)));
+      this.qa.setFromAxisAngle(AXIS_Y, swing - yaw);
+      this.qb.setFromAxisAngle(AXIS_X, Math.max(-1.45, Math.min(1.45, nod(pitch) + this.orbitPitch - this.tilt - over)));
       return out.copy(v.offset).multiplyScalar(size).applyQuaternion(this.qa.multiply(this.qb)).add(ship.position);
     };
     const reach = v.offset.length() * size, least = Math.min(1, NEAREST / reach);
@@ -399,8 +402,8 @@ export class ChaseCamera {
     this.probe.set(1, 0, 0).applyQuaternion(ship.quaternion);
     this.lean += ((this.calm ? 0 : this.probe.y * (ship.pointing ? 0.09 : 0.36)) - this.lean) * ease(3);
     const side = Math.atan2(-this.lookAt.x, -this.lookAt.z), rise = Math.atan2(this.lookAt.y, Math.hypot(this.lookAt.x, this.lookAt.z));
-    this.qa.setFromAxisAngle(AXIS_Y, this.orbitYaw - this.yaw + side);
-    this.qb.setFromAxisAngle(AXIS_X, Math.max(-1.5, Math.min(1.5, this.pitch + rise + this.orbitPitch - this.tilt * 1.5 - this.over * 0.64)));
+    this.qa.setFromAxisAngle(AXIS_Y, swing - this.yaw + side);
+    this.qb.setFromAxisAngle(AXIS_X, Math.max(-1.5, Math.min(1.5, nod(this.pitch) + rise + this.orbitPitch - this.tilt * 1.5 - this.over * 0.64)));
     cam.quaternion.copy(this.qa.multiply(this.qb)).multiply(this.q.setFromAxisAngle(AXIS_Z, this.lean));
     cam.up.set(0, 1, 0);
 

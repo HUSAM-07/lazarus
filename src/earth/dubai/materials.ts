@@ -86,6 +86,7 @@ export function desertMaterial(){
     ${EARTH_LIGHT_GLSL}
     varying vec3 vP,vN;varying vec2 vLand;
     void main(){
+      if(vP.y<0.&&cameraPosition.y>150.)discard; // SEABED: see gulf.ts
       float shore=vLand.x,dune=vLand.y;
       float wind=sin(vP.x*.084+vP.z*.031+1.8*sin(vP.z*.011))*.04+sin(vP.z*.010-vP.x*.025)*.04;
       vec3 bright=mix(vec3(.63,.50,.347),vec3(.77,.64,.415),smoothstep(12.,85.,shore));

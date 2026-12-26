@@ -1,20 +1,54 @@
-.route-chart {
+/* Between the cities: wide-screen bars, and one line along the bottom. */
+#hud { --bar: max(9.5vh, 78px); }
+#hud::before, #hud::after {
+  content: "";
   position: absolute;
-  inset: 0;
+  inset-inline: 0;
+  height: var(--bar);
+  background: #000;
+  transform: scaleY(0);
+  transition: transform 1.6s cubic-bezier(0.6, 0, 0.2, 1);
+}
+#hud::before { top: 0; transform-origin: top; }
+#hud::after { bottom: 0; transform-origin: bottom; }
+#hud.crossing::before, #hud.crossing::after { transform: none; }
+#hud.crossing.cockpit::before, #hud.crossing.cockpit::after { transform: scaleY(0); }
+#hud.crossing > :not(.route) { display: none !important; }
+.route {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 3;
   display: grid;
-  place-content: center;
   justify-items: center;
-  background: radial-gradient(ellipse at 55% 40%, #102235, #030813 74%);
-  color: #edf8ff;
-  z-index: 15;
+  color: #f2f8ff;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-.route-chart[hidden] { display: none; }
-.route-chart canvas {
-  width: min(100vw, 134vh);
-  mask-image: linear-gradient(transparent, black 18%, black 83%, transparent);
+.route[hidden] { display: none; }
+.route strong {
+  margin-bottom: 16px;
+  min-height: 1.1em;
+  font: 700 clamp(22px, 2.5vw, 40px)/1.1 var(--display);
+  letter-spacing: -0.015em;
+  text-shadow: 0 1px 3px rgba(3, 9, 18, 0.75), 0 0 26px rgba(3, 9, 18, 0.7);
 }
-.route-chart div { display: flex; align-items: center; justify-content: space-between; width: min(85vw, 106vh); }
-.route-chart span { font: 700 clamp(22px,4vw,60px)/1 var(--display); letter-spacing: -.025em; }
-.route-chart p, .route-chart strong { color: #b3d1e6; font-size: clamp(11px,1.25vw,17px); font-weight: 400; letter-spacing: .06em; }
-.route-chart strong { color: #ffce8f; }
+.route-way {
+  width: min(760px, 86vw);
+  height: var(--bar);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-content: center;
+  align-items: center;
+  gap: 5px 16px;
+}
+.route-line { height: 2px; background: rgba(226, 240, 255, 0.28); }
+.route-line i { display: block; height: 100%; background: #ffce8f; transform-origin: left; transform: scaleX(0); }
+.route-km { grid-column: 2; text-align: center; color: #ffdcae; }
+.route p { position: fixed; top: 0; height: var(--bar); display: flex; align-items: center; gap: 4px; margin: 0; font-size: 13px; color: #c3d6e6; animation: route-hint 14s both; }
+@keyframes route-hint { 0%, 8% { opacity: 0; } 16%, 86% { opacity: 1; } 100% { opacity: 0; } }
+/* In the cockpit the instruments keep the bottom: the line goes up into the sky. */
+#hud.crossing.cockpit .route { top: 0; bottom: auto; text-shadow: 0 0 3px rgba(3, 9, 18, 0.8), 0 0 14px rgba(3, 9, 18, 0.7); }
+#hud.crossing.cockpit .route-way { order: -1; }
+#hud.crossing.cockpit .route strong { margin: 0 0 6px; }
+#hud.crossing.cockpit .route p { position: static; height: auto; }

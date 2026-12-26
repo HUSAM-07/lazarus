@@ -1,5 +1,5 @@
-// Exercise both region switches in the real cockpit. Run the long descents at
-// 60 Hz without drawing the intermediate frames. The controller still flies.
+// Both ways between the cities, in the real game. The long stretches run at
+// 60 Hz without drawing the intermediate frames. The controllers still fly.
 import assert from "node:assert/strict";
 import {open,sleep} from "./chrome.mjs";
 
@@ -10,11 +10,31 @@ const tap = async code => {
   await p.ev(`i.release("${code}")`); await sleep(80);
 };
 const route = async dubai => {
-  await p.until('e.connection.phase==="cruise"',38);
+  await p.until('e.connection.phase==="cruise"',60);
   await sleep(500);
-  assert.equal(await p.ev('document.querySelector(".route-chart").hidden'),false);
-  await tap("KeyI");
-  await p.until(`e.world.inDubai===${dubai} && e.air.autopilot==="approach"`,40);
+  assert.equal(await p.ev('document.querySelector(".route").hidden'),false);
+  // The whole way at 60 Hz without drawing: no step may be anything but the speed she flies at, no camera cut, no jerk of the nose.
+  const way=await p.ev(`(()=>{
+    const c=e.connection,cuts=e.air.view.cuts,V=e.air.position.constructor,was=new V(),nose=new V(),old=new V();
+    let frames=0,slip=0,turn=0,swaps=0,pull=0,top=0,city=e.world.inDubai;const speed=new V();
+    was.copy(e.air.position);old.set(0,0,-1).applyQuaternion(e.air.quaternion);speed.copy(e.air.velocity);
+    while(c.phase==='cruise'&&frames++<14000){
+      const held=c.leg==='over';
+      c.tick(1/60,i);
+      nose.set(0,0,-1).applyQuaternion(e.air.quaternion);
+      if(e.world.inDubai!==city){city=e.world.inDubai;swaps++;}
+      else if(!held)slip=Math.max(slip,e.air.position.distanceTo(was.addScaledVector(e.air.velocity,1/60)));
+      turn=Math.max(turn,nose.angleTo(old)*60);pull=Math.max(pull,speed.distanceTo(e.air.velocity)*60);top=Math.max(top,e.air.position.y);
+      was.copy(e.air.position);old.copy(nose);speed.copy(e.air.velocity);
+    }
+    return {seconds:frames/60,slip,turn,pull,top,swaps,cuts:e.air.view.cuts-cuts,phase:c.phase,fade:e.world.clouds.fade,film:__saad.chase.film.weight,hidden:document.querySelector('.route').hidden};
+  })()`);
+  console.log("flight",way);
+  assert.equal(way.phase,"approach");
+  assert.equal(way.cuts,0);assert.equal(way.swaps,1);
+  assert.ok(way.slip<3&&way.turn<0.5,JSON.stringify(way));
+  assert.ok(way.top<34000&&way.fade===1&&way.film===0&&way.hidden);
+  await p.until(`e.world.inDubai===${dubai} && e.air.autopilot==="approach"`,10);
   await sleep(900);
   const landing=await p.ev(`(()=>{
     let frames=0;
@@ -54,5 +74,5 @@ try {
   await tap("KeyI");
   assert.equal(await p.ev('e.connection.phase'),"idle");
   assert.deepEqual(p.errors,[]);
-  console.log("PASS map, crew ramp, region after orbit handoff, return and climb cancellation");
+  console.log("PASS unbroken flight, crew ramp, region after orbit handoff, return and climb cancellation");
 } finally { await p.close(); }

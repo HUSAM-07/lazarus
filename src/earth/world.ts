@@ -1,4 +1,4 @@
-import { Scene, type Object3D, type PerspectiveCamera, type Vector4, type WebGLRenderer } from "three";
+import { Scene, type Mesh, type Object3D, type PerspectiveCamera, type Vector4, type WebGLRenderer } from "three";
 import type { Pass } from "postprocessing";
 import { createAirport } from "./airport";
 import { createCity } from "./city";
@@ -14,6 +14,8 @@ import { createTerrain } from "./terrain";
 import type { EarthCtx, EarthFrame, EarthModule, HeightField } from "./types";
 import { createWater } from "./water";
 import type { DubaiNavigation } from "./dubai/navigation";
+import type { CrossingGround } from "./crossing/ground";
+import type { Under } from "./crossing/globe";
 
 /**
  * The Earth you can enter: its own scene with its own frame (see layout.ts),
@@ -44,6 +46,14 @@ export class EarthWorld {
   neighbours?: import("./dubai/neighbours").Neighbours;
   dubaiRoads?: DubaiNavigation;
   private shadowReady = 0;
+  private crossing?: CrossingGround;
+  private preparingCrossing?: Promise<void>;
+  /** How far the globe between the cities is laid over the landscape: 0 none, 1 it is all you see. */
+  private aloft = 0;
+  /** A region never drawn yet, waiting to be sent to the graphics card a piece at a time. */
+  private veiled: Object3D[] = [];
+  private showing: Object3D[] = [];
+  private seen = { dubai: false };
   /** 0..1 while building; 1 = ready to enter. */
   progress = 0;
   ready = false;
@@ -169,16 +179,74 @@ export class EarthWorld {
     this.gulf = modules;
   }
 
+  /** The planet between the cities, for the first flight over it. */
+  prepareCrossing() {
+    return this.preparingCrossing ??= this.buildCrossing().catch((error) => {
+      this.preparingCrossing = undefined;
+      throw error;
+    });
+  }
+
+  private async buildCrossing() {
+    const { CrossingGround } = await import("./crossing/ground");
+    let started = performance.now();
+    const ground = new CrossingGround();
+    await ground.build(this.renderer, async () => {
+      if (performance.now() - started < 6) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      started = performance.now();
+    });
+    this.scene.add(ground.mesh);
+    this.crossing = ground;
+  }
+
+  /** Lay the globe over the landscape, seen from over `under`. */
+  lift(under: Under, opacity: number) {
+    this.crossing?.show(under, opacity);
+    this.clouds.fade = 1 - opacity;
+    if (opacity < 1 && this.veiled.length) this.unveil(Infinity);
+    if ((opacity >= 1) !== (this.aloft >= 1)) {
+      this.aloft = opacity;
+      this.showRegion();
+    }
+    this.aloft = opacity;
+  }
+
+  /** While the globe hides it, draw the new region a few pieces a frame: its first sight then costs nothing. */
+  unveil(pieces = 3) {
+    for (const o of this.showing) o.frustumCulled = true;
+    this.showing.length = 0;
+    for (; pieces > 0 && this.veiled.length; pieces--) {
+      const o = this.veiled.pop()!;
+      o.layers.set(0);
+      if (pieces === Infinity || !o.frustumCulled) continue;
+      o.frustumCulled = false;
+      this.showing.push(o);
+    }
+  }
+
+  /** Out of sight under the globe a city isn't drawn, except the one ahead (`warm`), to have everything in place when it shows. */
+  private showRegion(warm = false) {
+    const hidden = this.aloft >= 1 && !warm;
+    for (const part of this.modules)
+      if (part.object && part !== this.light && part !== this.clouds) part.object.visible = !this.inDubai && !hidden;
+    for (const part of this.gulf) part.object!.visible = this.inDubai && !hidden;
+  }
+
   setDubai(active: boolean) {
     if (this.inDubai === active) return;
     if (active && !this.gulfHeight) throw new Error("Dubai is still loading");
     this.inDubai = active;
     this.ground.height = active ? this.gulfHeight! : this.terrain;
     this.solids.region = active ? this.gulfSolids : undefined;
-    for (const part of this.modules) {
-      if (part.object && part !== this.light && part !== this.clouds) part.object.visible = !active;
-    }
-    for (const part of this.gulf) part.object!.visible = active;
+    this.showRegion(true);
+    if (active && !this.seen.dubai && this.aloft >= 1)
+      for (const part of this.gulf) part.object!.traverse((o) => {
+        if (!(o as Mesh).isMesh) return;
+        o.layers.set(31);
+        this.veiled.push(o);
+      });
+    this.seen.dubai ||= active;
     const ny = (earthUniforms.eShadowTexel.value as Vector4[])[0];
     if (active) this.shadowReady = ny.w;
     ny.w = active ? 0 : this.shadowReady;
@@ -192,6 +260,11 @@ export class EarthWorld {
     if (this.inDubai) {
       this.light.update(f);
       for (const part of this.gulf) part.update(f);
+      this.clouds.update(f);
+      return;
+    }
+    if (!this.terrain.object?.visible) {
+      this.light.update(f);
       this.clouds.update(f);
       return;
     }

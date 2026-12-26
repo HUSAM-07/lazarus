@@ -149,11 +149,11 @@ export class EarthSession {
       },
     });
     this.tele = this.air.tele;
-    this.connection = new IntercityFlight(this.world, this.air, host.hudRoot, dubai => {
+    this.connection = new IntercityFlight(this.world, this.air, host.chase, host.hudRoot, dubai => {
       this.setDubai(dubai);
       const belly = host.ship.belly!;
       belly.gear = belly.gearTarget = 0;
-      this.reveal = 1;
+      this.fx.reset();
     }, host.toast);
     this.map = new PlayerMap(host.hudRoot);
     this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
@@ -498,7 +498,16 @@ export class EarthSession {
   /** One step on the Earth. `live`: the player is flying (not paused, not dead). */
   tick(dt: number, time: number, input: Input, live: boolean, hull: number) {
     const { air, tele, host } = this;
-    if (live && this.connection.tick(dt, input)) return;
+    if (live && this.connection.tick(dt, input)) {
+      // Between the cities: only the ship, the air on her and the view.
+      host.ship.belly!.gearTarget = 0;
+      this.map.hide();
+      this.openAudio();
+      this.audio?.update(tele, dt);
+      this.streetAudio?.update(0, 0.96, true);
+      host.chase.addShake(dt * tele.heat * 0.5);
+      return;
+    }
     const dubai = this.world.inDubai;
     const belly = host.ship.belly!;
     air.gearDown = belly.gearTarget > 0.5;
@@ -573,13 +582,7 @@ export class EarthSession {
     this.impacts.update(live ? dt : 0);
     this.explosions.update(live ? dt : 0, host.camera);
 
-    if (!this.audio) {
-      const a = host.audioOut();
-      if (a) {
-        this.audio = createAirAudio(a.ctx, a.out);
-        this.streetAudio = new StreetAudio(a.ctx, a.out);
-      }
-    }
+    this.openAudio();
     this.audio?.update(tele, live ? dt : 0);
 
     const view = this.walk.driving ? "driving" : this.walk.onFoot ? "walking" : "flight";
@@ -623,6 +626,13 @@ export class EarthSession {
       this.exiting = true;
       host.left();
     }
+  }
+
+  private openAudio() {
+    const a = this.audio ? null : this.host.audioOut();
+    if (!a) return;
+    this.audio = createAirAudio(a.ctx, a.out);
+    this.streetAudio = new StreetAudio(a.ctx, a.out);
   }
 
   /** Horizontal distance to the landing pad (m). */
