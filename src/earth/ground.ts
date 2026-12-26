@@ -8,7 +8,7 @@ import { riverLevel } from "./terrain/river";
 export class Ground {
   private boxes: SolidBox[] = [];
   constructor(
-    readonly height: HeightField,
+    public height: HeightField,
     private solids: Solids,
   ) {}
 
@@ -23,7 +23,8 @@ export class Ground {
       out.normal.set(0, 1, 0);
     } else {
       this.height.normalAt(x, z, out.normal);
-      if (Math.abs(x - FIELD.center.x) < FIELD.half.x && Math.abs(z - FIELD.center.z) < FIELD.half.z) out.kind = "paved";
+      if (this.height.region === "dubai" ? Math.abs(x-2300)<1900 && Math.abs(z+5000)<700 :
+          Math.abs(x - FIELD.center.x) < FIELD.half.x && Math.abs(z - FIELD.center.z) < FIELD.half.z) out.kind = "paved";
     }
     const deck = this.solids.deckAt?.(x, z, y + 2) ?? -Infinity;
     if (deck > out.y - 0.05) {
@@ -54,6 +55,7 @@ export class Ground {
 
   /** Height the water stands at here, whether or not the ground is above it: the sea, the river's own level, or a lake in the park. */
   waterAt(x: number, z: number): number {
+    if (this.height.region === "dubai") return 0;
     return Math.max(riverDistance(x, z) < 0 ? Math.max(0, riverLevel(x, z)) : 0, lakeLevel(x, z));
   }
 

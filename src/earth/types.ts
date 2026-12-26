@@ -3,6 +3,7 @@ import type { Pass } from "postprocessing";
 
 /** The ground's shape. Implemented by `terrain/`; everything else only reads it. */
 export interface HeightField {
+  readonly region?: "dubai";
   /** Ground height (m) at a point: the same surface the mesh shows. Below 0 = sea bed. Cheap: thousands of calls a frame. */
   heightAt(x: number, z: number): number;
   /** Conservative radius with no sea-level water; absent for analytic test worlds. */

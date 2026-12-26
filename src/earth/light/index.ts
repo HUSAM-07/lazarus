@@ -84,6 +84,8 @@ export interface EarthLight extends EarthModule {
   readonly env: Texture | null;
   /** Build the static shadow of terrain and `casters` (call once they exist). */
   bakeShadows(ctx: EarthCtx, casters: Object3D[]): Promise<void>;
+  /** Geometry moved within a procedural lot. Fold its current height into the sun atlas. */
+  buildingChanged(id:number,scale:number):void;
   /** The ship: casts a moving shadow on whatever is under it. Null: none. */
   shadowCaster: Object3D | null;
   /** Feet of someone standing outside (world): casts a person's shadow. Null: aboard. Read every frame, so a live vector is fine. */
@@ -132,7 +134,9 @@ export function createLight(): EarthLight {
       await shadows.bake(ctx, casters, u.eShadowRect.value as Vector4[], u.eShadowTexel.value as Vector4[]);
       u.eShadowTex.value = shadows.texture;
     },
+    buildingChanged(id,scale) { shadows?.buildingChanged(id,scale); },
     update(f: EarthFrame) {
+      shadows?.update();
       const y = f.camera.position.y;
       u.eTime.value = f.time;
       fillAt(f.agl, u.eFill.value as Vector3);

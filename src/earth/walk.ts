@@ -219,6 +219,8 @@ export class EarthWalk {
         this.suit.root.visible = true;
         hatch.setLength(this.groundRadius(hatch, 3));
         this.astro.place(hatch, foot);
+        this.position.copy(this.astro.position);
+        this.position.y -= R;
         this.waypoints = [foot.clone(), foot.clone().add(this.tmp.subVectors(foot, hatch).setY(0).setLength(3))];
         this.astro.scripted = true;
         this.state = "descending";
@@ -450,7 +452,11 @@ export class EarthWalk {
       if (this.t > 1.35) {
         this.state = "driving";
         if (c.state !== "driving") c.start(null);
-        if (!this.told) (this.told = true), this.hooks.toast("Manhattan", c.vehicleId === 0 ? "Out of the west door · follow the blue line to Times Square" : "G to park · U to select a destination");
+        if (!this.told) {
+          this.told = true;
+          if (this.ground.height.region === "dubai") this.hooks.toast("Dubai", "Follow the apron exit south · U to select a destination");
+          else this.hooks.toast("Manhattan", c.vehicleId === 0 ? "Out of the west door · follow the blue line to Times Square" : "G to park · U to select a destination");
+        }
       }
     } else if (this.state === "driving") {
       this.sit(1, dt);

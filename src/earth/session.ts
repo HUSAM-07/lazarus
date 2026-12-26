@@ -32,6 +32,8 @@ import { EARTH, FIELD, GRID } from "./layout";
 import type { EarthFrame, GroundKind } from "./types";
 import { EarthWalk } from "./walk";
 import { EarthWorld } from "./world";
+import { IntercityFlight } from "./intercity";
+import { DXB } from "./dubai/sites";
 
 /** What the Earth needs from the game around it. */
 export interface EarthHost {
@@ -72,6 +74,7 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
+  readonly connection: IntercityFlight;
   readonly tele: AirTelemetry;
   /** Out of the ship: on foot, or at the wheel. */
   readonly walk: EarthWalk;
@@ -145,6 +148,12 @@ export class EarthSession {
       },
     });
     this.tele = this.air.tele;
+    this.connection = new IntercityFlight(this.world, this.air, host.hudRoot, dubai => {
+      this.setDubai(dubai);
+      const belly = host.ship.belly!;
+      belly.gear = belly.gearTarget = 0;
+      this.reveal = 1;
+    }, host.toast);
     this.map = new PlayerMap(host.hudRoot);
     this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
     this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
@@ -153,6 +162,7 @@ export class EarthSession {
     this.world.solids.add(this.helicopter);
     this.car = createCar({
       scenery: box => {
+        if (this.world.inDubai) return;
         const broken = box.streetProp !== undefined ? this.world.street.breakProp(box.streetProp) : this.world.square.strike(box);
         if (broken) this.fragments.scatter(this.tmp.set(box.x, box.y0 + .4, box.z), false);
       },
@@ -162,13 +172,15 @@ export class EarthSession {
     });
     this.cargo = new VehicleBay(ship.root, this.world.ground, this.world.solids, this.world.street,
       (title, text) => host.toast(title, text), seconds => host.crew.sound.rampMotor(seconds));
-    this.world.solids.add({ query: () => 0, deckAt: (x,z,y) => this.cargo.deckAt(x,z,y) });
+    const lift = { query: () => 0, deckAt: (x: number, z: number, y: number) => this.cargo.deckAt(x,z,y) };
+    this.world.solids.add(lift);
+    this.world.gulfSolids.add(lift);
     this.impacts = new ImpactFX(this.world.scene);
     this.explosions = new Explosions(this.world.scene, EARTH.sun, this.impacts);
     this.fragments = new Fragments(this.world.scene, this.world.ground);
     this.pulses = new EarthPulses(this.world.scene, this.world.ground, this.world.solids, {
       trace: (from, to) => {
-        const car = this.car.suspended ? Infinity : this.car.traceShot(from, to), traffic = this.world.street.traffic?.traceShot(from, to);
+        const car = this.car.suspended ? Infinity : this.car.traceShot(from, to), traffic = this.world.inDubai ? undefined : this.world.street.traffic?.traceShot(from, to);
         if (traffic && traffic.t < car) return { fraction: traffic.t, target: traffic.id };
         return Number.isFinite(car) ? { fraction: car, target: -1 } : null;
       },
@@ -203,7 +215,7 @@ export class EarthSession {
             if (this.walk.state === "helicopter") this.helicopter.damagedBuilding(stage);
           }
         }
-        else if (box) broke = this.world.square.strike(box);
+        else if (box && !this.world.inDubai) broke = this.world.square.strike(box);
         const water = !box && target === null && point.y <= this.world.ground.waterAt(point.x, point.z) + .12 && this.world.ground.depth(point.x, point.z) > 0;
         const distance = point.distanceTo(host.camera.position);
         if (water) {
@@ -359,7 +371,27 @@ export class EarthSession {
   private dialogue: StreetDialogue;
   get servedCoffee() { return this.coffee === "served"; }
 
+  /** Switch geography as a unit, leaving the pilot, ship and shared renderer in place. */
+  setDubai(dubai: boolean) {
+    if (dubai === this.world.inDubai) return;
+    this.pulses.clear();
+    this.fragments.clear();
+    this.impacts.clear();
+    this.explosions.clear();
+    this.world.setDubai(dubai);
+    const chart = dubai ? this.world.dubaiMap : undefined;
+    this.map.setDubai(chart);
+    this.car.setDubai(chart, dubai ? this.world.dubaiRoads : undefined);
+    this.air.setField(dubai ? DXB : undefined);
+    this.hudExtra.dubai = dubai;
+    this.walk.helicopter = dubai ? undefined : this.helicopter;
+    this.helicopter.model.object.visible = !dubai;
+    this.helicopter.passengers.setRegionVisible(!dubai);
+    this.dialogue.close();
+  }
+
   counterWaypoint(out: Vector3) {
+    if (this.world.inDubai) return false;
     const vendor = this.world.square.vendor;
     if (!this.world.square.cafeOpen || this.walk.state !== "walking" || this.servedCoffee || this.walk.position.distanceToSquared(vendor) > 250 ** 2) return false;
     out.copy(vendor).y += 2;
@@ -397,6 +429,13 @@ export class EarthSession {
   /** Give everything back to space. */
   leave(ascent = false) {
     this.startInTransport = false;
+    this.connection.reset();
+    if (!ascent && this.world.inDubai) {
+      if (this.walk.active) this.walk.reset(true);
+      if (this.cargo.attached) { this.cargo.reset(); this.air.payloadKg = 0; }
+      this.setDubai(false);
+      if (!this.active) this.car.reset();
+    }
     // Returning to space preserves the physical payload. A new mission starts with the hangar car.
     if (!ascent) {
       this.helicopter.reset();
@@ -420,7 +459,7 @@ export class EarthSession {
     this.map.hide();
     this.dialogue.close();
     this.world.street.people?.regulars.reset();
-    this.walk.reset(keepCar);
+    this.walk.reset(keepCar || this.world.inDubai);
     this.world.airport.resetTraffic();
     if (this.pilot.root.parent === ship.root) this.pilot.root.removeFromParent();
     this.coffee = "new";
@@ -454,22 +493,24 @@ export class EarthSession {
   /** One step on the Earth. `live`: the player is flying (not paused, not dead). */
   tick(dt: number, time: number, input: Input, live: boolean, hull: number) {
     const { air, tele, host } = this;
+    if (live && this.connection.tick(dt, input)) return;
+    const dubai = this.world.inDubai;
     const belly = host.ship.belly!;
     air.gearDown = belly.gearTarget > 0.5;
     // Out for a walk: the ship stands on its gear, locked.
     const roof = this.world.square.rooftop;
-    const ride = roof.advance(live ? dt : 0,this.walk.state === "walking" ? this.walk.position : undefined);
+    const ride = !dubai && roof.advance(live ? dt : 0,this.walk.state === "walking" ? this.walk.position : undefined);
     if (ride) {
       // Follow camera smoothing operates in the moving cabin frame, so the eye stays below its ceiling.
       host.camera.position.y += ride;
       this.walk.astro.position.y += ride;
       this.walk.position.y += ride;
     }
-    this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
+    if (!dubai) this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
       const regulars = this.world.street.people?.regulars;
-      if (live) {
+      if (live && !dubai) {
         const lift = this.walk.state === "walking" && roof.prompt(this.walk.position);
         if (lift) {
           this.walk.prompt = lift;
@@ -494,7 +535,7 @@ export class EarthSession {
       host.toast("Vehicle lift interlock", this.cargo.moving ? "Wait for the lift to seal" : "Step outside and secure the car or clear the platform");
     this.cargo.update(live ? dt : 0, this.walk, this.car, input, tele.landed && !tele.afloat && belly.gear > .97);
     air.payloadKg = this.cargo.massKg;
-    this.world.airport.advance(live ? dt : 0, this.walk.active ? this.walk.position : air.position);
+    if (!dubai) this.world.airport.advance(live ? dt : 0, this.walk.active ? this.walk.position : air.position);
     if (!live || !this.walk.active) this.dialogue.close();
     // Turbulence inside clouds, buffet near the stall and through Mach 1: small, so it reads as air, not as damage.
     const d = this.world.clouds.densityAt?.(air.position.x, air.position.y, air.position.z) ?? 0;
@@ -514,7 +555,7 @@ export class EarthSession {
       emitter.position, emitter.quaternion, emitter.velocity, rotorcraft ? CREW_PULSE_MOUNT : undefined,
       !!rotorcraft && live && fire && !input.freeLook && input.justPressed("KeyZ"), MISSILE_MOUNT);
     if (rotorcraft) this.helicopter.missileRecharge = this.pulses.missileRecharge;
-    if (live) this.world.city.advanceDamage(dt);
+    if (live && !dubai) this.world.city.advanceDamage(dt);
     this.fragments.update(live ? dt : 0);
     this.impacts.update(live ? dt : 0);
     this.explosions.update(live ? dt : 0, host.camera);
@@ -529,14 +570,14 @@ export class EarthSession {
     this.audio?.update(tele, live ? dt : 0);
 
     const view = this.walk.driving ? "driving" : this.walk.onFoot ? "walking" : "flight";
-    const people = this.world.street.people;
+    const people = dubai ? undefined : this.world.street.people;
     if (people) people.regularsDt = live ? dt : 0;
     const cam = host.camera, right = cam.matrixWorld.elements;
-    this.audio?.airfield.update(this.world.airport.operations.jets, cam, live, view === "walking" || (!!rotorcraft && !this.helicopter.inside) || (view === "driving" && this.car.view !== "inside"));
+    this.audio?.airfield.update(this.world.airport.operations.jets, cam, live && !dubai, view === "walking" || (!!rotorcraft && !this.helicopter.inside) || (view === "driving" && this.car.view !== "inside"));
     this.dialogue.locate(cam.position, right[0], right[2]);
     this.audibleSteps = live && view === "walking";
     if (people && this.streetAudio) people.footfall = this.passerby;
-    if (this.audibleSteps && this.streetAudio && this.helicopter.passengers.state !== "aboard") {
+    if (!dubai && this.audibleSteps && this.streetAudio && this.helicopter.passengers.state !== "aboard") {
       for (const actor of this.helicopter.passengers.actors) {
         const step = Math.floor(actor.stride / Math.PI);
         if (step === this.passengerSteps[actor.id]) continue;
@@ -551,6 +592,7 @@ export class EarthSession {
       save.write();
     }
     if (live && input.justPressed("KeyU")) this.map.next(view);
+    if (dubai && view === "driving") this.car.navigate(this.map.drivingGoal(air.position));
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
     const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rotorcraft?.position ?? air.position;
     if (live) this.map.update(dt, view, listener, Math.atan2(ahead.x, -ahead.z), rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
@@ -572,7 +614,8 @@ export class EarthSession {
 
   /** Horizontal distance to the landing pad (m). */
   get toField() {
-    return Math.hypot(this.air.position.x - FIELD.pad.x, this.air.position.z - FIELD.pad.z);
+    const pad = this.world.inDubai ? DXB : FIELD.pad;
+    return Math.hypot(this.air.position.x - pad.x, this.air.position.z - pad.z);
   }
 
   /** Metres from the car to Times Square, as the crow flies. */
@@ -622,7 +665,7 @@ export class EarthSession {
     if (car.object.parent !== garage) garage.add(car.object);
     this.deckPass.enabled = firstPerson || near;
     this.shade();
-    this.helicopter.parkedDetail(camera);
+    if (!world.inDubai) this.helicopter.parkedDetail(camera);
     car.beforeRender(camera, dt, foot && !car.suspended);
     const atWaterline = foot ? walk.astro.swimming : !away && this.tele.afloat;
     f.waterline = atWaterline ? world.ground.waterAt(f.focus.x, f.focus.z) : undefined;
@@ -645,7 +688,7 @@ export class EarthSession {
     const p = this.air.position, s = EARTH.sun;
     let open = 1;
     for (let i = 1, d = 60; i < 14; i++, d *= 1.5) {
-      const above = p.y + s.y * d - this.world.terrain.heightAt(p.x + s.x * d, p.z + s.z * d);
+      const above = p.y + s.y * d - this.world.ground.height.heightAt(p.x + s.x * d, p.z + s.z * d);
       open = Math.min(open, 0.5 + above / (d * 0.02 + 8));
     }
     open = Math.max(0, Math.min(1, open)) * (1 - 0.75 * this.inCloud);

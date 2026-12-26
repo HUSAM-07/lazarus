@@ -21,6 +21,9 @@ export class Rubble {
   private scale = new Vector3();
   private color = new Color();
   private nearby: SolidBox[] = [];
+  private slabs = new Map<number, SolidBox[]>();
+
+  forBuilding(id: number): readonly SolidBox[] { return this.slabs.get(id) ?? []; }
 
   add(id: number, bounds: readonly SolidBox[]) {
     if(!bounds.length)return;
@@ -32,6 +35,8 @@ export class Rubble {
       this.parcels.set(key,parcel);
     }
     const rand=mulberry32(id+7812), c=Math.cos(base.angle), s=Math.sin(base.angle);
+    const pieces: SolidBox[] = [];
+    this.slabs.set(id, pieces);
     // A jittered 3 x 3 layout reads as broken masonry from above; its edge stays inside the original lot.
     for(let i=0;i<9;i++){
       const u=((i%3-1)*.53+(rand()-.5)*.14)*base.hx, v=((Math.floor(i/3)-1)*.53+(rand()-.5)*.14)*base.hz;
@@ -44,7 +49,9 @@ export class Rubble {
       }
       const h=.18+rand()*.58;
       const bottom=y-.10; // bury the chipped edges into the layer underneath
-      parcel.grid.add({building:id,x,z,hx,hz,angle,y0:bottom,y1:bottom+h});
+      const slab = {building:id,x,z,hx,hz,angle,y0:bottom,y1:bottom+h};
+      pieces.push(slab);
+      parcel.grid.add(slab);
       // Register every touched cell, including slab overhangs at parcel boundaries.
       const reach=Math.hypot(hx,hz);
       for(let ix=Math.floor((x-reach)/CELL);ix<=Math.floor((x+reach)/CELL);ix++)
@@ -88,7 +95,7 @@ export class Rubble {
 
   reset() {
     for(const p of this.parcels.values())for(const batch of p.batches)batch.dispose();
-    this.object.clear();this.parcels.clear();this.cells.clear();
+    this.object.clear();this.parcels.clear();this.cells.clear();this.slabs.clear();
   }
   dispose() { this.reset();this.geometry.dispose();this.material.dispose(); }
 }

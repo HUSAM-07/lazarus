@@ -21,6 +21,14 @@ To take a car with you, land on level, clear ground. Stand beside the striped fr
 
 In Times Square, step up to Len at the newsstand, Inez at the flower stall, or one of the walking regulars. Press **F** to talk and use the numbered replies. Mara serves espresso at Café Meridian.
 
+### Fly between New York and Dubai
+
+Choose **New York to Dubai** for a departure from Idlewild. The ship climbs under power, then a great-circle chart compresses the intercontinental leg into 13 seconds. Press **I** during cruise to skip to the approach. Leave the controls alone for an automatic touchdown, or press **P** to take over. In Earth free flight, **I** starts the trip in either direction. Press it again during climb to cancel. Unload any car and seal the freight lift before changing cities.
+
+Choose **Explore Dubai** to start in the air across from Burj Khalifa. Press **P** at altitude to fly to Dubai International. At the pad, press **G**, follow the amber arrows east to the teal P1 bay and press **G** by the driver’s door. Drive south to the city exit. **U** cycles destinations, including the Frame, Burj Al Arab, Palm Jumeirah and the Marina. Follow the blue route to the nearest road access. **J** toggles the map.
+
+Dubai is a compact procedural interpretation of the coast. Each city has its own streets, vehicles and collision surfaces. The game loads the Gulf scenery on demand. The two flight approaches use the same air and landing physics. The chart between them represents the long-haul journey.
+
 ### Fly the Black Hawk to Times Square
 
 Choose **Times Square rooftop flight** on the main menu to start in the cockpit at Idlewild. In M‑11, you can also walk to the right cockpit door and press **G**. Hold **↑** to roll through the east hangar door. Stop on the open apron, press **R** and let the rotor spin up.
@@ -42,6 +50,8 @@ Follow the amber line on the map to the square **H**. Climb above the apron to t
 | R, then G | Shut down on the pad, wait for the rotor and step out |
 
 A fresh procedural building takes three missile hits to bring down. The first scorches the façade, the second drops the upper floors, and the third leaves a rubble pile. The two operators stay aboard when the six passengers disembark.
+
+In New York, falling floors and debris change the sun shadows, the reflected waterfront skyline and nearby window reflections. The renderer updates affected strips of the sun map and columns of the water reflection. High-detail glass tracks the three closest damaged sites with simplified silhouettes.
 
 On the roof, face a passenger and press **E** to talk. Use **1** or **2** to ask a question and **E** to say goodbye. Walk toward the exterior lift to bring the group with you. Wait for everyone to board, then press **F** inside. On Seventh Avenue the six head for different stops around the plaza. Find them again on the map and try **3** for a follow-up. You can call the lift for the return trip.
 

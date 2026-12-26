@@ -1,0 +1,209 @@
+import {Color,DoubleSide,DynamicDrawUsage,Group,InstancedMesh,Object3D,PlaneGeometry,ShaderMaterial,Vector3,type BufferGeometry} from "three";
+import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
+import {body,peopleMaterial,PERSON} from "../street/body";
+import {Crowd,Shape,type V3} from "../street/mesh";
+import type {EarthCtx,EarthFrame,SolidBox} from "../types";
+import type {Road} from "./city";
+import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
+
+function palm(short:boolean){
+  const s=new Shape(),low=short,top:V3=[.51,7.0,.23];
+  s.as(0,[.274,.174,.093]);
+  s.bar([0,0,0],[.14,3.15,.07],.28,.228,low?5:8);s.bar([.14,3.15,.07],top,.228,.17,low?5:8);
+  if(!low)for(let i=1;i<11;i++){const f=i/11;s.as(0,[.195,.117,.062]).bar([.51*f*f,7*f,.23*f*f],[.51*f*f,7*f+.07,.23*f*f],.275-f*.08,.26-f*.08,7);}
+  const count=low?7:11;
+  for(let n=0;n<count;n++){
+    const a=n*2.39996,dx=Math.cos(a),dz=Math.sin(a),length=(2.3+noise(n,2)*1.35)*(n<3?.72:1),lift=n<3?2.45:1.32;
+    const p=(f:number,k=0):[number,number,number]=>[top[0]+dx*length*f-dz*k,top[1]+lift*Math.sin(f*Math.PI*.85)-1.78*f*f,top[2]+dz*length*f+dx*k];
+    const pale=n%3===0?[.145,.248,.084] as const:[.067,.180,.075] as const;s.as(0,pale);
+    if(low){s.quad(p(0),p(.47,.44),p(1),p(.47,-.44));continue;}
+    for(let i=0;i<7;i++){
+      const f=i/7,next=(i+1)/7,start=p(f),end=p(next);
+      s.bar(start,end,.043*(1-f)+.009,.02,3);
+      const leafWidth=.07+.67*Math.sin((f*.84+.12)*Math.PI);
+      for(const side of [-1,1]){const outer=p(Math.min(1,f+.19),side*leafWidth);outer[1]-=.19+.18*f;
+        const center=p(f+.055,side*leafWidth*.41);center[1]-=.025;
+        s.quad(start,center,outer,p(Math.min(1,next+.016)));
+      }
+    }
+  }
+  return s.geometry();
+}
+function lamp(){
+  const s=new Shape();s.as(0,[.28,.305,.294]);s.bar([0,0,0],[0,7.4,0],.125,.070,7);
+  s.tube([[0,7.2,0],[0,7.62,0],[.36,7.83,0],[1.39,7.87,0]],.069,5);
+  s.as(0,[.12,.145,.149]).box(1.31,7.79,-.17,1.98,7.89,.17,"");
+  s.as(0,[.88,.84,.63]).box(1.35,7.777,-.145,1.93,7.799,.145,"");return s.geometry();
+}
+function sedan(){
+  const s=new Shape();s.as(1,[.85,.85,.85]);
+  const outline=(x:number,y:number,w:number):V3[]=>[[x,.36,-w],[x,y,-w],[x,y,w],[x,.36,w]];
+  const sections=[outline(-2.12,.76,.72),outline(-1.62,.94,.88),outline(-.75,1.0,.88),outline(.93,.94,.88),outline(1.85,.79,.82),outline(2.2,.65,.71)];
+  for(let j=1;j<sections.length;j++)for(let i=0;i<4;i++){const a=sections[j-1],b=sections[j];s.quad(a[i],b[i],b[(i+1)%4],a[(i+1)%4]);}
+  for(const a of [sections[0],sections[sections.length-1]])s.quad(a[0],a[1],a[2],a[3]);
+  s.as(0,[.075,.15,.18]);
+  s.quad([-.91,.94,-.78],[-.56,1.48,-.65],[.52,1.49,-.65],[1.12,.92,-.76]);
+  s.quad([-.91,.94,.78],[1.12,.92,.76],[.52,1.49,.65],[-.56,1.48,.65]);
+  s.quad([.52,1.49,-.65],[.52,1.49,.65],[1.12,.92,.76],[1.12,.92,-.76]);
+  s.quad([-.91,.94,-.78],[-.91,.94,.78],[-.56,1.48,.65],[-.56,1.48,-.65]);
+  s.as(1,[.89,.89,.89]).quad([-.56,1.48,-.65],[-.56,1.48,.65],[.52,1.49,.65],[.52,1.49,-.65]);
+  for(const side of [-1,1]){
+    s.as(0,[.10,.115,.12]).bar([-.065,.95,.77*side],[-.065,1.48,.65*side],.046,.039,5);
+    for(const x of [-1.33,1.37]){
+      s.as(0,[.031,.034,.034]).bar([x,.38,side*.77],[x,.38,side*.92],.36,.36,10);
+      s.as(0,[.41,.42,.41]).bar([x,.38,side*.918],[x,.38,side*.934],.21,.20,8);
+    }
+    s.as(0,[.91,.91,.76]).box(2.16,.60,side*.53-.105,2.21,.71,side*.53+.105,"");
+    s.as(0,[.46,.041,.022]).box(-2.13,.63,side*.53-.13,-2.1,.73,side*.53+.13,"");
+  }
+  return s.geometry();
+}
+function propsMat(){return new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms},vertexShader:`
+  ${EARTH_LIGHT_GLSL}
+  attribute vec4 aPaint;varying vec3 vCol;
+  void main(){vec3 col=pow(aPaint.rgb/255.,vec3(2.));
+  #ifdef USE_INSTANCING_COLOR
+    if(aPaint.a>.5)col*=instanceColor;
+  #endif
+    vec3 wp=(modelMatrix*instanceMatrix*vec4(position,1.)).xyz;
+    vec3 n=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal.xyz);
+    vCol=eAerial(col*eDiffuse(n,wp,.97),wp);
+    gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);
+  }`,fragmentShader:`varying vec3 vCol;void main(){gl_FragColor=vec4(vCol,1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`});}
+interface Loop {i:number;j:number;cx:number;cz:number;seed:number;phase:Float64Array;speed:Float64Array;last:number;}
+export function streetLife(ctx:EarthCtx,roads:Road[]){
+  const group=new Group(),mat=propsMat(),low=ctx.quality==="low",dummy=new Object3D();
+  const instance=(g:BufferGeometry,cap:number,name:string)=>{
+    const m=new InstancedMesh(g,mat,cap);m.name=name;m.count=0;m.frustumCulled=false;m.instanceMatrix.setUsage(DynamicDrawUsage);group.add(m);return m;
+  };
+  const closePalm=instance(palm(false),low?34:72,"Date palms, individual fronds"),farPalm=instance(palm(true),low?660:1150,"Date palm avenues");
+  const lights=instance(lamp(),low?64:145,"Twin boulevard streetlights"),cars=instance(sedan(),low?135:225,"Dubai moving taxis and saloons");
+  const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
+  const dark=new ShaderMaterial({uniforms:{...earthUniforms},transparent:true,depthWrite:false,vertexShader:`
+    ${EARTH_LIGHT_GLSL} varying vec2 card;void main(){card=uv*2.-1.;vec3 wp=(instanceMatrix*vec4(position,1.)).xyz;
+    gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);}`,
+    fragmentShader:`varying vec2 card;void main(){float a=1.-smoothstep(.38,1.,dot(card,card));gl_FragColor=vec4(.028,.026,.020,.35*a);}`});
+  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),dark,cars.instanceMatrix.count+pedestrians.most);
+  contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
+  function contact(x:number,z:number,angle:number,w:number,d:number){
+    if(contacts.count>=contacts.instanceMatrix.count)return;
+    dummy.position.set(x,6.18,z);dummy.scale.set(w,1,d);dummy.rotation.set(0,angle,0);dummy.updateMatrix();contacts.setMatrixAt(contacts.count++,dummy.matrix);
+  }
+  const fleetColors=[0xdfdbcd,0xd3bd8b,0xe3e1dc,0x252d34,0x9f5550,0xeee7db,0x395772,0x7d888b].map(t=>new Color(t));
+  // A static loop is admitted only where all four streets actually exist. Cars never turn through a building.
+  const stamps=new Set<string>();for(const r of roads)stamps.add(Math.round(r.ax)+","+Math.round(r.az)+","+Math.round(r.bx)+","+Math.round(r.bz));
+  const has=(x:number,z:number,xx:number,zz:number)=>stamps.has(Math.round(x)+","+Math.round(z)+","+Math.round(xx)+","+Math.round(zz));
+  const loops:Loop[]=[];
+  for(let j=-66;j<67;j++)for(let i=-9;i<21;i++){
+    const a=streetZ(j),b=streetZ(j+1),x=streetX(i,a),xx=streetX(i,b),cx=(x+xx+BLOCK)/2,cz=(a+b)/2;
+    if(has(x,a,xx,b)&&has(x+BLOCK,a,xx+BLOCK,b)&&has(x,a,x+BLOCK,a)&&has(xx,b,xx+BLOCK,b))loops.push({i,j,cx,cz,seed:noise(i,j,87),phase:new Float64Array(3),speed:new Float64Array(3),last:-Infinity});
+  }
+  group.userData.trafficRoutes=loops.length;group.userData.trafficCap=cars.instanceMatrix.count;group.userData.pedestrianCap=pedestrians.most;
+  const prev=new Vector3(Infinity,0,0);let local:Loop[]=[],visibleRoads:Road[]=[];
+  const add=(m:InstancedMesh,x:number,y:number,z:number,angle:number,scale:number)=>{
+    if(m.count>=m.instanceMatrix.count)return;
+    dummy.position.set(x,y,z);dummy.rotation.set(0,angle,0);dummy.scale.setScalar(scale);dummy.updateMatrix();m.setMatrixAt(m.count++,dummy.matrix);
+  };
+  const carBounds:SolidBox[]=Array.from({length:cars.instanceMatrix.count},()=>({x:0,z:0,hx:2.13,hz:.91,angle:0,y0:6.12,y1:7.68}));
+  const bins:SolidBox[][]=Array.from({length:127},()=>[]);
+  const bucket=(i:number,j:number)=>((i*73856093^j*19349663)>>>0)%127;
+  function query(x:number,z:number,r:number,out:SolidBox[]){
+    let count=0;
+    if(r>=26){for(let i=0;i<cars.count;i++){const b=carBounds[i];if(Math.abs(x-b.x)<r+2.4&&Math.abs(z-b.z)<r+2.4)out[count++]=b;}return count;}
+    const bounds=r+2.5;
+    for(let i=Math.floor((x-bounds)/64);i<=Math.floor((x+bounds)/64);i++)for(let j=Math.floor((z-bounds)/64);j<=Math.floor((z+bounds)/64);j++)
+      for(const b of bins[bucket(i,j)])if(Math.floor(b.x/64)===i&&Math.floor(b.z/64)===j&&Math.abs(x-b.x)<bounds&&Math.abs(z-b.z)<bounds)out[count++]=b;
+    return count;
+  }
+  const points=new Float64Array(8),at=new Float64Array(3);
+  function cornerAt(loop:Loop,t:number,offset:number){
+    const a=streetZ(loop.j),b=streetZ(loop.j+1);
+    const x=streetX(loop.i,a),xx=streetX(loop.i,b);
+    points[0]=x+offset;points[1]=a+offset;points[2]=x+BLOCK-offset;points[3]=a+offset;
+    points[4]=xx+BLOCK-offset;points[5]=b-offset;points[6]=xx+offset;points[7]=b-offset;
+    const k=Math.floor(t)%4,u=t-Math.floor(t),j=k*2,next=((k+1)%4)*2;
+    const radius=.072,fx=points[next]-points[j],fz=points[next+1]-points[j+1];
+    if(u>1-radius){
+      const v=(u-1+radius)/radius,n=((k+2)%4)*2,sx=points[next]+(points[j]-points[next])*radius,sz=points[next+1]+(points[j+1]-points[next+1])*radius;
+      const ex=points[next]+(points[n]-points[next])*radius,ez=points[next+1]+(points[n+1]-points[next+1])*radius;
+      at[0]=(1-v)**2*sx+2*v*(1-v)*points[next]+v*v*ex;at[1]=(1-v)**2*sz+2*v*(1-v)*points[next+1]+v*v*ez;
+      at[2]=Math.atan2(-((1-v)*(points[next+1]-sz)+v*(ez-points[next+1])),(1-v)*(points[next]-sx)+v*(ex-points[next]));
+    }else{
+      const p=radius+(u/(1-radius))*(1-2*radius);
+      at[0]=points[j]+fx*p;at[1]=points[j+1]+fz*p;at[2]=Math.atan2(-fz,fx);
+    }
+  }
+  function update(f:EarthFrame){
+    const p=f.camera.position;
+    if(!group.visible&&p.y>3200)return;group.visible=p.y<3200;if(!group.visible){cars.count=0;for(const bin of bins)bin.length=0;return;}
+    if(prev.distanceToSquared(p)>35**2){
+      prev.copy(p);
+      local=loops.filter(l=>(l.cx-p.x)**2+(l.cz-p.z)**2<1100**2).sort((a,b)=>(a.cx-p.x)**2+(a.cz-p.z)**2-((b.cx-p.x)**2+(b.cz-p.z)**2));
+      visibleRoads=roads.filter(r=>((r.ax+r.bx)*.5-p.x)**2+((r.az+r.bz)*.5-p.z)**2<1400**2).sort((a,b)=>(a.ax-p.x)**2+(a.az-p.z)**2-((b.ax-p.x)**2+(b.az-p.z)**2));
+      closePalm.count=farPalm.count=lights.count=0;
+      for(const r of visibleRoads){
+        const dx=r.bx-r.ax,dz=r.bz-r.az,len=Math.hypot(dx,dz);if(len<40)continue;const nx=-dz/len,nz=dx/len;
+        const count=r.express?6:4;
+        for(let k=0;k<count;k++)for(const side of [-1,1]){
+          const u=(k+.5)/count,w=(r.wide+2.1)*side,x=r.ax+dx*u+nx*w,z=r.az+dz*u+nz*w;
+          const d=(p.x-x)**2+(p.z-z)**2+p.y*p.y,seed=noise(Math.floor(x),Math.floor(z));
+          if(k%3===0&&d<280**2)add(lights,x,6.14,z,Math.atan2(nz*side,-nx*side),1);
+          else add(d<(low?84:128)**2?closePalm:farPalm,x,6.14,z,seed*6.28,.83+.38*seed);
+        }
+      }
+      for(const mesh of [closePalm,farPalm,lights]){mesh.instanceMatrix.needsUpdate=true;mesh.visible=mesh.count>0;}
+    }
+    cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
+    for(const loop of local){
+      const dd=(loop.cx-p.x)**2+(loop.cz-p.z)**2;
+      if(f.time-loop.last>2||f.time<loop.last){
+        for(let k=0;k<3;k++){loop.phase[k]=(loop.seed*4+k*1.32+f.time*.052)%4;loop.speed[k]=.052;}
+      }
+      loop.last=f.time;
+      for(let k=0;k<3;k++){
+        const seed=noise(loop.i,loop.j,90+k),t=loop.phase[k],segment=Math.floor(t),u=t-segment;
+        cornerAt(loop,t,3.1+(loop.i%4===0?1.1:0));
+        const front=(loop.phase[(k+1)%3]-t+4)%4;
+        const nodeI=loop.i+(segment===0||segment===1?1:0),nodeJ=loop.j+(segment===1||segment===2?1:0);
+        const cycle=(f.time+nodeI*4+nodeJ*7+18000)%34;
+        const red=segment%2===0?cycle>=14.7:cycle<17||cycle>=31.7;
+        let pace=.046+seed*.017;
+        if(red&&u>.74&&u<.87)pace*=Math.max(0,Math.min(1,(.849-u)*12));
+        if(front<.16)pace*=Math.max(0,(front-.047)/.113);
+        const dx=f.focus.x-at[0],dz=f.focus.z-at[1],c=Math.cos(at[2]),s=Math.sin(at[2]),forward=dx*c-dz*s;
+        if(f.focus.y<10&&forward>-.65&&forward<22&&Math.abs(dx*s+dz*c)<2.2)pace*=Math.max(0,(forward-4.8)/17.2);
+        const dt=Math.min(.15,Math.max(0,f.dt)),dv=pace-loop.speed[k];
+        loop.speed[k]+=Math.sign(dv)*Math.min(Math.abs(dv),dt*(dv<0?.037:.020));loop.phase[k]=(t+dt*loop.speed[k])%4;
+        if(cars.count<cars.instanceMatrix.count){
+          const box=carBounds[cars.count];box.x=at[0];box.z=at[1];box.angle=at[2];bins[bucket(Math.floor(box.x/64),Math.floor(box.z/64))].push(box);
+          if(dd<420**2)contact(at[0],at[1],at[2],4.9,2.13);
+          cars.setColorAt(cars.count,fleetColors[Math.floor(seed*8)]);add(cars,at[0],6.13,at[1],at[2],.95+seed*.12);
+        }
+      }
+      if(dd>255**2||p.y>115)continue;
+      for(let k=0;k<12;k++){
+        const seed=noise(loop.i+k,loop.j,115),phase=(f.time*(.0064+seed*.003)+seed*4)%4,seg=Math.floor(phase);
+        const offset=(seg%2===0?rowHalf(loop.j+(seg===2?1:0)):roadHalf(loop.i+(seg===1?1:0)))+1.2+seed*.69;
+        cornerAt(loop,phase,offset);
+        if((at[0]-p.x)**2+(at[1]-p.z)**2>130**2)continue;
+        const o=pedestrians.next();if(o<0)break;const a=pedestrians.data;contact(at[0]+.10,at[1]+.08,at[2],.82,.51);
+        a[o]=at[0];a[o+1]=6.145;a[o+2]=at[1];a[o+3]=at[2];a[o+4]=f.time*(4.4+seed*1.6)+seed*3;a[o+5]=.81+seed*.28;a[o+6]=seed;a[o+7]=seed>.84?1:0;
+      }
+    }
+    // Visitors follow the promenade around the fountain; both shoes stay on the circular paving band.
+    if(Math.hypot(p.x,p.z)<450&&p.y<100)for(let i=0;i<28;i++){
+      const seed=noise(i,881),rx=138+(i%3)*3,rz=132+(i%3)*3,a=seed*6.283+f.time*(i%2?1:-1)*(.0072+seed*.0017);
+      const x=rx*Math.cos(a),z=rz*Math.sin(a);
+      if(Math.cos(a)>.48||Math.hypot(p.x-x,p.z-z)>135)continue;
+      const o=pedestrians.next();if(o<0)break;const data=pedestrians.data,yaw=Math.atan2(-rz*Math.cos(a),-rx*Math.sin(a))+(i%2?0:Math.PI);
+      data[o]=x;data[o+1]=6.16;data[o+2]=z;data[o+3]=yaw;data[o+4]=f.time*(4.7+seed*.8);data[o+5]=.92;data[o+6]=seed;data[o+7]=i%7===0?1:0;
+      contact(x+.10,z+.08,yaw,.82,.51);
+    }
+    contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
+    cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
+  }
+  return {group,update,query};
+}

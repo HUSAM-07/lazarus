@@ -222,6 +222,9 @@ export class Passengers {
   detail(distance: number) {
     this.cabin.mesh.visible=distance<160 && this.cabin.mesh.geometry.instanceCount>0;
   }
+  setRegionVisible(visible: boolean) {
+    this.outside.mesh.visible = visible && this.outside.mesh.geometry.instanceCount > 0;
+  }
   groundDetail(camera: Vector3) {
     const mesh=this.outside.mesh;
     const b=mesh.geometry.boundingSphere!;

@@ -72,6 +72,7 @@ import { save, type Settings } from "./game/save";
 import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
+import { DXB } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = new Hud();
@@ -333,6 +334,7 @@ function boot() {
     get landed() { return !!earthSide?.active && earthSide.tele.landed; },
     get onField() {
       const p = earthSide?.air.position;
+      if (p && earthSide?.world.inDubai) return Math.abs(p.x - DXB.x) < 1900 && Math.abs(p.z + 5000) < 700;
       return !!p && Math.abs(p.x - FIELD.center.x) < FIELD.half.x && Math.abs(p.z - FIELD.center.z) < FIELD.half.z;
     },
     get toField() { return earthSide?.active ? earthSide.toField : Infinity; },
@@ -359,7 +361,8 @@ function boot() {
         if (facing > earth.radius / Math.max(d, 1)) out.addScaledVector(earth.landing, earth.radius);
         return;
       }
-      out.set(FIELD.pad.x, FIELD.elevation + 6, FIELD.pad.z);
+      if (earthSide?.world.inDubai) out.set(DXB.x, DXB.y + 6, DXB.z);
+      else out.set(FIELD.pad.x, FIELD.elevation + 6, FIELD.pad.z);
       out.y -= ((out.x - from.x) ** 2 + (out.z - from.z) ** 2) / (2 * EARTH.curveRadius);
     },
   };
@@ -711,11 +714,12 @@ function boot() {
     scars.reset();
     harborDamage.restore();
     const rooftopStart = id === "rooftop";
-    const def = missionById(rooftopStart ? "free" : id);
+    const intercity = id === "dubai" || id === "intercity";
+    const def = missionById(rooftopStart || intercity ? "free" : id);
     if (!def) return;
     earthSide?.leave();
     spacePayload(0);
-    if (def.earth || rooftopStart) loadEarth();
+    if (def.earth || rooftopStart || intercity) loadEarth();
     homeward = 0;
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
@@ -776,15 +780,24 @@ function boot() {
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
+    if (id === "dubai") return wakeOnPad("Dubai", "U to explore · P to land at DXB · I for New York");
+    if (id === "intercity") return wakeOnPad("New York to Dubai", "Departure from Idlewild");
     if (rooftopStart) return wakeOnPad("Times Square rooftop flight","Idlewild hangar",true);
     if (spawn.home) return wakeOnPad(def.title, def.code);
     hud.toast(def.title, def.id === "free" ? "Free flight" : def.code, true);
   }
 
-  /** Start on the pad at Idlewild. The city may still be building: a black screen says so, and the clock waits. */
+  function overDubai() {
+    const position = new Vector3(-1520, 525, 990);
+    // Keep the spire just clear of the ship's silhouette in the default chase camera.
+    const quaternion = new Quaternion().setFromAxisAngle(UP, Math.atan2(position.x, position.z) + .25);
+    goDown({ position, quaternion, velocity: new Vector3() });
+  }
+
+  /** Wait for the selected Earth region before starting the flight clock. */
   let homeward = 0;
   function wakeOnPad(title: string, code: string, rooftopStart = false) {
-    const turn = (homeward = ++wakes);
+    const turn = (homeward = ++wakes), dubai = currentId === "dubai";
     mode = "paused";
     hud.show(false);
     fadeEl.classList.add("wait");
@@ -794,14 +807,27 @@ function boot() {
       loadEarth(); // again after a failed download
       const w = earthSide?.world;
       if (w) w.hurry = true;
-      fadeEl.textContent = `New York · ${Math.round((w?.progress ?? 0) * 100)} %${performance.now() - t0 > 20000 ? " · Esc for the menu" : ""}`;
+      fadeEl.textContent = `${dubai ? "Dubai" : "New York"} · ${Math.round((w?.progress ?? 0) * (dubai ? 85 : 100))} %${performance.now() - t0 > 20000 ? " · Esc for the menu" : ""}`;
       if (!earthSide?.ready) return void setTimeout(step, 80);
+      if (dubai && !earthSide.world.dubaiMap) {
+        fadeEl.textContent = "Dubai · Preparing the Gulf coast";
+        void earthSide.world.prepareDubai().then(step).catch(error => {
+          if (homeward !== turn) return;
+          console.error(error);
+          toMenu();
+          hud.toast("Dubai unavailable", "Select Explore Dubai to retry");
+        });
+        return;
+      }
       homeward = 0;
       fadeEl.classList.remove("wait");
       fadeEl.textContent = "";
       // Nose to the hangar, feet on the concrete.
       const feet = Math.min(...ship.belly!.feet.map((f) => f.y));
-      goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
+      if (dubai) {
+        earthSide.setDubai(true);
+        overDubai();
+      } else goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
       earthSide!.startInTransport = rooftopStart;
       shipPrev.copy(craft.position);
       mode = "flying";
@@ -809,7 +835,8 @@ function boot() {
       hud.show(true);
       input.requestLock();
       fade();
-      hud.toast(title, code, true);
+      if (currentId === "intercity") earthSide.connection.start();
+      else hud.toast(title, code, true);
     };
     step();
   }
@@ -983,7 +1010,9 @@ function boot() {
     dead = false;
     hullDamage.clear();
     ship.root.visible = true;
-    goDown({ position: new Vector3(-9500, 3200, 15000), velocity: new Vector3(40, 0, -230) });
+    earthSide!.connection.reset();
+    if (earthSide!.world.inDubai) overDubai();
+    else goDown({ position: new Vector3(-9500, 3200, 15000), velocity: new Vector3(40, 0, -230) });
     fade();
   }
 
@@ -1680,19 +1709,28 @@ function boot() {
     if (!active) return;
     const { air, tele, walk } = earthSide!;
     if (walk.active) return; // on foot: the walk has the keys
-    if (input.justPressed("KeyG")) {
+    const { connection, cargo } = earthSide!;
+    if (connection.phase === "cruise") return;
+    if (input.justPressed("KeyI") && !connection.busy) {
+      if (!runner.isFreeFlight) hud.toast("Intercity flight", "Available in Free flight after the mission");
+      else if (!cargo.flightReady || cargo.attached) hud.toast("Departure held", "Unload the car and seal the lift before changing cities");
+      else connection.start();
+      return;
+    }
+    if (input.justPressed("KeyG") && !connection.busy) {
       if (tele.afloat) walk.exit(true);
       else if (!tele.landed) hud.toast("Not up here", "Land or settle on water to step outside");
       else walk.exit();
     }
-    if (input.justPressed("KeyL")) {
+    if (input.justPressed("KeyL") && !connection.busy) {
       const belly = ship.belly!;
       if (tele.landed && belly.gearTarget > 0.5) hud.toast("Gear stays down on the ground", "Hold Space to lift off first");
       else if (belly.gearTarget < 0.5 && tele.airspeed > GEAR_LIMIT) hud.toast("Too fast for the gear", `Slow below ${GEAR_LIMIT} m/s`);
       else belly.gearTarget = belly.gearTarget > 0.5 ? 0 : 1;
       audio.ui("click");
     }
-    if (input.justPressed("KeyP") && !tele.landed) {
+    if (input.justPressed("KeyP") && connection.busy) air.autopilot = "off";
+    else if (input.justPressed("KeyP") && !tele.landed) {
       input.stick.x = input.stick.y = 0;
       if (air.autopilot === "off") hud.toast("Landing", `${air.land()} · any input takes over`);
       else {
@@ -1976,10 +2014,10 @@ function boot() {
     station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Take · use"], ["V", "1st · 3rd person"]],
     stationHeld: [["Click", "Use it"], ["R", "Look closer"], ["Q E", "Turn it"], ["X", "Other hand"], ["T", "Toss"], ["Right click", "Let go"], ["F", "Put back"]],
     ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Turn · sidestep"], ["Q E", "Bank · raw roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
+    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Turn · sidestep"], ["Q E", "Bank · raw roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["I", "Intercity flight"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
     walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Talk · use"], ["G", "Drive · board"], ["J", "Show map"], ["U", "Next destination"], ["V", "1st · 3rd person"]],
     swim: [["W A S D", "Swim"], ["Shift", "Faster stroke"], ["Mouse", "Look"], ["V", "1st · 3rd person"]],
-    airLanded: [["Space", "Lift off (hold)"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    airLanded: [["Space", "Lift off (hold)"], ["I", "Intercity flight"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     none: [],
   };
   const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };
@@ -1994,6 +2032,8 @@ function boot() {
       const onFootKeys = climbing ? KEYS.none : walk.astro.swimming ? KEYS.swim : KEYS.walk;
       ctxState.keys = walk.active ? (walk.onFoot ? onFootKeys : KEYS.none) : earthStatus.landed ? KEYS.airLanded : KEYS.air;
       if (walk.active) ctxState.prompt = walk.prompt;
+      else if (earthSide!.connection.phase === "climb") ctxState.prompt = { key: "I", text: "Cancel climb to " + earthSide!.connection.destination };
+      else if (earthSide!.connection.phase === "approach") ctxState.prompt = { key: "P", text: "Take control · automatic landing engaged" };
       else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: earthSide!.tele.afloat ? "Hold to lift off  ·  G  water ladder" : "Hold to lift off  ·  G  step outside" };
     }
     else if (aboard.inside) {

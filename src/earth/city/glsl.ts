@@ -1,4 +1,5 @@
 import { fromGrid } from "../layout";
+import { REFLECT_SITES } from "./glass";
 import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL } from "../light";
 
 /**
@@ -216,6 +217,7 @@ vec3 mirroredMean(vec3 r, float up, float canyon) {
   vec3 face = mix(vec3(0.05, 0.055, 0.07), vec3(0.36, 0.28, 0.2), 0.45 * smoothstep(-0.2, 0.3, el)) * 0.95;
   return mix(eSky(normalize(vec3(r.x, max(r.y, 0.015), r.z))), face, 0.85 * clamp((1.0 - el / top) / 0.85, 0.0, 1.0));
 }
+${REFLECT_SITES}
 vec3 mirrored(vec3 r, float up, float canyon, float seed) {
   #ifdef LOW
     return mirroredMean(r, up, canyon);
@@ -226,7 +228,7 @@ vec3 mirrored(vec3 r, float up, float canyon, float seed) {
   float el = r.y / max(length(r.xz), 0.05);
   float block = 1.0 - smoothstep(e - 0.015, e + 0.015, el);
   vec3 face = mix(vec3(0.05, 0.055, 0.07), vec3(0.36, 0.28, 0.2), step(0.55, h11(id + 7.0)) * smoothstep(-0.2, 0.3, el));
-  return mix(sky, face * (0.7 + 0.5 * h11(id + 3.0)), block * 0.85);
+  return fallingReflection(r, sky, mix(sky, face * (0.7 + 0.5 * h11(id + 3.0)), block * 0.85));
   #endif
 }
 

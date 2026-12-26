@@ -22,6 +22,7 @@ export const bridgeNear = (x: number, z: number, r: number) => LIST.some((l) => 
  * Straight from the layout, because cables and hangers are drawn but aren't solid boxes. The space under the deck is free: fly through.
  */
 export function bridgeAt(land: HeightField, x: number, z: number, margin: number, out: Span): Span | null {
+  if (land.region === "dubai") return null;
   for (const l of LIST) {
     const { b } = l, px = x - b.a.x, pz = z - b.a.z;
     const along = px * l.ux + pz * l.uz;

@@ -132,6 +132,7 @@ export const PAD: Site = { x: FIELD.pad.x, z: FIELD.pad.z, y: FIELD.elevation };
 
 /** The approach autopilot: any place in the air → over the site (the pad, unless told otherwise) → down. Also holds a hover. */
 export class Pilot {
+  home: Site = PAD;
   phase: "transit" | "hover" | "descent" = "transit";
   site: Site = PAD;
   private hit = Ground.hit();
@@ -146,7 +147,7 @@ export class Pilot {
 
   private span: Span = { y0: 0, y1: 0 };
 
-  begin(site: Site = PAD) {
+  begin(site: Site = this.home) {
     this.site = site;
     this.phase = "transit";
     this.anchored = this.circling = false;
@@ -209,7 +210,7 @@ export class Pilot {
     c.bank = s.mach > 1.2 ? 0.9 : 0.7;
 
     // Setting down right here: no trip, just slide over the spot and sink.
-    if (this.phase === "transit" && this.site !== PAD && dist < 150) {
+    if (this.phase === "transit" && this.site !== this.home && dist < 150) {
       // Something is in the way and won't move: home instead.
       if ((this.waited += dt) > 25) this.begin();
       c.velocity.set(dx, 0, dz).multiplyScalar(0.4).clampLength(0, 7);

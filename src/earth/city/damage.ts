@@ -36,6 +36,7 @@ interface Site {
 export class BuildingDamage {
   onRubble?: (id: number, bounds: readonly SolidBox[]) => void;
   onPower?: (id: number, on: boolean) => void;
+  onShape?: (id: number, scale: number) => void;
   private batches: Batch[] = [];
   private touched = new Map<number, Site>();
   private settling = new Set<Site>();
@@ -75,9 +76,9 @@ export class BuildingDamage {
     return damage >= 3 ? 3 : damage >= 2 ? 2 : damage > 0 ? 1 : 0;
   }
 
-  /** Final height of the current stage for the cached skyline reflection. */
+  /** The same instantaneous height as the collision hull and facade. */
   height(id: number, original: number) {
-    return original * this.scale(original, this.touched.get(id)?.damage ?? 0);
+    return original * this.scale(original, this.touched.get(id)?.progress ?? 0);
   }
 
   private scale(height: number, damage: number) {
@@ -91,18 +92,23 @@ export class BuildingDamage {
   update(dt: number) {
     if (!(dt > 0)) return;
     for (const site of this.settling) {
+      const previous = this.scale(site.height, site.progress);
       site.progress = Math.min(site.damage, site.progress + dt * (site.damage === 3 ? .83 : 1.55));
       this.apply(site, site.progress);
       if (site.progress === site.damage) {
         this.settling.delete(site);
         if (site.damage === 3) this.onRubble?.(site.id, site.bounds.map(b => b.box));
       }
+      const scale = this.scale(site.height, site.progress);
+      if (previous !== scale || site.progress === site.damage) this.onShape?.(site.id, scale);
     }
   }
 
   reset() {
     for (const [id, site] of this.touched) {
       this.apply(site, 0);
+      site.progress = 0;
+      this.onShape?.(id, 1);
       if (site.damage >= 2) this.onPower?.(id, true);
     }
     this.touched.clear();

@@ -25,7 +25,7 @@ export class CarHud {
     this.root.innerHTML = `
       <div class="car-drive" data-k="drive">
         <div class="car-where"><canvas class="car-map" data-k="map"></canvas>
-          <div><div class="car-street" data-k="street"></div><div class="car-goal"><span class="car-dim">Times Square</span><b data-k="left"></b></div></div></div>
+          <div><div class="car-street" data-k="street"></div><div class="car-goal"><span class="car-dim" data-k="destination">Times Square</span><b data-k="left"></b></div></div></div>
         <div class="car-speed">
           <div class="car-num car-mph" data-k="mph">0</div>
           <div class="car-units"><span class="car-num car-gear" data-k="gear">P</span><span class="car-dim">mph</span></div>
@@ -59,6 +59,7 @@ export class CarHud {
   }
 
   /** In the cabin the car's own displays say it all. */
+  setDestination(name: string) { this.set("destination", name); }
   cabin(on: boolean) {
     this.root.classList.toggle("cabin", on);
   }

@@ -157,7 +157,8 @@ export class VehicleBay {
     for (const x of [-.54,.54]) for (const z of [-.53,.53]) {
       for (let y=this.bottom; y<FREIGHT.top; y+=1) {
         const p = root.localToWorld(this.at.set(x,y,z));
-        if (!roomFor(p.x,p.z,p.y,this.axis.x,this.axis.z,this.solids,this.traffic)) return false;
+        // Dubai traffic is already in the local solids. The traffic list belongs to New York.
+        if (!roomFor(p.x,p.z,p.y,this.axis.x,this.axis.z,this.solids,this.ground.height.region==="dubai"?null:this.traffic)) return false;
       }
     }
     return true;

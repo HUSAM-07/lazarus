@@ -6,6 +6,7 @@ import { EARTH, FIELD, fromGrid, GRID } from "../layout";
 import type { EarthCtx } from "../types";
 import { SHADOW_LAYERS, SUN_FLAT } from "./glsl";
 import { compiled, nextFrame, offscreen, pass, passMaterial, screenTriangle } from "./gpu";
+import { cityCaster, ShadowRows, STRIP_HEIGHT, STRIP_ROWS, type ShadowStripJob } from "./shadowRows";
 
 /**
  * Shadows for a sun that never moves, baked once.
@@ -93,6 +94,9 @@ const START_FRAG = /* glsl */ `
 uniform sampler2D tInner;
 uniform sampler2D tOuter;
 uniform sampler2D tCasters;
+uniform sampler2D tFixed;
+uniform int uHasFixed;
+uniform int uFirstRow;
 uniform highp sampler2DArray tShadow;
 uniform vec4 uRect;   // u0, v0 of this band, metres per texel each way
 uniform vec3 uKind;   // lean, 1: has casters, half a texel along for the wide maps
@@ -106,6 +110,10 @@ float landAt(vec2 q) {
   bool inside = max(abs(a.x - 0.5), abs(a.y - 0.5)) < 0.499;
   return max(inside ? textureLod(tInner, a, 0.0).r : textureLod(tOuter, b, 0.0).r, 0.0);
 }
+float castingHeight(ivec2 p) {
+  float h = texelFetch(tCasters, p, 0).r;
+  return uHasFixed == 0 ? h : max(h, texelFetch(tFixed, p, 0).r);
+}
 void main() {
   vec2 q = uRect.xy + gl_FragCoord.xy * uRect.zw;
   q.x += uKind.x * q.y;
@@ -115,8 +123,9 @@ void main() {
   if (uKind.y > 0.0) {
     // A lamp post caught by one row of texels would cast the shadow of a wall: things one row wide cast none.
     ivec2 c = ivec2(gl_FragCoord.xy);
-    float top = texelFetch(tCasters, c, 0).r;
-    if (c.y > 0 && c.y < ${BAND - 1}) top = min(top, max(texelFetch(tCasters, c - ivec2(0, 1), 0).r, texelFetch(tCasters, c + ivec2(0, 1), 0).r));
+    float top = castingHeight(c);
+    int bandRow = (c.y + uFirstRow) & ${BAND - 1};
+    if (bandRow > 0 && bandRow < ${BAND - 1}) top = min(top, max(castingHeight(c - ivec2(0, 1)), castingHeight(c + ivec2(0, 1))));
     h = max(h, top);
   }
   vec2 s = vec2(h, 0.0);
@@ -133,12 +142,15 @@ void main() {
 const SWEEP_FRAG = /* glsl */ `
 uniform sampler2D tSrc;
 uniform ivec2 uStep; // texels towards the sun, map width
+uniform int uTaps;
 uniform vec2 uDrop;  // the ray's fall and length over that
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 a = texelFetch(tSrc, p, 0).rg;
-  if (p.x + uStep.x < uStep.y) {
-    vec2 b = texelFetch(tSrc, p + ivec2(uStep.x, 0), 0).rg + vec2(-uDrop.x, uDrop.y);
+  for (int i = 1; i < 4; i++) {
+    int along = i * uStep.x;
+    if (i >= uTaps || p.x + along >= uStep.y) break;
+    vec2 b = texelFetch(tSrc, p + ivec2(along, 0), 0).rg + float(i) * vec2(-uDrop.x, uDrop.y);
     if (b.r > a.r) a = b;
   }
   gl_FragColor = vec4(a, 0.0, 1.0);
@@ -151,6 +163,9 @@ void main() { gl_FragColor = vec4(texelFetch(tSrc, ivec2(gl_FragCoord.xy) - ivec
 
 export class StaticShadows {
   private rt: WebGLArrayRenderTarget;
+  private rows?: ShadowRows;
+  private patch?: (job: ShadowStripJob) => void;
+  private kept: { dispose(): void }[] = [];
   constructor(
     private renderer: WebGLRenderer,
     /** Texels towards the sun, and across. Fewer the first way: along it a shadow is a straight ramp, which filtering gives back whole. */
@@ -171,9 +186,10 @@ export class StaticShadows {
     const tops = new WebGLRenderTarget(n, BAND, { ...opts, format: RedFormat, depthBuffer: true });
     const start = passMaterial(START_FRAG, {
       tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer }, tCasters: { value: tops.texture }, tShadow: { value: rt.texture },
+      tFixed: { value: tops.texture }, uHasFixed: { value: 0 }, uFirstRow: { value: 0 },
       uRect: { value: new Vector4() }, uKind: { value: new Vector3() }, uPart: { value: new Vector2(1, 0) }, uFrom: { value: new Vector4() }, uFromTexel: { value: 0 }, uLayer: { value: -1 },
     });
-    const sweep = passMaterial(SWEEP_FRAG, { tSrc: { value: null }, uStep: { value: new Vector2() }, uDrop: { value: new Vector2() } });
+    const sweep = passMaterial(SWEEP_FRAG, { tSrc: { value: null }, uTaps: { value: 2 }, uStep: { value: new Vector2() }, uDrop: { value: new Vector2() } });
     const store = passMaterial(STORE_FRAG, { tSrc: { value: null }, uAt: { value: new Vector2() } });
     const caster = new ShaderMaterial({
       uniforms: { uRect: { value: new Vector4() }, uLean: { value: 0 } }, vertexShader: CASTER_VERT,
@@ -245,10 +261,102 @@ export class StaticShadows {
     rt.viewport.set(0, 0, n, m);
     scene.children = [];
     for (const t of [...ping, tops]) t.dispose();
-    for (const m of [start, sweep, store, caster]) m.dispose();
+    const crowd = cityCaster(casters);
+    if (!crowd) {
+      for (const material of [start, sweep, store, caster]) material.dispose();
+      return;
+    }
+    const rows = this.rows = new ShadowRows(crowd, casters.filter((o) => o !== crowd), caster, LAYERS, n, m, tan);
+    await rows.index(ctx.breathe);
+    const work = [new WebGLRenderTarget(n, STRIP_HEIGHT, opts), new WebGLRenderTarget(n, STRIP_HEIGHT, opts)];
+    const liveTops = new WebGLRenderTarget(n, STRIP_HEIGHT, { ...opts, format: RedFormat, depthBuffer: true });
+    this.kept.push(...work, liveTops, start, sweep, store, caster);
+    for (const scratch of [...work, liveTops]) {
+      renderer.initRenderTarget(scratch);
+      await ctx.breathe();
+    }
+    start.uniforms.tCasters.value = liveTops.texture;
+    start.uniforms.uHasFixed.value = 1;
+    const cut = (t: WebGLRenderTarget, x: number, right: number) => {
+      t.scissor.set(x, 0, right - x, STRIP_HEIGHT);
+      t.scissorTest = true;
+    };
+    this.patch = (job) => {
+      const { row, layer: k, left, right } = job, l = LAYERS[k], tu = l.su / n, tv = l.sv / m;
+      const base = rects[k], v0 = base.y + (row - 1) * tv, reach = 1 << l.passes;
+      const region = rows.getScene(job);
+      const initialRight = Math.min(n, right + reach - 1);
+      offscreen(renderer, () => {
+        caster.uniforms.uRect.value.set(base.x, v0, 1 / l.su, 1 / (STRIP_HEIGHT * tv));
+        caster.uniforms.uLean.value = l.lean;
+        if (region.newFixed) {
+          renderer.setRenderTarget(region.fixed);
+          renderer.clear(true, true, false);
+          scene.children = rows.fixedScene(k, row);
+          renderer.render(scene, camera);
+        }
+        cut(liveTops, left, initialRight);
+        renderer.setRenderTarget(liveTops);
+        renderer.clear(true, true, false);
+        scene.children = [region.moving];
+        renderer.render(scene, camera);
+        scene.children = [];
+        start.uniforms.tFixed.value = region.fixed.texture;
+        start.uniforms.uFirstRow.value = row - 1;
+        start.uniforms.uRect.value.set(base.x, v0, tu, tv);
+        start.uniforms.uKind.value.set(l.lean, 1, 0);
+        const from = place(l.from);
+        start.uniforms.uPart.value.set(from.part, from.at);
+        start.uniforms.uLayer.value = from.sheet;
+        start.uniforms.uFrom.value.copy(rects[l.from]);
+        start.uniforms.uFromTexel.value = Math.min(texels[l.from].y, texels[l.from].z);
+        cut(work[0], left, initialRight);
+        pass(renderer, start, work[0]);
+        let at = 0;
+        // Four adjacent intervals per pass halves render-target switches on tile-based GPUs.
+        for (let i = 0; i < l.passes; i += 2) {
+          const step = 1 << i;
+          const taps = i + 1 < l.passes ? 4 : 2;
+          sweep.uniforms.tSrc.value = work[at].texture;
+          sweep.uniforms.uTaps.value = taps;
+          sweep.uniforms.uStep.value.set(step, n);
+          sweep.uniforms.uDrop.value.set(step * tu * tan, step * tu);
+          at = 1 - at;
+          // A texel only depends on its up-sun neighbours. The halo shrinks at each level of the prefix maximum.
+          cut(work[at], left, Math.min(n, right + reach - taps * step));
+          pass(renderer, sweep, work[at]);
+        }
+        store.uniforms.tSrc.value = work[at].texture;
+        store.uniforms.uAt.value.set(0, row - 1);
+        rt.viewport.set(left, row, right - left, Math.min(STRIP_ROWS, m - row));
+        pass(renderer, store, rt, k);
+        rt.viewport.set(0, 0, n, m);
+      });
+      rows.finish(job);
+    };
+  }
+
+  buildingChanged(id: number, scale: number) {
+    this.rows?.change(id, scale);
+  }
+
+  update() {
+    if (!this.rows?.pending || !this.patch) return false;
+    // At most two small GPU strips enter the queue in a frame; coalesce all intermediate simulation steps.
+    for (let i = 0; i < 2; i++) {
+      const job = this.rows.take();
+      if (!job) break;
+      this.patch(job);
+    }
+    return this.rows.pending;
   }
 
   dispose() {
+    this.rows?.dispose();
+    for (const resource of this.kept) resource.dispose();
+    this.rows = undefined;
+    this.patch = undefined;
+    this.kept.length = 0;
     this.rt.dispose();
   }
 }

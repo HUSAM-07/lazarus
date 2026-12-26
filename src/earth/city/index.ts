@@ -7,6 +7,7 @@ import { earthUniforms } from "../light";
 import type { EarthCtx, EarthFrame, EarthModule, HeightField, SolidBox, Solids } from "../types";
 import { BuildingDamage, type DamageStage } from "./damage";
 import { Rubble } from "./rubble";
+import { GlassReflections } from "./glass";
 import { createBoats } from "./boats";
 import { BOX_LOD, boxGeometry, roundGeometry } from "./boxes";
 import { Kit, planBuildings, type KitItem, type Part, type Plan } from "./buildings";
@@ -39,6 +40,9 @@ export interface City extends EarthModule {
   readonly damageRevision: number;
   damageStage(id: number): DamageStage;
   roofHeight(id: number): number;
+  groundLevel(id: number): number;
+  rubbleFor(id: number): readonly SolidBox[];
+  onShape?: (id: number, scale: number) => void;
   advanceDamage(dt: number): void;
   resetDamage(): void;
   onPower?: (id: number, on: boolean) => void;
@@ -91,6 +95,11 @@ export function createCity(): City {
   const damage = new BuildingDamage(), rubble = new Rubble();
   object.add(rubble.object);
   damage.onRubble = (id, bounds) => rubble.add(id, bounds);
+  const glass = new GlassReflections();
+  damage.onShape = (id, scale) => {
+    glass.shape(id, scale);
+    city.onShape?.(id, scale);
+  };
   const neighbours: SolidBox[] = [];
   let revision = 0;
   const chunks: Chunk[] = [];
@@ -105,7 +114,7 @@ export function createCity(): City {
 
   const chunkOf = (x: number, z: number) => `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
   const shader = (vertexShader: string, fragmentShader: string, defines: Record<string, string> = {}, more = {}) => {
-    const m = new ShaderMaterial({ uniforms: { ...earthUniforms, uPx, uCut, uNoise, uSigns }, vertexShader, fragmentShader, defines: { CITY_NOISE: "", ...(low ? { LOW: "" } : {}), ...defines }, ...more });
+    const m = new ShaderMaterial({ uniforms: { ...earthUniforms, ...glass.uniforms, uPx, uCut, uNoise, uSigns }, vertexShader, fragmentShader, defines: { CITY_NOISE: "", ...(low ? { LOW: "" } : {}), ...defines }, ...more });
     trash.push(m);
     return m;
   };
@@ -327,6 +336,9 @@ export function createCity(): City {
       crowd.setMatrixAt(i, m4.multiplyMatrices(rot.makeRotationY(p.angle), lean).setPosition(p.x, p.foot + p.y0, p.z));
     }
     crowd.frustumCulled = false;
+    crowd.userData.shadowBuildings = Int32Array.from(tall, p => p.building);
+    crowd.userData.shadowFeet = feet;
+    crowd.userData.shadowRubble = (id: number) => rubble.forBuilding(id);
     trash.push(plain, box, crowd);
     casters = [
       crowd,
@@ -340,6 +352,7 @@ export function createCity(): City {
 
   function update(f: EarthFrame) {
     const cam = f.camera.position;
+    if (!low) glass.update(city, cam);
     uPx.value = f.height / (2 * Math.tan((f.camera.fov * Math.PI) / 360));
     uCut.value.set(low ? 0 : NEAR_WALL * uPx.value, FAR_WALL * uPx.value);
     // Distances shrink at low quality, stretch with a taller screen.
@@ -396,10 +409,12 @@ export function createCity(): City {
       deckAt: (x,z,y) => solids.deckAt(x,z,y),
     },
     damageStage: id => damage.stage(id),
+    rubbleFor: id => rubble.forBuilding(id),
     get damageRevision() { return revision; },
+    groundLevel: id => (plan!.buildings[id].parts[0] as Placed).foot,
     roofHeight(id) {
       const building = plan!.buildings[id];
-      return (building.parts[0] as Placed).foot + damage.height(id, building.height);
+      return city.groundLevel(id) + damage.height(id, building.height);
     },
     strike(box, burst = false) {
       if (box.building === undefined || !plan || damage.stage(box.building) === 3) return false;
@@ -409,7 +424,7 @@ export function createCity(): City {
       return damage.strike(box.building, (b.parts[0] as Placed).foot, b.height, neighbours, n, burst);
     },
     advanceDamage: dt => damage.update(dt),
-    resetDamage() { damage.reset(); rubble.reset(); revision++; },
+    resetDamage() { rubble.reset(); damage.reset(); revision++; },
     dispose() {
       rubble.dispose();
       for (const t of trash) t.dispose();

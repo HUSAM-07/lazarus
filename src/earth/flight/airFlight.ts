@@ -115,6 +115,13 @@ export class AirFlight implements Craft {
   readonly view = { yaw: 0, pitch: 0, cuts: 0 };
   gearDown = false;
   autopilot: "off" | "approach" | "hover" = "off";
+  departing = false;
+
+  /** The two regions share a rigid body. Rebind terrain look-ahead when the local frame changes. */
+  setField(site: Site = PAD) {
+    this.pilot.home = site;
+    this.lookout = new Guard(this.solids, this.ground.height);
+  }
   /** Fly-by-wire on. Off: the mouse is a stick that moves the surfaces and jets, and that's all. T goes round: stick, point and fly, raw. */
   assist = true;
   /** Point and fly: the mouse moves a ring on the sky and she flies there. Off (the default): the mouse is the stick, as in space. */
@@ -384,7 +391,7 @@ export class AirFlight implements Craft {
     if (this.autopilot !== this.flying) {
       this.flying = this.autopilot;
       if (this.autopilot === "off") (this.set = V < NUDGE ? 0 : V), (this.level = null), aim.set(this.course(), clamp(t.flightPath, -20, 20) / DEG);
-      else this.pilot.begin(this.autopilot === "approach" ? this.pickSite() : PAD);
+      else this.pilot.begin(this.autopilot === "approach" ? this.pickSite() : this.pilot.home);
       this.entry = this.entryBrake = this.stopping = false;
       this.lookout.reset();
     }
@@ -392,6 +399,7 @@ export class AirFlight implements Craft {
       clearCommand(c);
       if (this.autopilot === "approach") this.pilot.approach(this.state, c, dt);
       else this.pilot.hold(this.state, c);
+      if (this.departing) c.climb = 24;
       this.fwdInput = this.strafeInput = this.liftInput = 0;
       aim.carry(c.course ?? this.state.heading, V > 20 ? Math.asin(clamp(c.climb / V, -0.6, 0.6)) : -0.12, dt);
       this.set = c.speed;
@@ -657,21 +665,22 @@ export class AirFlight implements Craft {
 
   /** P: land. Hovering low over a clear spot she takes that; from anywhere else, the pad at Idlewild. Returns what to tell the pilot. */
   land(): string {
-    const here = this.pickSite() !== PAD;
+    const here = this.pickSite() !== this.pilot.home;
     this.autopilot = "approach";
-    return here ? "Setting down right here" : "Flying to Idlewild Field";
+    return here ? "Setting down right here" : this.pilot.home === PAD ? "Flying to Idlewild Field" : "Flying to Dubai International";
   }
 
   private pickSite(): Site {
     const p = this.position, t = this.tele;
-    if (t.airspeed > 30 || t.agl > 130 || Math.hypot(p.x - PAD.x, p.z - PAD.z) < 250) return PAD;
+    const home = this.pilot.home;
+    if (t.airspeed > 30 || t.agl > 130 || Math.hypot(p.x - home.x, p.z - home.z) < 250) return home;
     // Under her, or the nearest clear spot within 60 m.
     for (let r = 0; r <= 60; r += 12)
       for (let i = 0; i < (r ? 10 : 1); i++) {
         const a = (i / 10) * 6.283, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
         if (this.flat(x, z)) return { x, z, y: this.hit.y };
       }
-    return PAD;
+    return home;
   }
 
   /** Is there room to stand at (x, z)? Leaves the height of the spot in `hit.y`. */

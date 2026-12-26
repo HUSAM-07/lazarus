@@ -12,6 +12,8 @@ export interface Place {
   /** Metres left to Times Square, −1 where no road leads there. */
   left: number;
   street: string;
+  dubai?: HTMLCanvasElement;
+  destination?: { x: number; z: number; name: string };
   /** x, z pairs from the car to the end. */
   route: number[];
 }
@@ -30,7 +32,7 @@ export class Chart {
 
   /** Fill the square at (x, y), `size` pixels wide, with `metres` of map, the car `down` of the way from its top. */
   draw(g: CanvasRenderingContext2D, x: number, y: number, size: number, metres: number, p: Place, goal: { x: number; z: number }, down = 0.62) {
-    if (!(Math.hypot(p.x - this.cx, p.z - this.cz) < SPAN / 2 - metres)) {
+    if (!p.dubai && !(Math.hypot(p.x - this.cx, p.z - this.cz) < SPAN / 2 - metres)) {
       // Ahead of the car, so that it lasts longer.
       this.cx = Math.round(p.x + p.hx * 200);
       this.cz = Math.round(p.z + p.hz * 200);
@@ -45,7 +47,8 @@ export class Chart {
     g.rotate(-a);
     g.scale(k, k);
     g.translate(-p.x, -p.z);
-    g.drawImage(this.tile, this.cx - SPAN / 2, this.cz - SPAN / 2, SPAN, SPAN);
+    if (p.dubai) g.drawImage(p.dubai, -10000, -10000, 20000, 20000);
+    else g.drawImage(this.tile, this.cx - SPAN / 2, this.cz - SPAN / 2, SPAN, SPAN);
     if (p.route.length > 3) {
       g.lineJoin = g.lineCap = "round";
       for (const [w, c] of [[13, "rgba(6,14,24,.75)"], [7.5, "#8fcbff"]] as const) {

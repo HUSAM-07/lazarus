@@ -1,0 +1,20 @@
+.route-chart {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  background: radial-gradient(ellipse at 55% 40%, #102235, #030813 74%);
+  color: #edf8ff;
+  z-index: 15;
+  font-variant-numeric: tabular-nums;
+}
+.route-chart[hidden] { display: none; }
+.route-chart canvas {
+  width: min(100vw, 134vh);
+  mask-image: linear-gradient(transparent, black 18%, black 83%, transparent);
+}
+.route-chart div { display: flex; align-items: center; justify-content: space-between; width: min(85vw, 106vh); }
+.route-chart span { font: 700 clamp(22px,4vw,60px)/1 var(--display); letter-spacing: -.025em; }
+.route-chart p, .route-chart strong { color: #b3d1e6; font-size: clamp(11px,1.25vw,17px); font-weight: 400; letter-spacing: .06em; }
+.route-chart strong { color: #ffce8f; }

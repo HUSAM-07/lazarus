@@ -5,10 +5,13 @@ import {InstancedBufferAttribute,InstancedBufferGeometry,Matrix4,Vector3} from "
 import {rolldown} from "rolldown";
 
 const bundle = await rolldown({input:"damage",plugins:[{name:"damage",resolveId:id=>id==="damage"?id:null,
-  load:id=>id==="damage"?`export {BuildingDamage} from ${JSON.stringify(resolve("src/earth/city/damage.ts"))};export {Rubble} from ${JSON.stringify(resolve("src/earth/city/rubble.ts"))}`:null}]});
+  load:id=>id==="damage"?`export {BuildingDamage} from ${JSON.stringify(resolve("src/earth/city/damage.ts"))};
+    export {SkylineReflection} from ${JSON.stringify(resolve("src/earth/water/skyline.ts"))};
+    export {GlassReflections} from ${JSON.stringify(resolve("src/earth/city/glass.ts"))};
+    export {Rubble} from ${JSON.stringify(resolve("src/earth/city/rubble.ts"))}`:null}]});
 const code=(await bundle.generate({format:"esm"})).output[0].code;
 await bundle.close();
-const {BuildingDamage,Rubble}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+const {BuildingDamage,Rubble,SkylineReflection,GlassReflections}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
 const attr=values=>new InstancedBufferAttribute(new Float32Array(values),4);
 const damage=new BuildingDamage(), rubble=new Rubble();
 function geometry(facade, y, height) {
@@ -31,6 +34,7 @@ const eq=(a,b)=>assert.ok(Math.abs(a-b)<.0001,`${a} vs ${b}`);
 const settle=(ticks)=>{
   for(let i=0;i<ticks;i++){
     damage.update(1/60);
+    eq(damage.height(9,65)+12,bounds[1].y1);
     for(const [index,g] of [walls,upper].entries())eq(g.getAttribute("aPos").getY(0)+g.getAttribute("aSize").getY(0),bounds[index].y1);
   }
 };
@@ -76,4 +80,53 @@ rubble.add(44,[{...boundary[0],x:2990,z:-1250}]);
 assert.equal(rubble.append(1450,400,5,[],0),0,"empty neighbourhood is clear");
 assert.equal(rubble.append(2990,-1250,24,[],0),9);
 rubble.dispose();
+// The same bearing contains a red foreground roof, then a blue one behind it.
+const skyline=new SkylineReflection();
+const buildings=Array.from({length:2501},(_,id)=>({
+  plan:{x:id===0?100:id===1?200:6000,z:0,hx:4,hz:4},
+  height:100,parts:[{tint:id===0?[1,0,0]:[0,0,1]}],
+}));
+let roof=100,slabs=[];
+const city={plan:{buildings},roofHeight:id=>id===0?roof:80,rubbleFor:id=>id===0?slabs:[],damageStage:()=>0};
+const pixel=(n=0)=>Array.from(skyline.texture.image.data.slice(n*4,n*4+4));
+const advance=x=>skyline.update(city,x,0,0,true);
+advance(0);advance(0);
+assert.deepEqual(pixel(),[255,0,0,180]);
+roof=64;skyline.changed(city,0);
+assert.deepEqual(pixel(),[255,0,0,137],"reflection shortens before touchdown");
+advance(-70);
+roof=2;slabs=[{x:100,z:14,hx:3,hz:3,y1:4}];skyline.changed(city,0);
+assert.deepEqual(pixel(),[0,0,255,95],"neighbour revealed");
+assert.deepEqual(pixel(11),[45,38,30,10],"rubble outside the roof footprint");
+advance(-70);
+assert.deepEqual(pixel(),[0,0,255,72],"change survives an in-progress horizon replacement");
+assert.deepEqual(pixel(7),[45,38,30,6]);
+slabs=[];roof=100;skyline.changed(city,0);
+assert.deepEqual(pixel(),[255,0,0,129]);
+assert.equal(pixel(7)[3],0,"reset removes reflected slabs");
+skyline.update(city,-70,0,0,false);assert.equal(skyline.enabled.value,false);
+skyline.texture.dispose();
+const panes=new GlassReflections(),eye=new Vector3();
+const glassCity={...city,groundLevel:()=>0};
+for(let i=0;i<4;i++){
+  buildings[i].plan.x=(i+1)*50;
+  buildings[i].plan.angle=0;
+  panes.shape(i,.6);
+}
+roof=60;
+panes.update(glassCity,eye);
+assert.equal(panes.uniforms.uFalling.value,3);
+assert.deepEqual(panes.uniforms.uParcel.value.map(v=>v.x),[50,100,150]);
+assert.equal(panes.uniforms.uFacade.value[0].w,60);
+roof=2;slabs=Array.from({length:9},(_,i)=>({x:50+i,z:0,hx:1,hz:1,y1:2.5}));
+panes.update(glassCity,eye);
+assert.equal(panes.uniforms.uFacade.value[0].w,2);
+assert.equal(panes.uniforms.uBlocks.value[8].w,2.5);
+panes.update(glassCity,eye.set(0,0,500));
+assert.equal(panes.uniforms.uFalling.value,0);
+for(let i=0;i<4;i++)panes.shape(i,1);
+panes.update(glassCity,eye.set(0,0,0));
+assert.equal(panes.uniforms.uFalling.value,0);
+console.log("PASS nearby glass silhouettes, slab heights, distance cull and reset");
+console.log("PASS reflected moving roof, revealed neighbour, debris, sliced rebuild and reset");
 console.log("PASS three arcade stages, partial settling and pause, shared bounds/materials, power, nine rendered solid slabs, frequent hits and complete reset");

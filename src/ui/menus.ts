@@ -59,6 +59,8 @@ export class Menus {
       missions: () => this.show("missions"),
       free: () => h.launch("free"),
       rooftop: () => h.launch("rooftop"),
+      intercity: () => h.launch("intercity"),
+      dubai: () => h.launch("dubai"),
       settings: () => this.openSettings("menu"),
     });
     on("missions", { back: () => this.show("menu") });

@@ -41,7 +41,7 @@ function seaGrid() {
   return new BufferGeometry().setAttribute("position", new BufferAttribute(pos, 3)).setIndex(new BufferAttribute(index, 1));
 }
 
-export function createWater(city: City): EarthModule {
+export function createWater(city: City): EarthModule & { buildingChanged(id: number): void } {
   const object = new Group();
   const time = { value: 0 }, ring = { value: new Vector2(1, 1) };
   const wakes = { value: Array.from({ length: 4 }, () => new Vector4(0, 0, -100, 0)) as readonly Vector4[] };
@@ -56,6 +56,7 @@ export function createWater(city: City): EarthModule {
   return {
     name: "water",
     object,
+    buildingChanged: id => skyline.changed(city, id),
     async init(ctx) {
       const high = ctx.quality === "high", renderer: WebGLRenderer = ctx.renderer;
       skylineDetail = high;
@@ -97,7 +98,10 @@ export function createWater(city: City): EarthModule {
     },
     update(f: EarthFrame) {
       time.value = f.time;
-      skyline.update(city, f.focus.x, f.waterline ?? 0, f.focus.z, skylineDetail && f.waterline !== undefined);
+      const eye = f.camera.position;
+      const dry = dryRadius?.(eye.x, eye.z) ?? 0;
+      const coast = eye.y < 240 && dry < 340;
+      skyline.update(city, eye.x, f.waterline ?? 0, eye.z, skylineDetail && (coast || f.waterline !== undefined));
       wakeActive.value = !!f.waterWakes;
       if (f.waterWakes) wakes.value = f.waterWakes;
       // First ring close enough for ripples at your feet, further out the higher you fly.
@@ -106,7 +110,6 @@ export function createWater(city: City): EarthModule {
       // The vertices of both sea passes are ordered inside-out. The outer ring
       // of every skipped triangle is inside a disc of certified dry terrain.
       if (seaMesh && dryRadius) {
-        const dry = dryRadius(f.camera.position.x, f.camera.position.z);
         const rings = dry > ring.value.x ? Math.floor(RINGS * Math.log(dry / ring.value.x) / ring.value.y) : 0;
         const first = rings > 0 ? (1 + 2 * rings) * SPOKES * 3 : 0;
         seaMesh.setDrawRange(first, seaMesh.index!.count - first);

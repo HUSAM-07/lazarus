@@ -1,6 +1,7 @@
 import type { PerspectiveCamera, Vector3 } from "three";
 import type { AirTelemetry } from "../flight/types";
 import { FIELD } from "../layout";
+import { DXB } from "../dubai/sites";
 import { createHints } from "./hints";
 import "./airHud.css";
 
@@ -28,6 +29,7 @@ export interface AirHudExtra {
   heading: number;
   /** Distance to Idlewild Field (m). */
   toField: number;
+  dubai?: boolean;
   /** 0..100. */
   hull: number;
   /** "" or "off" when hand-flown. */
@@ -384,7 +386,8 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     const h = ((x.heading % 360) + 360) % 360, step = HEADING_GAP * u;
     move("hstrip", `translate3d(${(-h * step).toFixed(1)}px,0,0)`);
     // Caret to the field: slides along the tape, waits at its end when the field is off it.
-    const to = wrap180(Math.atan2(FIELD.runway.x0 / 2 + FIELD.runway.x1 / 2 - x.x, -(FIELD.runway.z - x.z)) / RAD - h);
+    const pad = x.dubai ? DXB : FIELD.pad;
+    const to = wrap180(Math.atan2(pad.x - x.x, x.z - pad.z) / RAD - h);
     const reach = 150 / HEADING_GAP, c = clamp(to, -reach, reach);
     move("field", `translate3d(${(c * step).toFixed(1)}px,0,0)`);
     const f = $("field");
@@ -442,7 +445,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
     const auto = x.autopilot && x.autopilot !== "off" ? x.autopilot : "";
     text("mode", auto ? `Autopilot \u00b7 ${auto}` : t.landed ? "Landed" : t.afloat ? "Afloat" : t.assist);
     const far = x.toField < 10000 ? `${(x.toField / 1000).toFixed(1)} km` : `${Math.round(x.toField / 1000)} km`;
-    text("fieldText", `Field ${far}`);
+    text("fieldText", `${x.dubai ? "DXB" : "Field"} ${far}`);
     text("thr", `${Math.round(t.throttle * 100)}`);
     text("hull", `${Math.max(0, Math.round(x.hull))}`);
     flag($("mode"), "air-caution", t.dodge !== 0 || t.assist === "Avoiding");

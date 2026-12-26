@@ -592,3 +592,10 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Staff each side window with a dedicated operator, animate alternating pulses and add both door cameras.
 - [x] Give arcade missiles their own cooldown, exhaust, impact sound and three visible stages on procedural buildings.
 - [x] Match collision surfaces to settling façades and rubble, pool the effects, and check frame pacing during a collapse on the M4.
+
+## Moving shadows and the Dubai flight
+
+- [x] Update New York sun shadows, water reflections and nearby high-detail glass as the skyline changes. Verify overlap, debris and reset against a fresh bake.
+- [x] Load a separate procedural Dubai region with scheduled jets, an airport car, moving traffic and pedestrians, islands, bridges, desert and waterfront landmarks.
+- [x] Connect Idlewild and Dubai International with assisted departures, a skippable great-circle chart and pilot-controlled or automatic approaches.
+- [x] Route the car to five landmarks and back on the same road segments used to draw the district. Keep New York parking and navigation separate.

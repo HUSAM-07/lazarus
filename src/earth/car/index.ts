@@ -2,6 +2,8 @@ import { Vector3, type Object3D, type PerspectiveCamera, type Quaternion, type W
 import { createCarAudio } from "../../audio/car";
 import type { Input } from "../../engine/input";
 import { Ground } from "../ground";
+import { DUBAI_SITES, DXB_CAR } from "../dubai/sites";
+import type { DubaiNavigation } from "../dubai/navigation";
 import { CAR_BAY, FIELD, HANGAR } from "../layout";
 import type { SolidBox, Solids } from "../types";
 import { boxFraction, type ShotPoint } from "./damage";
@@ -92,13 +94,17 @@ export function createCar(deps: CarDeps) {
   const { renderer, ground, solids, street } = deps;
   const screen = new CarScreen(), model = new CarModel(renderer, solids, screen.texture), hud = new CarHud(deps.hudRoot, deps.sharedMap), hit = Ground.hit();
   const camera = new CarCamera(ground, solids, hit);
-  const parking = new CityParking();
+  const nyParking = new CityParking(), gulfParking = new CityParking();
+  let parking = nyParking;
+  const inDubai = () => parking === gulfParking;
+  let navigation: DubaiNavigation | undefined;
+  const grip = (x: number, z: number) => inDubai() ? (x > 3950 ? .62 : 1) : roads.grip(x, z);
   const curbViews: ParkedView[] = [];
   let roads = new Roads(null), chart: Chart | null = null, audio: ReturnType<typeof createCarAudio> | null = null;
   // Its own radius of traffic, asked for by the body; and what a bump does to everybody.
-  const traffic: Traffic | null = street ? { near: (x, z, r, out) => street.near(x, z, r, out), hit: (id, speed) => (tele.struck++, street.hit(id, 6, speed)) } : null;
+  const traffic: Traffic | null = street ? { near: (x, z, r, out) => inDubai() ? 0 : street.near(x, z, r, out), hit: (id, speed) => (tele.struck++, street.hit(id, 6, speed)) } : null;
   model.traffic = street ?? null;
-  const body = new CarBody(ground, solids, { raise: (x, z) => roads.raise(x, z), grip: (x, z) => roads.grip(x, z) }, {
+  const body = new CarBody(ground, solids, { raise: (x, z) => inDubai() ? 0 : roads.raise(x, z), grip }, {
     scenery: deps.scenery,
     parked: (id, power) => street?.damageParked?.(id, power),
     bump: (v) => {
@@ -140,6 +146,11 @@ export function createCar(deps: CarDeps) {
 
   /** Back on the nearest road, in the right-hand lane, where nobody is standing: here, or a car's length further on or back, up to 48 m. */
   function recover() {
+    if (inDubai()) {
+      placeAt(DXB_CAR.x, DXB_CAR.z, DXB_CAR.y + 1, 0, 1);
+      stuck = 0;
+      return;
+    }
     const { x, z } = body.position, y = body.position.y + 1, here = roads.lane(x, z, nose.x, nose.z, body.onDeck);
     let at = here;
     for (let k = 1; here && at && !roomFor(at.x, at.z, ground.at(at.x, at.z, y - 1.5, hit).y, at.dx, at.dz, solids, traffic); k++) {
@@ -212,7 +223,7 @@ export function createCar(deps: CarDeps) {
     to("stop", on && (body.brake > 0.02 || body.controls.handbrake) ? 1 : 0);
     to("reverse", on && body.gear < 0 ? 1 : 0);
     p.dash = dash;
-    p.grass = body.onDeck ? 0 : clampGrass(roads.grip(body.position.x, body.position.z));
+    p.grass = body.onDeck ? 0 : clampGrass(grip(body.position.x, body.position.z));
   }
 
   function telemetry(dt: number) {
@@ -239,7 +250,14 @@ export function createCar(deps: CarDeps) {
     place.z = body.position.z;
     place.hx = nose.x;
     place.hz = nose.z;
-    if ((since += dt) > 0.25) {
+    if (inDubai()) {
+      place.street = place.z < -4300 ? "Dubai International" : place.z > 5700 ? "Dubai Marina" :
+        place.z > 3100 ? "Jumeirah" : place.z < -1500 ? "Zabeel" : "Downtown Dubai";
+      if ((since += dt) > .25 && place.destination && navigation) {
+        since = 0;
+        place.left = navigation.route(place, place.destination, place.route);
+      }
+    } else if ((since += dt) > 0.25) {
       since = 0;
       // Two looks running must agree, or the sign flickers at every corner.
       const sign = roads.street(place.x, place.z, nose.x, nose.z, body.onDeck);
@@ -297,6 +315,37 @@ export function createCar(deps: CarDeps) {
 
   return {
     renderer,
+    // Both fleets retain their own parking poses and damage. Reuse the detailed car and cockpit.
+    navigate(goal: NonNullable<Place["destination"]>) {
+      if (place.destination?.name === goal.name && place.destination.x === goal.x && place.destination.z === goal.z) return;
+      place.destination = goal;
+      hud.setDestination(goal.name);
+      since = 1;
+    },
+    setDubai(map?: HTMLCanvasElement, routes?: DubaiNavigation) {
+      if (inDubai() === !!map) return;
+      remember();
+      if (!gulfParking.cars.length) gulfParking.init(undefined, DXB_CAR);
+      parking = map ? gulfParking : nyParking;
+      const parked = parking.cars[parking.active];
+      model.setPaint(parked.paint);
+      model.traffic = map ? null : street ?? null;
+      const forward = nose.set(0, 0, -1).applyQuaternion(parked.quaternion);
+      body.damage = parked.damage;
+      body.dents.set(parked.dents);
+      placeAt(parked.x, parked.z, parked.y+1, forward.x, forward.z, true);
+      door = doorTo = helm = signal = dash = 0;
+      place.route.length = 0;
+      place.street = heard = "";
+      place.dubai = map;
+      navigation = routes;
+      place.destination = map ? DUBAI_SITES[0] : undefined;
+      place.left = -1;
+      screen.refresh(!!map);
+      hud.setDestination(place.destination?.name ?? "Times Square");
+      pose(0);
+      telemetry(0);
+    },
     get vehicleId() { return parking.active; },
     get fleetCars() { return parking.cars; },
     get suspended() { return parking.cars[parking.active]?.suspended ?? false; },
@@ -455,7 +504,7 @@ export function createCar(deps: CarDeps) {
 
     /** Other drivers brake for the car, or for the one who left it (`foot`: him, or null while driving). */
     warn(foot: Vector3 | null) {
-      if (!street) return;
+      if (!street || inDubai()) return;
       if (this.suspended && !foot) { street.obstacle = null; return; }
       const h = hazard;
       // One hazard at a time: the walker while anything is close to him, else the car, which may be standing in a lane.
@@ -481,13 +530,13 @@ export function createCar(deps: CarDeps) {
     /** Before every frame that is drawn on the Earth, once the camera is placed. `marked`: show the way to it. */
     beforeRender(cam: PerspectiveCamera, dt: number, marked: boolean) {
       if (!ready) return;
-      for (const view of curbViews) view.update(cam);
+      if (!inDubai()) for (const view of curbViews) view.update(cam);
       const near = tmp.copy(cam.position).sub(body.position).length();
       if (body.damage >= 1) {
         hazards = (hazards + dt) % 0.78;
         model.pose.left = model.pose.right = hazards < 0.39 ? 1 : 0;
       }
-      if (street?.bonnetSteam) {
+      if (!inDubai() && street?.bonnetSteam) {
         tmp.set(0.16, 0.72, -1.6).applyQuaternion(body.quaternion).add(body.position);
         street.bonnetSteam(tmp.x, tmp.y, tmp.z, this.suspended ? 0 : body.damage);
       }
@@ -540,6 +589,7 @@ export function createCar(deps: CarDeps) {
       audio?.stop();
       audio = null;
       parking.reset();
+      gulfParking.reset();
       model.setPaint(parking.cars[0].paint);
       toHangar(); remember();
       since = 1;

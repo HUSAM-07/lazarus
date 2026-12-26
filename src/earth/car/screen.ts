@@ -32,12 +32,12 @@ export class CarScreen {
   }
 
   /** The letters are drawn with fonts that may have arrived since. */
-  refresh() {
-    this.plate();
+  refresh(dubai = false) {
+    this.plate(dubai);
     this.texture.needsUpdate = true;
   }
 
-  private plate() {
+  private plate(dubai = false) {
     const g = this.g;
     g.save();
     g.translate(0, TOP);
@@ -50,7 +50,7 @@ export class CarScreen {
     g.textBaseline = "middle";
     g.fillStyle = "#f2efe6";
     g.font = `400 18px ${TEXT}`;
-    g.fillText("NEW YORK", 153, 16.5);
+    g.fillText(dubai ? "DUBAI" : "NEW YORK", 153, 16.5);
     g.fillStyle = "#1c3c66";
     g.font = `400 74px ${FACE}`;
     g.fillText("LZR 010", 153, 84, 270);
@@ -114,7 +114,7 @@ export class CarScreen {
       g.fillText(distance(p.left), 592, 148);
       g.fillStyle = DIM;
       g.font = `400 14px ${TEXT}`;
-      g.fillText("Times Square", 592, 170);
+      g.fillText(p.destination?.name ?? "Times Square", 592, 170, 150);
     }
     const lamp = (on: boolean, x: number, colour: string, draw: () => void) => {
       if (!on) return;
@@ -138,7 +138,7 @@ export class CarScreen {
     lamp(t.handbrake, 592 - 12, "#ff5a3c", () => (g.lineWidth = 2.6, g.beginPath(), g.arc(0, 0, 11, 0, 7), g.moveTo(0, -5.5), g.lineTo(0, 1.5), g.moveTo(0, 4.5), g.lineTo(0, 6), g.stroke()));
     lamp(t.aids > 0.15, 592 - 44, "#ffb347", () => ((g.font = `400 17px ${TEXT}`), g.fillText("ESP", 14, 6)));
     g.restore();
-    if (chart) chart.draw(g, DRIVER, 0, TOP, 460, p, TIMES_SQUARE);
+    if (chart) chart.draw(g, DRIVER, 0, TOP, 460, p, p.destination ?? TIMES_SQUARE);
     this.texture.needsUpdate = true;
   }
 }
