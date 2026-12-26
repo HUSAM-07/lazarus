@@ -7,16 +7,35 @@ import type { Neighbours } from "../dubai/neighbours";
 import { dubaiTimeLabel } from "../dubai/routines";
 import { COURTS, STORES, DUBAI_SITES } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
+import { CITIES, ROUTE_LABEL, WorldMap, type City } from "./worldMap";
 
 const gulfStops = [...DUBAI_SITES, ...COURTS];
 const size = 176;
 const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
 const letters = ["C", "P", "L", "F"];
+/** The other city: far off every local map, so its pin sits on the edge, in the direction it really lies. */
+const DUBAI_BEARING = bearing(CITIES.newYork, CITIES.dubai), NEW_YORK_BEARING = bearing(CITIES.dubai, CITIES.newYork) - Math.PI / 4; // Dubai's map runs along its coast
 type View = "walking" | "driving" | "flight";
 export interface MapResident extends P2 { id: string; name: string; visible: boolean }
 const available = (id: number, view: View) => id === 1 ? view !== "driving" : id === 2 ? view !== "flight" : id === 3 ? view === "flight" : true;
 
+/** Which way to set out for `to` (rad clockwise from north). */
+function bearing(from: City, to: City) {
+  const R = Math.PI / 180, a = from.lat * R, b = to.lat * R, l = (to.lon - from.lon) * R;
+  return Math.atan2(Math.sin(l) * Math.cos(b), Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(l));
+}
+const beyond = (p: P2, way: number) => ({ x: p.x + Math.sin(way) * 1e7, z: p.z - Math.cos(way) * 1e7 });
+
 export class PlayerMap {
+  /** Is she free to leave for the other city (not in a mission)? */
+  mayCross = false;
+  /** Climbing out for it now. */
+  leaving = false;
+  /** The other city is chosen on the map. */
+  get crossing() { return this.abroad; }
+  private abroad = false;
+  private world = new WorldMap();
+  private hint = document.createElement("em");
   private root = document.createElement("aside");
   private canvas = document.createElement("canvas");
   private label = document.createElement("span");
@@ -62,6 +81,7 @@ export class PlayerMap {
   }
 
   private selectable(i: number, view: View) {
+    if (i === destinations.length + this.residents.length + 3) return true;
     if (i === destinations.length + this.residents.length + 2) return !!this.roof;
     if (i === 2 && this.flyingHelicopter) return true;
     if (i === 1 && this.carAboard) return false;
@@ -81,7 +101,8 @@ export class PlayerMap {
     const key = document.createElement("kbd");
     key.textContent = "U";
     key.title = "Next destination";
-    this.root.append(this.canvas, this.label, key);
+    this.world.canvas.hidden = this.hint.hidden = true;
+    this.root.append(this.canvas, this.world.canvas, this.label, this.hint, key);
     host.append(this.root);
   }
 
@@ -91,9 +112,23 @@ export class PlayerMap {
       this.since = 1;
       return;
     }
-    do { this.target = (this.target + 1) % (destinations.length + this.residents.length + 3); }
+    do { this.target = (this.target + 1) % (destinations.length + this.residents.length + 4); }
     while (!this.selectable(this.target, view));
     this.since = 1;
+  }
+
+  /** Too far for a map of the streets: the planet, with the way there on it. */
+  private abroadTo(from: City, to: City, aboard: boolean) {
+    this.world.draw(from, to);
+    this.label.textContent = to.name + " · " + ROUTE_LABEL;
+    this.hint.textContent = !this.mayCross ? "Open in Free flight" : this.leaving ? "On the way" : aboard ? "I · Fly there" : "Board Lazarus, then I";
+  }
+
+  private show(abroad: boolean) {
+    this.abroad = abroad;
+    this.root.classList.toggle("world", abroad);
+    this.canvas.hidden = abroad;
+    this.world.canvas.hidden = this.hint.hidden = !abroad;
   }
 
   hide() { this.root.hidden = true; this.since = 1; }
@@ -128,7 +163,11 @@ export class PlayerMap {
     const helicopterIndex = places.length;
     places.push(this.helicopter ?? p);
     const roofIndex = places.length;
-    if (roof) places.push(roof);
+    places.push(roof ?? p);
+    const abroadIndex = places.length;
+    places.push(beyond(p, DUBAI_BEARING));
+    this.show(this.target === abroadIndex);
+    if (this.abroad) return this.abroadTo(CITIES.newYork, CITIES.dubai, view === "flight" && !flyingHelicopter);
     const goal = places[this.target];
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
     const name = this.target === roofIndex ? "Times Square helipad" : this.target === helicopterIndex ? "Black Hawk" : this.target === 0 && (view === "flight" || !cafeOpen) ? "Times Square" : this.target === cityCarIndex ? this.cityCar!.name : destinations[this.target] ?? residents[this.target - destinations.length].name;
@@ -173,7 +212,7 @@ export class PlayerMap {
       if (!this.selectable(i, view)) continue;
       let dx = x(places[i]) - mid, dy = y(places[i]) - mid;
       const rim = (mid - 9) / Math.max(1, Math.abs(dx), Math.abs(dy));
-      if (rim < 1 && i !== this.target) continue;
+      if (rim < 1 && i !== this.target && i !== abroadIndex) continue;
       dx *= Math.min(1, rim); dy *= Math.min(1, rim);
       const mx = mid + dx, my = mid + dy;
       g.fillStyle = i === this.target ? "#f0bb73" : "#b5cacc";
@@ -191,7 +230,7 @@ export class PlayerMap {
         g.fillStyle="#fff"; g.fillText("H",mx,my+.3); continue;
       }
       g.beginPath(); g.arc(mx, my, 7, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#14242b"; g.fillText(i === helicopterIndex ? "✦" : i === 0 && !cafeOpen ? "T" : i === cityCarIndex ? "P" : letters[i] ?? residents[i - destinations.length].name.charAt(0), mx, my + .3);
+      g.fillStyle = "#14242b"; g.fillText(i === abroadIndex ? CITIES.dubai.mark : i === helicopterIndex ? "✦" : i === 0 && !cafeOpen ? "T" : i === cityCarIndex ? "P" : letters[i] ?? residents[i - destinations.length].name.charAt(0), mx, my + .3);
     }
     this.arrow(g, x(p), y(p), heading);
   }
@@ -228,10 +267,14 @@ export class PlayerMap {
       }
     }
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
+    const abroad = { ...CITIES.newYork, ...beyond(p, NEW_YORK_BEARING) };
+    places.push(abroad);
     this.district = area;
     this.gulfCount = places.length;
     if (this.target >= places.length) this.target = 0;
     const goal = places[this.target];
+    this.show(goal === abroad);
+    if (this.abroad) return this.abroadTo(CITIES.dubai, CITIES.newYork, view === "flight");
     const distance = Math.hypot(goal.x - p.x, goal.z - p.z);
     this.label.textContent = goal.name + " · " + (distance < 1000 ? Math.round(distance) + " m" : (distance / 1000).toFixed(1) + " km");
     const g = this.canvas.getContext("2d")!;
@@ -272,11 +315,11 @@ export class PlayerMap {
       if (site !== goal && (site === COURTS[area] || (overview && COURTS.includes(site)))) continue;
       const dx = x(site) - mid, dy = y(site) - mid;
       const rim = Math.min(1, (mid - 8) / Math.max(1, Math.abs(dx), Math.abs(dy)));
-      if (rim < 1 && site !== goal) continue;
+      if (rim < 1 && site !== goal && site !== abroad) continue;
       const mx = mid + dx * rim, my = mid + dy * rim;
       g.fillStyle = site === goal ? "#ffca79" : "#c1d9de";
       g.beginPath(); g.arc(mx, my, 7, 0, 2*Math.PI); g.fill();
-      g.fillStyle = "#14242b"; g.fillText(site.mark, mx, my + .3);
+      g.fillStyle = "#14242b"; g.fillText(site === abroad ? "NY" : site.mark, mx, my + .3);
     }
     this.arrow(g, x(p), y(p), heading);
     if (this.neighbours) {

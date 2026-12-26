@@ -87,7 +87,7 @@ export class EarthSession {
   /** One pilot shared by the pressurized flight deck, the street and the driver’s seat. */
   readonly pilot: Person;
   active = false;
-  private map: PlayerMap;
+  readonly map: PlayerMap;
   private residents: MapResident[] = [];
   private seated: PersonPose = { mode: "sit", speed: 0, phase: 0, turn: 0, steer: 0, look: { yaw: 0, pitch: 0 } };
   private mapAhead = new Vector3();
@@ -301,7 +301,8 @@ export class EarthSession {
    * Falling toward the globe at `fall` m/s, `alt` metres above it: the air starts to glow. Returns true when it's
    * time to swap worlds (the plasma covers the view by then).
    */
-  approach(alt: number, fall: number): boolean {
+  approach(alt: number, fall: number, dubai = false): boolean {
+    if (dubai && this.ready && this.gulf === "none") this.prepareGulf();
     const near = 1 - smooth(2800, 9500, alt);
     this.tele.heat = near * Math.max(0, Math.min(1, fall / 420));
     this.fx.whiteout = 1 - smooth(2600, 4300, alt);
@@ -309,7 +310,25 @@ export class EarthSession {
     // Arrived before the world did: build flat out behind the plasma.
     this.world.hurry = this.fx.whiteout >= 1;
     this.glowing = true;
-    return alt < 2650 && this.ready;
+    return alt < 2650 && this.ready && (!dubai || this.gulf === "ready");
+  }
+
+  /** Dubai and the globe over it, for coming in from space. */
+  gulf: "none" | "loading" | "ready" | "failed" = "none";
+  private prepareGulf() {
+    this.gulf = "loading";
+    Promise.all([this.world.prepareCrossing(), this.world.prepareDubai()]).then(() => (this.gulf = "ready"), (error) => {
+      console.error("Dubai did not load", error);
+      this.gulf = "failed";
+      this.host.toast("Dubai unavailable", "Going to New York instead");
+    });
+  }
+
+  /** From space down to Dubai: the last leg of the flight between the cities, flown for you as far as the landing computer. */
+  enterDubai() {
+    this.setDubai(true);
+    this.enter(this.connection.arrive());
+    this.reveal = REVEAL;
   }
 
   /** The plasma as seen from space, once the camera is placed (it's marched from the camera: a frame late, it swims). */
@@ -495,12 +514,20 @@ export class EarthSession {
     this.explosions.clear();
   }
 
+  /** The first frames upload textures and geometry: hold the plasma until frames flow again, then part it. */
+  private partPlasma(dt: number) {
+    if (this.reveal <= 0) return;
+    this.reveal -= Math.min(dt, 1 / 40);
+    this.fx.whiteout = this.reveal > 0 ? smooth(0, 0.9, this.reveal) : 0;
+  }
+
   /** One step on the Earth. `live`: the player is flying (not paused, not dead). */
   tick(dt: number, time: number, input: Input, live: boolean, hull: number) {
     const { air, tele, host } = this;
     if (live && this.connection.tick(dt, input)) {
       // Between the cities: only the ship, the air on her and the view.
       host.ship.belly!.gearTarget = 0;
+      this.partPlasma(dt);
       this.map.hide();
       this.openAudio();
       this.audio?.update(tele, dt);
@@ -564,12 +591,7 @@ export class EarthSession {
     this.inCloud += (Math.min(1, d * 1.5) - this.inCloud) * (1 - Math.exp(-3 * dt));
     if (live) host.chase.addShake(dt * (this.inCloud * 0.35 * Math.min(1, tele.airspeed / 150) + tele.stall * 0.9 + tele.heat * 0.55));
 
-    if (this.reveal > 0) {
-      // The first frames upload textures and geometry: hold the plasma until frames flow again, then part it.
-      this.reveal -= Math.min(dt, 1 / 40);
-      this.fx.whiteout = smooth(0, 0.9, this.reveal);
-      if (this.reveal <= 0) this.fx.whiteout = 0;
-    }
+    this.partPlasma(dt);
     const rotorcraft = this.walk.state === "helicopter" ? this.helicopter.flight : null;
     const emitter = rotorcraft ?? air;
     const fire = rotorcraft ? !rotorcraft.grounded && rotorcraft.engineOn : !this.walk.active;

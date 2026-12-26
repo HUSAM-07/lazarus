@@ -607,6 +607,12 @@ Brief and contracts: `docs/station/BRIEF.md`.
 - [x] Stop the Gulf showing through the land when Dubai is seen from high up.
 - [x] Check each step of the flight for jumps, turns and camera cuts (`scripts/test-intercity.mjs`); film it and time its frames (`scripts/intercity-film.mjs`).
 
+## Both cities as places on one Earth (26 December 2026)
+
+- [x] From space: New York and Dubai named on the globe within 75 km; U chooses, otherwise the nearer; down to Dubai by the last leg of the city flight.
+- [x] On Earth: the other city pinned on the map's edge; U to it opens a world map with the route, I flies there.
+- [x] Leaving the air brings you out over the city you were in. Tests: `test-space-cities.mjs`, `test-world-map.mjs`.
+
 ## Complete Dubai, near film quality (survey of 26 December 2026)
 
 In the order in which they would change the picture most:

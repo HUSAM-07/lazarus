@@ -451,7 +451,14 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .player-map { position: absolute; top: clamp(82px, 10.5vh, 110px); right: clamp(12px, 2vw, 32px); width: clamp(114px, 12vw, 176px); margin: 0; pointer-events: none; color: #f3f7f9; background: #0e202add; border: 1px solid #aac9d455; border-radius: 5px; overflow: hidden; }
 .player-map canvas { display: block; width: 100%; height: auto; }
 .player-map span { display: block; padding: 5px 21px 5px 7px; border-top: 1px solid #96bac53d; font: 500 clamp(10px, .88vw, 13px)/1.2 system-ui, sans-serif; text-align: left; }
-#hud:not(.on-earth) .player-map, .player-map[hidden] { display: none; }
+#hud:not(.on-earth) .player-map, .player-map[hidden], .player-map canvas[hidden], .player-map em[hidden] { display: none; }
+.city-mark { position: absolute; left: 0; top: 0; color: #fff; font: 600 15px/1 system-ui, sans-serif; text-shadow: 0 0 3px #06101a, 0 0 9px #06101a; pointer-events: none; text-indent: 14px; white-space: nowrap; }
+.city-mark::before { content: ""; position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #06101acc; }
+.city-mark.on { color: #ffca79; font-size: 20px; text-indent: 22px; }
+.city-mark.on::before { background: #ffca79; }
+.city-mark[hidden], .route-way[hidden], .route p[hidden] { display: none; }
+.player-map.world { width: clamp(210px, 24vw, 340px); }
+.player-map em { display: block; padding: 0 21px 6px 7px; color: #ffca79; font: 600 clamp(11px, .88vw, 13px)/1.2 system-ui, sans-serif; text-align: left; }
 
 .player-map kbd { position: absolute; right: 5px; bottom: 4px; color: #c1d1d5; font: 10px/1.4 system-ui, sans-serif; }
 

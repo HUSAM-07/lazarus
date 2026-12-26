@@ -483,7 +483,7 @@ export function createAirHud(root: HTMLElement, opts: AirHudOptions = {}) {
       clock += dt;
       // Entry sequence. Starts by itself high up; arriving is coming down through the cloud after it.
       height = t.asl;
-      if (!entered && t.asl > 18000 && t.mach > 3) showEntry(t);
+      if (!entered && !x.dubai && t.asl > 18000 && t.mach > 3) showEntry(t);
       if (!arrived && t.asl < arriveBelow) showArrival();
       // Blackout: from 60 % of peak heating (when the plasma is thick enough to stop radio) until it thins; never a flicker.
       if (t.heat > 0.6) holdBlack = 0.8;

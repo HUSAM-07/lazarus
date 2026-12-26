@@ -69,6 +69,17 @@ export class IntercityFlight {
     });
   }
 
+  /** Dubai from space: the last leg alone. The pose to enter the region with, high over the Gulf. */
+  arrive() {
+    this.reset();
+    this.eastbound = this.swapped = true;
+    this.begin();
+    this.leg = "down";
+    this.caption!.show(true, true);
+    this.down!.step(0, this.pose);
+    return { position: this.pose.position.clone(), velocity: this.pose.velocity.clone(), quaternion: this.pose.quaternion.clone() };
+  }
+
   reset() {
     this.generation++;
     this.phase = "idle";
@@ -233,6 +244,7 @@ class Caption {
   private left = document.createElement("span");
   private line = document.createElement("i");
   private hint = document.createElement("p");
+  private way = document.createElement("div");
   private eastbound = true;
   private shown = "";
   private km = -1;
@@ -240,7 +252,7 @@ class Caption {
   constructor(host: HTMLElement) {
     this.root.className = "route";
     this.root.hidden = true;
-    const way = document.createElement("div"), track = document.createElement("div");
+    const { way } = this, track = document.createElement("div");
     way.className = "route-way";
     track.className = "route-line";
     track.append(this.line);
@@ -250,7 +262,8 @@ class Caption {
     host.append(this.root);
   }
 
-  show(eastbound: boolean) {
+  show(eastbound: boolean, fromSpace = false) {
+    this.way.hidden = this.hint.hidden = fromSpace;
     this.eastbound = eastbound;
     this.from.textContent = eastbound ? "New York" : "Dubai";
     this.to.textContent = eastbound ? "Dubai" : "New York";

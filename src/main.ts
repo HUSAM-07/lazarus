@@ -325,6 +325,17 @@ function boot() {
   const onEarth = () => !!earthSide?.active;
   /** Where on the globe you went in: climbing back out returns you there. */
   const UP = new Vector3(0, 1, 0);
+  /** The city picked with U on the way in from space, or null: whichever the ship is nearer. Missions all go to New York. */
+  let picked: "New York" | "Dubai" | null = null;
+  function boundFor(): "New York" | "Dubai" {
+    if (!runner.isFreeFlight || earthSide?.gulf === "failed") return "New York";
+    if (earthSide?.cargo.attached) return earthSide.world.inDubai ? "Dubai" : "New York"; // the car stays in its own city
+    if (picked) return picked;
+    return nearerCity(tmp2.subVectors(craft.position, earth.center));
+  }
+  const nearerCity = (from: Vector3) => (from.dot(earth.gulf) > from.dot(earth.landing) ? "Dubai" : "New York");
+  const cityDir = (city: "New York" | "Dubai") => (city === "Dubai" ? earth.gulf : earth.landing);
+  const headedForEarth = () => runner.isFreeFlight && vehicle === "lazarus" && craft === flight && !eva.active && !aboard.inside && craft.position.distanceTo(earth.center) < earth.radius + 75000;
   const entryDir = earth.landing.clone();
   let localFrame = surfaceFrame(entryDir, UP);
   let holdingOrbitEntry = false;
@@ -355,10 +366,11 @@ function boot() {
     },
     target(out, from) {
       if (!onEarth()) {
-        // The bay you'll arrive over, while this side of the globe shows it; else just the planet: any way in will do.
+        // The city you'll arrive over, while this side of the globe shows it; else just the planet: any way in will do.
         out.copy(earth.center);
-        const d = out.distanceTo(from), facing = d > 0 ? earth.landing.dot(tmp.subVectors(from, out)) / d : 0;
-        if (facing > earth.radius / Math.max(d, 1)) out.addScaledVector(earth.landing, earth.radius);
+        const city = cityDir(boundFor());
+        const d = out.distanceTo(from), facing = d > 0 ? city.dot(tmp.subVectors(from, out)) / d : 0;
+        if (facing > earth.radius / Math.max(d, 1)) out.addScaledVector(city, earth.radius);
         return;
       }
       if (earthSide?.world.inDubai) out.set(DXB.x, DXB.y + 6, DXB.z);
@@ -408,9 +420,13 @@ function boot() {
       craft.velocity.addScaledVector(tmp, -dv);
       fall += dv;
     }
-    if (earthSide?.approach(alt, fall)) {
+    const dubai = boundFor() === "Dubai";
+    if (earthSide?.approach(alt, fall, dubai)) {
       entryDir.copy(tmp);
       localFrame = surfaceFrame(entryDir, craft.velocity);
+      picked = null;
+      if (dubai) return goDown("Dubai");
+      earthSide.setDubai(false);
       if (flight.orbit.active) {
         const toCity = localFrame.clone().invert();
         goDown({ position: new Vector3(ENTRY.x, EARTH.entryAltitude, ENTRY.z), velocity: craft.velocity.clone().applyQuaternion(toCity), quaternion: toCity.multiply(craft.quaternion) });
@@ -425,7 +441,7 @@ function boot() {
       if (fall > 0) craft.velocity.addScaledVector(tmp, fall);
     }
   }
-  function goDown(at?: Parameters<EarthSession["enter"]>[0]) {
+  function goDown(at?: Parameters<EarthSession["enter"]>[0] | "Dubai") {
     holdingOrbitEntry = false;
     flight.orbit.stop();
     setLazMode("flight");
@@ -434,11 +450,18 @@ function boot() {
     weapons.deployT = 0;
     weapons.update(0, false, flight, null);
     setOccluders({ position: craft.position, radius: 0 }, []);
-    earthSide!.enter(at);
+    if (at === "Dubai") earthSide!.enterDubai();
+    else earthSide!.enter(at);
     craft = earthSide!.air;
   }
   function leaveForSpace() {
     spacePayload(earthSide!.cargo.massKg);
+    const city = earthSide!.world.inDubai ? "Dubai" : "New York";
+    if (nearerCity(entryDir) !== city) {
+      // She went in elsewhere, or has crossed to the other city since: come out over the one she is in.
+      entryDir.copy(cityDir(city));
+      localFrame = surfaceFrame(entryDir, UP);
+    }
     const fromAir = runner.isFreeFlight, attitude = localFrame.clone().multiply(craft.quaternion);
     const velocity = fromAir ? craft.velocity.clone().applyQuaternion(localFrame) : entryDir.clone().multiplyScalar(620);
     earthSide!.leave(true);
@@ -724,6 +747,7 @@ function boot() {
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
     localFrame = surfaceFrame(entryDir, UP);
+    picked = null;
     currentId = id;
     setVehicle(def.vehicle ?? "lazarus");
     const spawn = runner.start(def, missionEnv);
@@ -1023,7 +1047,7 @@ function boot() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
-      __saad: { get earthSide() { return earthSide; }, loadEarth, goDown, terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, harborDamage, scars, rockLand, rockPilot, get lazBinding() { return lazBinding; }, get craft() { return craft; } },
+      __saad: { get earthSide() { return earthSide; }, earth, loadEarth, goDown, terrainPatch, lazRcs, lazSim, eva, base, harbor, harborDock, aboard, dockPilot, landPilot, collar, get lazMode() { return lazMode; }, flight, camera, scene, moonShape, renderer, composer, weapons, debris, runner, menus, input, launch, ship, ranger, rangerModel, chase, audio, sky, reflections, adaptive, missiles, explosions, rockTarget, impacts, rockChips, hullChips, hullDamage, harborDamage, scars, rockLand, rockPilot, get lazBinding() { return lazBinding; }, get craft() { return craft; } },
     });
     // Dev-only helpers: ?autostart | ?mission=m2, plus &demo &pos=x,y,z &view=1 &cruise
     const params = new URLSearchParams(location.search);
@@ -1303,6 +1327,14 @@ function boot() {
           } else if (flight.orbit.start(flight.position, flight.velocity, flight.forward(tmp), flight.thrustAuthority)) {
             hud.toast("Orbital insertion burn", "Building tangential speed · use thrust to take over", false);
           } else hud.toast("Orbit insertion unavailable", "Approach to 4.3–52 km above Earth with room to slow down", false);
+        }
+        if (input.justPressed("KeyU") && headedForEarth()) {
+          if (earthSide?.cargo.attached) hud.toast("Car aboard", `Unload it in ${boundFor()} before changing cities`);
+          else {
+            if (earthSide?.gulf === "failed") earthSide.gulf = "none";
+            picked = boundFor() === "Dubai" ? "New York" : "Dubai";
+            hud.toast(picked, "Dive into the atmosphere to go there");
+          }
         }
         if (input.justPressed("KeyB") && flight.orbit.deorbit())
           hud.toast("Retrograde burn", "Lowering periapsis into the atmosphere", false);
@@ -1919,7 +1951,8 @@ function boot() {
     let wp = runner.waypoint(wpWorld, from);
     if (!wp && onEarth() && runner.isFreeFlight) wp = earthSide!.counterWaypoint(wpWorld);
     if (!wp && vehicle === "lazarus" && harborDock.engaged && !harborDock.docked) wp = !!harborDock.waypoint(wpWorld);
-    if (!wp && onEarth() && !earthStatus.landed) {
+    markCities();
+    if (!wp && (onEarth() ? !earthStatus.landed : headedForEarth())) {
       earthStatus.target(wpWorld, from);
       wp = true;
     }
@@ -2030,14 +2063,37 @@ function boot() {
     station: [["W A S D", "Float"], ["Space C", "Up · down"], ["Shift", "Faster"], ["Mouse", "Look"], ["F", "Take · use"], ["V", "1st · 3rd person"]],
     stationHeld: [["Click", "Use it"], ["R", "Look closer"], ["Q E", "Turn it"], ["X", "Other hand"], ["T", "Toss"], ["Right click", "Let go"], ["F", "Put back"]],
     ranger: [["W S A D", "Translate"], ["Space C", "Up · down"], ["Mouse", "Pitch · yaw"], ["Q E", "Roll rate"], ["B", "Brake"], ["T", "SAS"], ["P", "Fine"], ["G", "Gear"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
-    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Turn · sidestep"], ["Q E", "Bank · raw roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["I", "Intercity flight"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
+    air: [["Mouse", "Pitch · bank"], ["W S", "Throttle"], ["Shift", "Afterburner"], ["Space C", "Jets up · down"], ["A D", "Turn · sidestep"], ["Q E", "Bank · raw roll"], ["B", "Brake to hover"], ["Click · X", "Fire nose guns"], ["J", "Show map"], ["U", "Next destination"], ["I", "New York · Dubai"], ["L", "Gear"], ["P", "Autopilot"], ["T", "Assist"], ["V", "1st · 3rd person"], ["Alt", "Look around"]],
     walk: [["W A S D", "Walk"], ["Shift", "Run"], ["Space", "Jump"], ["Mouse", "Look"], ["F", "Talk · use"], ["G", "Drive · board"], ["J", "Show map"], ["U", "Next destination"], ["V", "1st · 3rd person"]],
     swim: [["W A S D", "Swim"], ["Shift", "Faster stroke"], ["Mouse", "Look"], ["V", "1st · 3rd person"]],
-    airLanded: [["Space", "Lift off (hold)"], ["I", "Intercity flight"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
+    airLanded: [["Space", "Lift off (hold)"], ["I", "New York · Dubai"], ["G", "Step outside"], ["W S", "Taxi · brakes"], ["V", "1st · 3rd person"], ["Alt", "Look around"], ["N", "Shot"]],
     none: [],
   };
+  /** Both cities on the globe, by name, while you are on your way to it. */
+  const cityMarks = (["New York", "Dubai"] as const).map((name) => {
+    const el = document.createElement("div");
+    el.className = "city-mark";
+    el.textContent = name;
+    el.hidden = true;
+    hudRoot.append(el);
+    return { name, el, at: { x: 0, y: 0 } as ScreenPoint };
+  });
+  function markCities() {
+    const on = !onEarth() && headedForEarth(), goal = on ? boundFor() : null;
+    for (const { name, el, at } of cityMarks) {
+      const dir = cityDir(name);
+      wpWorld.subVectors(camera.position, earth.center);
+      // On this side of the globe, and not right on its edge.
+      const seen = on && wpWorld.dot(dir) > earth.radius * 1.03 && !!toScreen(wpWorld.copy(earth.center).addScaledVector(dir, earth.radius), at);
+      el.hidden = !seen;
+      if (!seen) continue;
+      el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
+      el.classList.toggle("on", name === goal);
+    }
+  }
   const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };
   function contextState(altitude: number): ContextState {
+    if (earthSide) (earthSide.map.mayCross = runner.isFreeFlight), (earthSide.map.leaving = earthSide.connection.phase === "climb");
     ctxState.suit = eva.onFoot ? eva.telemetry : null;
     ctxState.station = aboard.inside;
     ctxState.prompt = null;
@@ -2050,7 +2106,8 @@ function boot() {
       if (walk.active) ctxState.prompt = walk.prompt;
       else if (earthSide!.connection.phase === "climb") ctxState.prompt = { key: "I", text: "Cancel climb to " + earthSide!.connection.destination };
       else if (earthSide!.connection.phase === "approach") ctxState.prompt = { key: "P", text: "Take control · automatic landing engaged" };
-      else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: earthSide!.tele.afloat ? "Hold to lift off  ·  G  water ladder" : "Hold to lift off  ·  G  step outside" };
+      else if (earthSide!.map.crossing && runner.isFreeFlight) ctxState.prompt = { key: "I", text: "Fly to " + earthSide!.connection.destination };
+      else if (earthStatus.landed || earthSide!.tele.afloat) ctxState.prompt = { key: "Space", text: (earthSide!.tele.afloat ? "Hold to lift off  ·  G  water ladder" : "Hold to lift off  ·  G  step outside") + (runner.isFreeFlight ? "  ·  I  fly to " + earthSide!.connection.destination : "") };
     }
     else if (aboard.inside) {
       ctxState.keys = aboard.floating ? (aboard.holding ? KEYS.stationHeld : KEYS.station) : KEYS.none;
@@ -2078,12 +2135,14 @@ function boot() {
     }
     else {
       ctxState.keys = KEYS.flight;
+      const city = headedForEarth() ? { key: "U", text: `Go to ${boundFor() === "Dubai" ? "New York" : "Dubai"} instead` } : undefined;
       if (flight.orbit.active) {
         ctxState.keys = KEYS.orbit;
         const phase = flight.orbit.phase === "insertion" ? "Insertion burn" : flight.orbit.phase === "deorbit" ? "Retrograde burn" : "Orbital coast";
-        ctxState.prompt = { key: "O", text: `${phase} · periapsis ${(flight.orbit.periapsis(craft.position, craft.velocity)/1000).toFixed(1)} km · release` };
+        ctxState.prompt = { key: "O", text: `${phase} · periapsis ${(flight.orbit.periapsis(craft.position, craft.velocity)/1000).toFixed(1)} km · release`, secondary: city };
       } else if (runner.isFreeFlight && flight.orbit.available(craft.position, craft.velocity, flight.thrustAuthority))
-        ctxState.prompt = { key: "O", text: "Circularize Earth orbit" };
+        ctxState.prompt = city ? { ...city, secondary: { key: "O", text: "Circularize Earth orbit" } } : { key: "O", text: "Circularize Earth orbit" };
+      else if (city) ctxState.prompt = city;
       else if (altitude < 2600 && ship.belly!.gearTarget < 0.5) ctxState.prompt = { key: "L", text: "Gear down · landing mode  ·  P autopilot" };
       else if (harborDock.inEllipsoid && !harborDock.inKeepOut && harbor.powered)
         ctxState.prompt = craft.speed > MAX_CLEARANCE_SPEED ? { key: "S", text: `Slow below ${MAX_CLEARANCE_SPEED} m/s to call Harbor` } : { key: "K", text: "Call Harbor for docking clearance" };

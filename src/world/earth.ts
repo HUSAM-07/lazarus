@@ -44,6 +44,8 @@ const AIR_H = 0.0145;
  * Where New York is, in the planet's own axes: a sheltered bay on a wooded coast, high country right behind it.
  */
 const LANDING = new Vector3(0.9965, 0.0774, 0.0301).normalize();
+/** And Dubai: sand along a warm gulf, 58° round from New York, so both are in sight from between them. */
+const GULF = new Vector3(0.5314, 0.2966, -0.7935).normalize();
 /** Turned so that coast faces a ship arriving from the Moon, with the sun 25° above it: near the light the surface world has. */
 const START = -0.7;
 /** One turn in ~6 hours: the coast under you creeps by at 2.7 m/s, and New York's stays in daylight for a whole session. */
@@ -303,12 +305,13 @@ export function createEarth() {
   let baked = false;
   group.add(speck);
 
-  const landing = new Vector3();
+  const landing = new Vector3(), gulf = new Vector3();
   const m3 = new Matrix3(), turn = new Matrix4();
   const orient = () => {
     globe.updateMatrixWorld();
     m3.setFromMatrix4(globe.matrixWorld);
     landing.copy(LANDING).applyMatrix3(m3);
+    gulf.copy(GULF).applyMatrix3(m3);
     uniforms.uSun.value.copy(WORLD.sunDirection).applyMatrix3(m3.transpose());
   };
   orient();
@@ -327,5 +330,7 @@ export function createEarth() {
     radius: R,
     /** Unit direction from the centre to New York, in world space: turns with the planet. */
     landing,
+    /** The same to Dubai. */
+    gulf,
   };
 }
