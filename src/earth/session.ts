@@ -75,7 +75,7 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
-  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number};
+  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number; metro?:boolean};
   startExcursion?: "airliner" | "launch" | "patrol" | "buggy" | "e11";
   private instruments = document.createElement("div");
   private credit = document.createElement("span");
@@ -464,6 +464,7 @@ export class EarthSession {
     this.startExcursion = undefined;
     this.instruments.hidden = this.credit.hidden = true;
     if (!ascent && this.world.inDubai) {
+      this.world.dubaiDistrict?.metro?.reset();
       this.world.dubaiDistrict?.patrol?.reset();
       this.world.dubaiDistrict?.buggy?.reset();
       this.world.dubaiDistrict?.launch?.reset();
@@ -570,6 +571,7 @@ export class EarthSession {
     if (!dubai) this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
     const district = dubai ? this.world.dubaiDistrict : undefined;
     const wasRiding = !!this.walk.excursion;
+    if(live)district?.metro?.run(dt,this.walk.active?this.walk.position:air.position);
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
       const regulars = this.world.street.people?.regulars;
@@ -595,10 +597,11 @@ export class EarthSession {
         if (highway) district.patrol?.startHighway();
       }
       if (this.walkStart && tele.landed) {
-        const {x,z,lookX,lookZ} = this.walkStart;
+        const {x,z,lookX,lookZ,metro} = this.walkStart;
         this.walkStart = undefined;
         belly.rampTarget = 1;
-        if (lookX !== undefined && lookZ !== undefined) this.walk.startAt(x,z,lookX,lookZ);
+        if(metro&&district?.metro)district.metro.enter(this.walk,0);
+        else if (lookX !== undefined && lookZ !== undefined) this.walk.startAt(x,z,lookX,lookZ);
         else this.walk.startAt(x-7,z+6.5,x-7,z);
       }
       if (this.startInTransport && tele.landed) {
@@ -642,6 +645,7 @@ export class EarthSession {
         this.walk.prompt = {key:"G",text:board};
         if (input.justPressed("KeyG")) this.walk.boardExcursion(available,false);
       }
+      if(this.walk.state==="walking")district.metro?.interact(this.walk,input);
     }
     const rideVehicle = this.walk.excursion;
     district?.motors.update(rideVehicle && live ? host.audioOut() : null,rideVehicle,rideVehicle === district.airliner);
@@ -689,12 +693,14 @@ export class EarthSession {
           this.passerby(actor.position.x, actor.position.z, actor.position.distanceTo(cam.position));
       }
     }
-    this.streetAudio?.update(people?.crowdLevel ?? (dubai ? this.world.neighbours?.crowdLevel ?? 0 : 0), view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
+    const metro=district?.metro;
+    if(metro?.active)this.streetAudio?.update(metro.aboard?.38:.61,metro.aboard?.65-.24*metro.doorPosition:.33,live);
+    else this.streetAudio?.update(people?.crowdLevel ?? (dubai ? this.world.neighbours?.crowdLevel ?? 0 : 0), view === "walking" ? 0 : view === "driving" && this.car.view !== "inside" ? .35 : .96, live);
     if (live && input.justPressed("KeyJ")) {
       save.settings.earthMap = !save.settings.earthMap;
       save.write();
     }
-    if (live && input.justPressed("KeyU")) this.map.next(view);
+    if (live && !district?.metro?.active && input.justPressed("KeyU")) this.map.next(view);
     if (dubai && view === "driving") this.car.navigate(this.map.drivingGoal(air.position));
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
     const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rideVehicle?.position ?? rotorcraft?.position ?? air.position;

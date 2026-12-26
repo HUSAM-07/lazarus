@@ -733,13 +733,17 @@ function boot() {
   }
 
   const gates={...DXB_GATES_SPAWN, name:"DXB  ·  Concourse A", lookX:DXB_A380_GATE.x,lookZ:DXB_A380_GATE.z};
+  const metro={x:DXB.x,z:DXB.z,metro:true,name:"Dubai Metro  ·  Red Line"};
+  function gulfVisit(id:string){
+    return id==="metro"?metro:id==="gates"?gates:GULF_VISITS.find(v=>v.id===id);
+  }
   function launch(id: string) {
     terrainPatch.reset();
     // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
     scars.reset();
     harborDamage.restore();
     const rooftopStart = id === "rooftop";
-    const visit = id === "gates" ? gates : GULF_VISITS.find(v => v.id === id);
+    const visit = gulfVisit(id);
     const intercity = !!visit || ["patrol","buggy","e11"].includes(id) || id === "launch" || id === "airliner" || id === "dubai" || id === "intercity" || id === "burj" || id === "marina";
     const def = missionById(rooftopStart || intercity ? "free" : id);
     if (!def) return;
@@ -808,6 +812,7 @@ function boot() {
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
+    if (id === "metro") return wakeOnPad(metro.name,"G to board · F for the airport · V for first person");
     if (id === "gates") return wakeOnPad(gates.name,"Walk to gate A3 · F to board the A380");
     if (id === "patrol" || id === "e11") return wakeOnPad("Nissan Patrol", "WASD to drive · T for cruise assist · V for driver view");
     if (id === "buggy") return wakeOnPad("Dune buggy","Follow the flags · V for driver view · R to recover");
@@ -832,7 +837,7 @@ function boot() {
   let homeward = 0;
   function wakeOnPad(title: string, code: string, rooftopStart = false) {
     const court = currentId === "burj" ? COURTS[0] : currentId === "marina" ? COURTS[1] : undefined;
-    const visit = currentId === "gates" ? gates : GULF_VISITS.find(v => v.id === currentId);
+    const visit = gulfVisit(currentId);
     const ride = currentId === "patrol" || currentId === "buggy" || currentId === "e11" || currentId === "launch" || currentId === "airliner" ? currentId : undefined;
     const turn = (homeward = ++wakes), dubai = currentId === "dubai" || !!court || !!visit || !!ride;
     mode = "paused";

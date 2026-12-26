@@ -1,8 +1,8 @@
-import {clamp01,filter,gain,noise,thump} from "../../audio/synth";
+import {clamp01,filter,gain,noise,perc,thump} from "../../audio/synth";
 import type {Excursion} from "./excursion";
 
 type AudioBus={ctx:AudioContext;out:AudioNode};
-type Motion={power:number;speed:number;agl:number};
+type Motion={power:number;speed:number;agl:number;vehicle:Excursion};
 type Voice={update(t:number,motion:Motion):void;stop():void};
 
 function voice({ctx,out}:AudioBus,jet:boolean,road?:string):Voice {
@@ -27,7 +27,35 @@ function voice({ctx,out}:AudioBus,jet:boolean,road?:string):Voice {
   };
 
   let update:Voice["update"];
-  if(road){
+  if(road==="metro"){
+    const rail=wash("pink",64,560),air=wash("white",560,1680,.32);
+    const inverter=oscillator("sine",115,0,-.26),motor=oscillator("triangle",48,0,.18);
+    const slider=wash("pink",400,2450,-.52);
+    let moving=false,warning=false;
+    update=(t,{speed,vehicle})=>{
+      if("warning" in vehicle&&"doorPosition" in vehicle){
+        const f=Number(vehicle.doorPosition);
+        target(slider.volume,.24*f*(1-f),t,.066);
+        if(!warning&&vehicle.warning){
+          for(const delay of [0,.24,.48]){
+            const beep=ctx.createOscillator(),level=gain(ctx,0);
+            beep.frequency.value=905;
+            beep.connect(level).connect(master);
+            perc(level.gain,t+delay,.032,.008,.088);
+            beep.start(t+delay);beep.stop(t+delay+.12);
+          }
+        }
+        warning=!!vehicle.warning;
+      }
+      const v=clamp01(speed/22.2);
+      target(rail.hi,390+v*980,t);target(rail.volume,.042+v*.28,t);
+      target(air.volume,.018+v*v*.06,t);
+      target(inverter.frequency,180+v*556,t,.055);target(inverter.volume,.009*v**.4,t);
+      target(motor.frequency,44+v*88,t);target(motor.volume,.005+.024*v,t);
+      if(moving&&speed<.06)thump(ctx,master,t,83,44,.19,.036);
+      moving=speed>=.06;
+    };
+  }else if(road){
     const buggy=road==="buggy",drive=oscillator("triangle",58,0,0),pulse=oscillator("sine",114,0,-.15);
     const tyre=wash("pink",100,1300),intake=wash("brown",68,380);
     update=(t,{power,speed,agl})=>{
@@ -140,7 +168,7 @@ export class Motors {
     // Launch thrust changes before the wake catches up. Infer it from the speed response.
     const desired="kind" in vehicle?(explicit??0):jet?(explicit??clamp01(speed/190)):clamp01((speed+(speed-Math.abs(this.lastSpeed))/dt*3.65)/29.5);
     this.throttle+=(desired-this.throttle)*(1-Math.exp(-dt*(jet?2.1:3.9)));
-    this.current?.update(t,{power:this.throttle,speed,agl:vehicle.agl});
+    this.current?.update(t,{power:this.throttle,speed,agl:vehicle.agl,vehicle});
     this.lastSpeed=signed;this.sampleAt=t;
   }
 

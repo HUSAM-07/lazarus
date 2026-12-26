@@ -37,6 +37,63 @@ try{
       requestAnimationFrame(function sample(now){frames++;
         if(now-t<1150)requestAnimationFrame(sample);else resolve(Math.round(frames*1000/(now-t)));});})`);
     console.log(id,Date.now()-start,"ms incl. settle/sample",fps,"fps",await p.ev('document.querySelector(".player-map")?.innerText'));
+    if(id==="metro"){
+      const inCar="!"+flight+".hidden";
+      const button=async(code,vk)=>{
+        for(const type of ["keyDown","keyUp"]){
+          await p.send("Input.dispatchKeyEvent",{type,code,key:code.startsWith("Digit")?code.at(-1):" ",windowsVirtualKeyCode:vk});
+          await sleep(135);
+        }
+      };
+      const stop=async code=>{
+        await p.until(flight+'.innerText.includes("'+code+'  ")&&'+flight+'.innerText.includes("Alight")',6);
+        console.log(await telemetry());
+      };
+      await shot("metro-platform");
+      await key("G");await p.until(inCar,7);await stop("R13");
+      await sleep(625);await shot("metro-car");
+      await button("Space",32);await sleep(3050);
+      assert.match(await telemetry(),/[1-9]\d* km\/h/);
+      console.log("Rolling",await telemetry());
+      await key("G");assert.ok(await p.ev(inCar),"moving train allowed exit");
+      await key("V");await sleep(355);await shot("metro-outside");
+      if(process.env.METRO_RUN){
+        await p.until(flight+'.innerText.match(/(?:5|6|7)\\d km\\/h/)!==null',25);
+        await shot("metro-viaduct");
+      }
+      await key("V");await sleep(380);await shot("metro-cab");
+      await key("V");await sleep(340);await shot("metro-seats");
+      const rolling=await p.ev(`new Promise(resolve=>{const t=performance.now(),frames=[];let prev=t;
+        requestAnimationFrame(function sample(now){
+          frames.push(now-prev);prev=now;
+          if(now-t<2400)return requestAnimationFrame(sample);
+          frames.sort((a,b)=>a-b);
+          resolve({fps:Math.round(1000*frames.length/(now-t)),p95:frames[Math.floor(frames.length*.95)]});
+        });})`);
+      console.log("Passenger view in motion",rolling);
+      if(process.env.METRO_RUN){
+        await p.until(flight+'.innerText.includes("R14  ")&&'+flight+'.innerText.includes("Alight")',85);
+        await stop("R14");await sleep(4400);await shot("metro-transfer");
+      }else await key("U");
+      await key("T");await stop("R15");
+      await button("Digit3",51);await key("T");await stop("R25");
+      await sleep(1100);await shot("metro-downtown");
+      await key("G");await p.until(flight+".hidden",6);await sleep(450);
+      await shot("metro-alight");await key("F");await sleep(670);
+      await shot("metro-mall");assert.match(await p.ev("document.body.innerText"),/Metro · R25/);
+      await key("F");await sleep(470);
+      await key("U");await sleep(280);
+      assert.match(await p.ev('document.querySelector(".player-map").textContent'),/Airport Terminal 3/);
+      await key("U");await key("G");await p.until(inCar,6);
+      await button("Digit4",52);await key("T");await stop("R37");
+      await key("G");await p.until(flight+".hidden",6);
+      await key("F");await sleep(560);await shot("metro-marina");
+      assert.match(await p.ev("document.body.innerText"),/Metro · R37/);
+      await key("F");await sleep(420);await key("G");await p.until(inCar,6);
+      await button("Digit1",49);await key("T");await stop("R13");
+      await key("G");await key("F");await sleep(580);
+      assert.match(await p.ev("document.body.innerText"),/Metro · R13/);
+    }
     if(road){
       const buggy=id==="buggy";
       assert.match(await telemetry(),buggy?/Dune buggy/:/Nissan Patrol/);

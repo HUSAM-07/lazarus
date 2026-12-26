@@ -1,3 +1,4 @@
+import {railClearance} from "./metroLine";
 import {highwayClearance} from "./corridors";
 import {Color,DoubleSide,DynamicDrawUsage,Group,InstancedMesh,Object3D,PlaneGeometry,ShaderMaterial,Vector3,type BufferGeometry} from "three";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
@@ -176,7 +177,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
         const count=r.express?6:4;
         for(let k=0;k<count;k++)for(const side of [-1,1]){
           const u=(k+.5)/count,w=(r.wide+2.1)*side,x=r.ax+dx*u+nx*w,z=r.az+dz*u+nz*w;
-          if(highwayClearance(x,z,1))continue;
+          if(highwayClearance(x,z,1)||railClearance(x,z,1))continue;
           if(Math.abs(x-COURTS[1].x)<16 && Math.abs(z-COURTS[1].z-24)<3)continue;
           const d=(p.x-x)**2+(p.z-z)**2+p.y*p.y,seed=noise(Math.floor(x),Math.floor(z));
           if(k%3===0&&d<280**2)add(lights,x,6.14,z,Math.atan2(nz*side,-nx*side),1);

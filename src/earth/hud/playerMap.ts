@@ -5,6 +5,7 @@ import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
 import type { Neighbours } from "../dubai/neighbours";
 import { dubaiTimeLabel } from "../dubai/routines";
+import {routePanel} from "../dubai/metroMap";
 import {BUGGY_BAY,DESERT_CAMP,DESERT_TRAIL} from "../dubai/desertPlan";
 import {DXB_A380_GATE,DXB_GATE_PLAN,DXB_GATE_HALL as H} from "../dubai/gatePlan";
 import { COURTS, STORES, DUBAI_SITES, GULF_VISITS } from "../dubai/sites";
@@ -286,6 +287,12 @@ export class PlayerMap {
   }
 
   private drawDubai(view: View, p: P2, heading: number, altitude: number, car: Car, ship: P2) {
+    const metro=this.coast?.metro;
+    if(metro?.active){
+      this.atGates=false;this.show(false);
+      this.label.textContent=routePanel(this.canvas.getContext("2d")!,size,metro);
+      return;
+    }
     const indoor=view==="walking"&&p.x>=H.x0&&p.x<=H.x1&&p.z>=H.north&&p.z<=H.south;
     if(indoor){
       if(!this.atGates)this.gateIndex=2;
@@ -344,6 +351,7 @@ export class PlayerMap {
         if(Math.hypot(p.x-r.position.x,p.z-r.position.z)<5&&this.lastParked!==r.name){this.target=places.length-1;this.lastParked=r.name;}
       }
       places.push({name:"Gate A3 • A380",mark:"A",...DXB_A380_GATE});
+      if(metro)places.push(metro.closestEntrance(p));
     }else{this.lastParked="";}
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
     const abroad = { ...CITIES.newYork, ...beyond(p, NEW_YORK_BEARING) };
@@ -380,6 +388,12 @@ export class PlayerMap {
         g.save();g.translate(mid-p.x*k,mid-p.z*k);g.scale(k,k);
         this.coast.survey.draw(g,p.x,p.z,span*.6);
         this.coast.paintHighways(g,p.x,p.z,span*.6);
+        g.restore();
+      }
+      if(metro){
+        const cx=overview?0:p.x,cz=overview?900:p.z;
+        g.save();g.translate(mid-cx*k,mid-cz*k);g.scale(k,k);
+        metro.paint(g,cx,cz,span);
         g.restore();
       }
     }

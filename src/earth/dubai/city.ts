@@ -1,5 +1,6 @@
 import {Group, Mesh, type Material,type Vector3} from "three";
 import type {EarthCtx,SolidBox,Solids} from "../types";
+import {railClearance} from "./metroLine";
 import {highwayClearance} from "./corridors";
 import {lakeEdge} from "./lakes";
 import {connector,handcrafted,type Survey} from "./atlas";
@@ -125,7 +126,8 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
       for(let ix=0;ix<splits;ix++)for(let iz=0;iz<rows;iz++){
         const n=ix*2+iz+1,r=(k:number)=>noise(i*4+ix,j*3+iz,k),x=cx+((ix+.5)/splits-.5)*wLand+(r(16)-.5)*5,z=cz+((iz+.5)/rows-.5)*dLand+(r(18)-.5)*5;
         if(survey&&!handcrafted(x,z))continue;
-        if(highwayClearance(x,z,Math.hypot(wLand/splits, dLand/rows)*.5)||!urban(x,z)||protectedSite(x,z,38)||canalEdge(x,z)<115||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
+        const setback=Math.hypot(wLand/splits,dLand/rows)*.5;
+        if(highwayClearance(x,z,setback)||railClearance(x,z,setback)||!urban(x,z)||protectedSite(x,z,38)||canalEdge(x,z)<115||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
         const ground=tile(x,z),g=ground.walls,sw=wLand/splits*.5,sd=dLand/rows*.5;
         if(r(2)<.14){
           if(!paved)g.surface(x,z,sw*.95,sd*.95,6.12,8,.62,r(11));
