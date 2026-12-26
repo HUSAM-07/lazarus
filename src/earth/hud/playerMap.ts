@@ -4,6 +4,7 @@ import { save } from "../../game/save";
 import type { Car } from "../car";
 import { FIELD, type P2 } from "../layout";
 import type { Neighbours } from "../dubai/neighbours";
+import { dubaiTimeLabel } from "../dubai/routines";
 import { COURTS, STORES, DUBAI_SITES } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 
@@ -49,6 +50,8 @@ export class PlayerMap {
 
   setDubai(map?: HTMLCanvasElement, neighbours?: Neighbours) {
     this.neighbours = neighbours;
+    this.root.setAttribute("aria-label", map ? "Dubai navigation" : "Earth navigation");
+    this.canvas.removeAttribute("aria-label");
     this.district = this.carry = -1;
     this.gulfCount = gulfStops.length;
     this.gulf = map;
@@ -199,11 +202,18 @@ export class PlayerMap {
     if (area >= 0 && this.neighbours) {
       const start = places.length;
       places.push(STORES[area*2], STORES[area*2+1]);
-      for (const a of this.neighbours.actors) if (!a.vendor && (a.i>>1) === area)
-        places.push({name:a.name + " · " + (a.wait>0 ? a.route[a.stop][4] : "Walking"), mark:a.name[0], x:a.x, z:a.z});
       const delivery = this.neighbours.delivery(area);
+      let deliveryPin = start;
+      for (const a of this.neighbours.actors) {
+        if ((a.i>>1) !== area) continue;
+        if (!a.vendor && a.i === delivery) deliveryPin = places.length;
+        const shop=STORES[a.i];
+        const x=a.visible ? a.x : shop.x;
+        const z=a.visible ? a.z : shop.z+(a.vendor?-4.5:5);
+        places.push({name:a.name + " · " + a.activity, mark:a.name[0], x, z});
+      }
       if (area !== this.district || delivery !== this.carry && delivery >= 0)
-        this.target = delivery >= 0 ? start+2+delivery%2 : start;
+        this.target = deliveryPin;
       this.carry = delivery;
     }
     // Keep pin order stable as the player crosses between parked vehicles.
@@ -269,6 +279,16 @@ export class PlayerMap {
       g.fillStyle = "#14242b"; g.fillText(site.mark, mx, my + .3);
     }
     this.arrow(g, x(p), y(p), heading);
+    if (this.neighbours) {
+      const localTime = dubaiTimeLabel(this.neighbours.minuteOfDay) + " Dubai";
+      this.canvas.setAttribute("aria-label", localTime);
+      g.font = "600 10px system-ui";
+      const width = Math.ceil(g.measureText(localTime).width) + 10;
+      g.fillStyle = "#132329";
+      g.fillRect(size-width-4,4,width,15);
+      g.fillStyle = "#fff";
+      g.fillText(localTime,size-width/2-4,11);
+    }
   }
 
   private arrow(g: CanvasRenderingContext2D, px: number, py: number, heading: number) {

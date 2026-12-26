@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import {resolve} from "node:path";
+import {rolldown} from "rolldown";
+
+const modules = ["arcade", "neighbours", "routines", "sites", "voiceCues"];
+const app = await rolldown({input:"routines",plugins:[{
+  name:"routines",resolveId:id=>id==="routines"?id:null,
+  load:id=>id==="routines"?modules.map(name=>
+    `export * from ${JSON.stringify(resolve("src/earth/dubai/"+name+".ts"))};`).join("\n"):null,
+}]});
+const code = (await app.generate({format:"esm"})).output[0].code;
+await app.close();
+const {arcades, Neighbours, locals, voiceCues, COURTS, STORES, DUBAI_DAY_SECONDS, DUBAI_DAY_MINUTES,
+  dubaiTimeLabel, routineAt} = await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+
+const noInput = {justPressed: () => false};
+const offscreen = {state: "driving"};
+const dialogue = {
+  actor: undefined,
+  line: "",
+  cargo: "",
+  local(_name, line, actor, _choices, cargo) {
+    this.actor = actor;
+    this.line = line;
+    this.cargo = cargo;
+  },
+  close() { this.actor = undefined; },
+};
+
+function tick(neighbours, dt = .05, walk = offscreen, pressed, step = () => {}) {
+  if (walk.prompt) walk.prompt = undefined;
+  const input = pressed ? {justPressed: key => key === pressed} : noInput;
+  neighbours.tick(dt, walk, input, dialogue, undefined, step);
+}
+
+function face(actor, offset = 1.2) {
+  return {
+    state: "walking",
+    position: {x: actor.x, y: actor.y, z: actor.z + offset},
+    astro: {swimming: false, camHeading: {x: 0, z: -Math.sign(offset)}},
+  };
+}
+
+// Use the same collision fixtures the player walks around, without a renderer.
+const context = {fillRect(){}, strokeRect(){}, fillText(){}, translate(){}, rotate(){}};
+globalThis.document = {createElement: () => ({getContext: () => context})};
+const solids = [];
+arcades({add(){}}, {add: box => solids.push(box)}, true);
+const fixtures = solids.filter(box => box.y1 > 6.3 && box.y0 < 7.9);
+
+const day = new Neighbours();
+assert.equal(dubaiTimeLabel(day.minuteOfDay), "09:00");
+const activities = day.actors.map(() => new Set());
+const distance = day.actors.map(() => 0);
+const away = day.actors.map(() => 0);
+const otherShop = new Set();
+const dt = .05;
+const steps = Math.round(DUBAI_DAY_SECONDS / dt);
+for (let frame = 0; frame < steps; frame++) {
+  const previous = day.actors.map(({x,z}) => ({x,z}));
+  tick(day);
+  for (const a of day.actors) {
+    const moved = Math.hypot(a.x - previous[a.id].x, a.z - previous[a.id].z);
+    assert.ok(moved < .14, a.name + " shifts between activities on foot");
+    distance[a.id] += moved;
+    activities[a.id].add(a.activity);
+    const c = COURTS[a.i >> 1];
+    assert.ok(Math.abs(a.x - c.x) < 23 && a.z > c.z - 12 && a.z < c.z + 12, a.name + " stays in the pedestrian court");
+    if (!a.visible) {
+      assert.ok(a.z < c.z-11 && a.activity.startsWith("Away until "), a.name + " rests offstage");
+      away[a.id] += dt;
+    }
+    const obstruction = fixtures.find(box => Math.abs(a.x - box.x) < box.hx + .2 && Math.abs(a.z - box.z) < box.hz + .2);
+    assert.ok(!obstruction, a.name + " crosses a fixture at " + [a.x,a.z]);
+    const shop = STORES.findIndex(s => Math.abs(a.x-s.x)<6.8 && a.z<s.z && a.z>s.z-10);
+    if (shop >= 0 && shop !== a.i) otherShop.add(a.name);
+  }
+}
+assert.ok(Math.abs(day.minuteOfDay-9*60)<.0001);
+assert.deepEqual([...otherShop].sort(), ["Leila", "Omar", "Ravi"]);
+for (const [id, total] of distance.entries()) {
+  assert.ok(total > 30, day.actors[id].name + " travels between different tasks");
+  const schedule = new Set(Array.from({length:DUBAI_DAY_MINUTES}, (_, minute) => routineAt(id, minute)));
+  for (const {visits} of schedule) {
+    for (const visit of visits) assert.ok(activities[id].has(visit.activity), day.actors[id].name + " reaches " + visit.activity);
+  }
+  assert.ok(away[id] >= 10 && day.actors[id].visible, day.actors[id].name + " leaves overnight and walks back in the morning");
+}
+assert.ok(activities[7].has("Running the promenade") && activities[7].has("Cooling down"));
+
+// The established straight-in route can still reach each owner at the till.
+const deliveries = new Neighbours();
+for (let i = 0; i < STORES.length; i++) {
+  const vendor = deliveries.actors[i * 2];
+  const walk = face(vendor, 2.16);
+  tick(deliveries, dt, walk, "KeyF");
+  assert.equal(dialogue.actor, vendor);
+  tick(deliveries, dt, walk, "Digit2");
+  assert.equal(deliveries.delivery(i >> 1), i);
+  assert.ok(dialogue.cargo.includes(STORES[i].item));
+  tick(deliveries, dt, walk, "KeyF");
+  const visitor = deliveries.actors[i * 2 + 1];
+  const doorstep = face(visitor);
+  tick(deliveries, dt, doorstep, "KeyF");
+  assert.equal(dialogue.actor, visitor);
+  tick(deliveries, dt, doorstep, "Digit2");
+  assert.equal(dialogue.cargo, "");
+  assert.equal(deliveries.delivery(i >> 1), -1);
+  tick(deliveries, dt, doorstep, "KeyF");
+}
+
+// Omar waits in the court overnight when the player collects his coffee.
+const late = new Neighbours(20*60);
+const lateVendor = late.actors[0];
+const lateVisitor = late.actors[1];
+const closing = face(lateVendor, 2.16);
+tick(late, dt, closing, "KeyF");
+tick(late, dt, closing, "Digit2");
+tick(late, dt, closing, "KeyF");
+for (let frame = 0; frame < 1500 && late.minuteOfDay >= 20*60; frame++) {
+  tick(late);
+  assert.ok(lateVisitor.visible, "A pending delivery keeps the visitor in the court");
+}
+assert.ok(late.minuteOfDay < 6*60);
+assert.equal(lateVisitor.activity, "Waiting for the delivery");
+const meet = face(lateVisitor);
+tick(late, dt, meet, "KeyF");
+assert.equal(late.speaker, lateVisitor);
+tick(late, dt, meet, "Digit2");
+tick(late, dt, meet, "KeyF");
+assert.equal(late.delivery(0), -1);
+for (let frame = 0; frame < 1100 && lateVisitor.visible; frame++) tick(late);
+assert.ok(!lateVisitor.visible, "The visitor goes home after delivery");
+
+// Keep a conversation open across a scheduled departure, then reach Omar
+// inside Ravi's bookshop. Its front wall separates the two prompt areas.
+const resumed = new Neighbours(11.5*60 - .5);
+const omar = resumed.actors[1];
+const chat = face(omar);
+tick(resumed, dt, chat, "KeyF");
+assert.equal(resumed.speaker, omar);
+const savedPosition = [omar.x, omar.z];
+for (let frame = 0; frame < 40; frame++) tick(resumed, dt, chat);
+assert.deepEqual([omar.x, omar.z], savedPosition);
+tick(resumed, dt, chat, "KeyF");
+for (let frame = 0; frame < 600 && !omar.activity.startsWith("Looking through"); frame++) tick(resumed);
+assert.equal(omar.activity, "Looking through architecture books");
+assert.ok(omar.x > COURTS[0].x && omar.z < COURTS[0].z);
+tick(resumed, dt, face(omar), "KeyF");
+assert.equal(dialogue.actor, omar);
+resumed.reset();
+assert.deepEqual([omar.x, omar.z], savedPosition);
+assert.equal(resumed.speaker, undefined);
+assert.equal(resumed.minuteOfDay, 11.5*60 - .5);
+console.log("PASS eight Dubai routines over a full day, fixture clearance, uninterrupted dialogue, overnight return and deliveries");
+
+// Exercise every menu branch against the packed recording offsets.
+let count = 0;
+for (const [i, story] of locals.entries()) {
+  const street = new Neighbours(), owner = street.actors[i*2], guest = street.actors[i*2+1];
+  let clip;
+  const audio = {
+    localVoice(id, start, duration) { clip = [id, start, duration]; },
+    prepareLocal(){}, doorbell(){}, coffee(){},
+  };
+  function choose(actor, key, slot, text) {
+    clip = null;
+    const player = face(actor, actor.vendor ? 2.16 : 1.2);
+    street.tick(.01, player, {justPressed:k=>k===key}, dialogue, audio, ()=>{});
+    assert.equal(dialogue.actor, actor);
+    assert.equal(dialogue.line, text);
+    assert.deepEqual(clip, [actor.id, ...voiceCues[actor.id][slot]]);
+    count++;
+  }
+  choose(guest, "KeyF", 0, story.intro);
+  choose(guest, "Digit1", 1, story.detail);
+  choose(guest, "Digit2", 2, story.hint);
+  street.close();
+  choose(owner, "KeyF", 0, story.hello);
+  choose(owner, "Digit1", 1, story.answer);
+  street.close();
+  choose(owner, "KeyF", 4, "Welcome back. What can I get you?");
+  choose(owner, "Digit2", 2, story.receive);
+  tick(street, .01, face(guest));
+  assert.equal(street.speaker, undefined, "Walking away ends the exchange");
+  choose(guest, "KeyF", 5, "Good to see you again.");
+  choose(guest, "Digit2", 3, story.finish);
+  choose(guest, "Digit2", 4, story.again);
+  street.close();
+  choose(owner, "KeyF", 3, story.thanks);
+}
+assert.equal(count, voiceCues.flat().length);
+console.log("PASS", count, "Dubai caption and audio cue pairs");

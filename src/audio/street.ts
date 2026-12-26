@@ -28,6 +28,10 @@ export class StreetAudio {
   private speaker: GainNode;
   private voicePan: StereoPannerNode;
   private cue = 0;
+  private mouth?: () => void;
+  // Only the current and previous resident need decoded PCM. Keep long
+  // speech takes out of the shared ambience cache when leaving the area.
+  private locals = new Map<number, Promise<AudioBuffer>>();
   private live = true;
   private loading = false;
   private retryAt = 0;
@@ -64,7 +68,54 @@ export class StreetAudio {
     return duration;
   }
 
-  hush() { this.cue++; this.voice?.stop(); }
+  hush() {
+    this.cue++;
+    this.mouth = undefined;
+    this.voice?.stop();
+    this.voice = null;
+  }
+
+  private localBuffer(id: number) {
+    const cache = this.locals;
+    let pending = cache.get(id);
+    if (!pending) {
+      pending = fetch(import.meta.env.BASE_URL + "earth/voices/dubai-" + id + ".m4a")
+        .then(response => {
+          if (!response.ok) throw new Error("Resident voice unavailable");
+          return response.arrayBuffer();
+        }).then(bytes => this.ctx.decodeAudioData(bytes));
+      pending.catch(() => { if (cache.get(id) === pending) cache.delete(id); });
+      if (cache.size >= 2) cache.delete(cache.keys().next().value!);
+      cache.set(id, pending);
+    }
+    return pending;
+  }
+
+  prepareLocal(id: number) { void this.localBuffer(id); }
+
+  localVoice(id: number, start: number, length: number,
+             animate: (id: number, pcm: Float32Array, rate: number, seconds: number) => void) {
+    this.hush();
+    const cue = this.cue;
+    void this.localBuffer(id).then(buffer => {
+      if (!this.active || !this.live || cue !== this.cue) return;
+      const source = this.voice = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.speaker);
+      const at = this.ctx.currentTime;
+      source.start(at, start, length);
+      // Starting a source can detach previously acquired channel views.
+      const pcm = buffer.getChannelData(0);
+      this.mouth = () => animate(id, pcm, buffer.sampleRate, start + this.ctx.currentTime - at);
+      source.onended = () => {
+        source.disconnect();
+        if (source === this.voice) {
+          this.voice = null;
+          this.mouth = undefined;
+        }
+      };
+    }).catch(() => { /* Captions remain usable if audio is unavailable. */ });
+  }
 
   private play(name: string, start = 0, duration?: number) {
     this.hush();
@@ -87,10 +138,11 @@ export class StreetAudio {
   }
 
   update(density: number, enclosure: number, live: boolean) {
-    if (this.live && !live) { this.cue++; this.voice?.stop(); }
+    if (this.live && !live) this.hush();
+    if (live) this.mouth?.();
     this.live = live;
     const now = this.ctx.currentTime, volume = live ? Math.min(1, density) * (1 - 0.9 * enclosure) * .48 : 0;
-    this.crowd.gain.setTargetAtTime(volume, now, live ? .33 : .045);
+    this.crowd.gain.setTargetAtTime(this.mouth ? volume * .34 : volume, now, live ? .18 : .045);
     this.cutoff.frequency.setTargetAtTime(8500 - 7850 * enclosure, now, .2);
     if (volume < .002 || this.source || this.loading || now < this.retryAt) return;
     this.loading = true;
@@ -162,7 +214,8 @@ export class StreetAudio {
 
   stop() {
     this.active = false;
-    this.voice?.stop();
+    this.hush();
+    this.locals.clear();
     this.speaker.disconnect(); this.voicePan.disconnect();
     this.source?.stop(); this.source?.disconnect();
     this.cutoff.disconnect(); this.crowd.disconnect();

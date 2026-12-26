@@ -4,6 +4,7 @@ import {body,peopleMaterial,PERSON,STRIDE} from "../street/body";
 import {Crowd,Shape,type V3} from "../street/mesh";
 import type {EarthCtx,EarthFrame,SolidBox} from "../types";
 import type {Neighbours} from "./neighbours";
+import {DUBAI_PERSON,residentExpressions} from "./face";
 import {COURTS} from "./sites";
 import type {Road} from "./city";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
@@ -83,7 +84,8 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   };
   const closePalm=instance(palm(false),low?34:72,"Date palms, individual fronds"),farPalm=instance(palm(true),low?660:1150,"Date palm avenues");
   const lights=instance(lamp(),low?64:145,"Twin boulevard streetlights"),cars=instance(sedan(),low?135:225,"Dubai moving taxis and saloons");
-  const locals=new Crowd(body(low?1:0).geometry(),peopleMaterial(low),neighbours.actors.length,PERSON,"Dubai regulars");
+  const expressions=residentExpressions();
+  const locals=new Crowd(body(low?1:0,false,false,true).geometry(),peopleMaterial(low,true),neighbours.actors.length,DUBAI_PERSON,"Dubai regulars");
   group.add(locals.mesh);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
   const dark=new ShaderMaterial({uniforms:{...earthUniforms},transparent:true,depthWrite:false,vertexShader:`
@@ -164,23 +166,31 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
     locals.open();
     for(const a of neighbours.actors){
+      if(!a.visible)continue;
       if((a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2>120**2)continue;
       const o=locals.next(),d=locals.data;
       d[o]=a.x;d[o+1]=a.y;d[o+2]=a.z;d[o+3]=a.yaw;
       d[o+4]=a.phase;d[o+5]=a.walk;d[o+6]=a.seed;d[o+7]=neighbours.pose(a);
+      const dx=p.x-a.x,dz=p.z-a.z,horizontal=Math.hypot(dx,dz),speaking=neighbours.speaker===a;
+      const turn=a.yaw-Math.atan2(-dz,dx),yaw=Math.atan2(Math.sin(turn),Math.cos(turn));
+      const pitch=Math.atan2(p.y-a.y-a.eyeHeight,Math.max(horizontal,.55));
+      const nearby=horizontal<4&&Math.abs(p.y-a.y-a.eyeHeight)<1.4&&Math.abs(yaw)<1.17?(1-horizontal/4)*(1-a.walk):0;
+      expressions(d,o+8,a.id,f.time,f.dt,Math.max(-.62,Math.min(.62,yaw)),Math.max(-.32,Math.min(.29,pitch)),speaking,nearby,a.warmth);
       contact(a.x+.10,a.z+.08,a.yaw,.87,.57);
     }
     locals.flush();
-    // One shared batch for passing families on the outer paving, clear of the doors.
+    // Pass on the outside of the two resident lanes and behind the stopping
+    // places in the shade. The outer edge still clears the palm planters.
+    const radius=3.55;
     for (const site of COURTS) {
       if ((p.x-site.x)**2+(p.z-site.z)**2+p.y*p.y > 100**2) continue;
       for(let j=0;j<(low?6:10);j++){
-        const seed=noise(j,77),half=37+Math.PI*3.1;
+        const seed=noise(j,77),half=37+Math.PI*radius;
         const distance=f.time*(j%2===0?1.16:1.27);
         const t=(distance+(j+seed*.5)*2*half/(low?6:10))%(2*half);
-        const s=t%half,dir=t<half?1:-1,turn=Math.max(0,s-37)/3.1;
-        const x=site.x+dir*(Math.min(s,37)-18.5+3.1*Math.sin(turn));
-        const z=site.z+7.1-dir*3.1*Math.cos(turn);
+        const s=t%half,dir=t<half?1:-1,turn=Math.max(0,s-37)/radius;
+        const x=site.x+dir*(Math.min(s,37)-18.5+radius*Math.sin(turn));
+        const z=site.z+7.2-dir*radius*Math.cos(turn);
         const yaw=(dir===1?0:Math.PI)-turn;
         const o=pedestrians.next(),d=pedestrians.data;
         if(o<0)break;

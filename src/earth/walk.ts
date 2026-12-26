@@ -641,7 +641,7 @@ export class EarthWalk {
     if (limit<1) eye.set(a.x+dx*limit,R+y+dy*limit,a.z+dz*limit);
   };
 
-  cameraPose(cam: PerspectiveCamera, speaker?: {x:number; y:number; z:number}) {
+  cameraPose(cam: PerspectiveCamera, speaker?: {x:number; y:number; z:number; eyeHeight:number}) {
     const a = this.astro;
     if (!a.firstPerson && (this.state === "ladderDown" || this.state === "ladderUp")) {
       this.ship.localToWorld(cam.position.set(11.4, 2.3, -11.3));
@@ -668,7 +668,7 @@ export class EarthWalk {
         this.clipCamera(cam.position);
         cam.position.y -= R;
         cam.up.set(0,1,0);
-        cam.lookAt(speaker.x+z*.28,speaker.y+1.31,speaker.z-x*.28);
+        cam.lookAt(speaker.x+z*.115,speaker.y+speaker.eyeHeight-.16,speaker.z-x*.115);
         return;
       }
     }

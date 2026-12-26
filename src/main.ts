@@ -1788,8 +1788,19 @@ function boot() {
       e.car.cameraPose(camera, sim);
       wasOnFoot = true; // stepping out eases, it doesn't cut
     } else if (e.walk.onFoot && mode !== "menu") {
-      e.walk.cameraPose(evaCam, e.world.inDubai ? e.world.neighbours?.speaker : undefined);
-      followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, 50); // a car's door or a shop window is nearer than a metre
+      const speaker = e.world.inDubai ? e.world.neighbours?.speaker : undefined;
+      e.walk.cameraPose(evaCam, speaker);
+      // Match the over-shoulder framing to the actual distance after wall clipping.
+      let lens = 50;
+      if (e.world.inDubai && wasOnFoot && !e.walk.astro.firstPerson) {
+        if (speaker && Math.hypot(speaker.x-e.walk.position.x, speaker.z-e.walk.position.z) > .55) {
+          const distance = Math.hypot(speaker.x-evaCam.position.x, speaker.z-evaCam.position.z);
+          lens = Math.min(50, Math.max(15, 2 * Math.atan(.46 / distance) * 180 / Math.PI));
+        }
+        if (Math.abs(camera.fov - lens) > .04)
+          lens += (camera.fov - lens) * Math.exp(-6 * dt);
+      }
+      followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, lens);
     } else if (mode === "flying" || mode === "paused") {
       if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, air);

@@ -2,6 +2,9 @@ import { faceAtlas, FACE_GLSL } from "../../person/faceAtlas";
 import { ShaderMaterial } from "three";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
+import { dubaiPortraits } from "../dubai/face";
+import { residentBun, residentHair, residentSkull } from "../dubai/faceMesh";
+import { DUBAI_FRAGMENT_GLSL, DUBAI_VERTEX_GLSL } from "../dubai/faceShader";
 import { AIR_FRAGMENT, AIR_VERTEX, PAINT_GLSL, Shape, type V3 } from "./mesh";
 
 /** Which bones move a vertex, and which clothes can hide it. */
@@ -50,7 +53,7 @@ const FACE: readonly (readonly number[])[] = [
 ];
 
 /** Faces +x, right is +z, feet at 0, 1.76 m tall. Colour slots travel as whole numbers. */
-export function body(level: 0 | 1 | 2, transport = false, operator = false): Shape {
+export function body(level: 0 | 1 | 2, transport = false, operator = false, dubaiResident = false): Shape {
   const s = new Shape(), pick = (n: number) => (level === 0 ? n : level === 1 ? Math.max(4, Math.round(n * 0.5)) : 4);
   // Shape stores √colour in 8 bits: this comes out as the slot itself.
   const as = (b: Bone, c: Slot) => s.as(b, [(c / 255) ** 2, 0, 0]);
@@ -91,7 +94,7 @@ export function body(level: 0 | 1 | 2, transport = false, operator = false): Sha
     as(d < 0 ? Bone.ArmL : Bone.ArmR, Slot.Skin);
     loft(thin([[0.7, 0.03, d * 0.223, 0.022, 0.012], [0.745, 0.026, d * 0.223, 0.036, 0.017], [0.81, 0.016, d * 0.223, 0.038, 0.019], [0.88, 0.01, d * 0.222, 0.026, 0.023]], [0, 2, 3]), pick(6), false, true);
   }
-  if (level < 2) {
+  if (level < 2 && !dubaiResident) {
     // A folded call sheet or manifest tucked against the right palm while reading.
     as(Bone.ArmR, Slot.Paper);
     s.quad([.03, .61, .133], [.03, .80, .133], [.03, .80, .273], [.03, .61, .273]);
@@ -118,25 +121,32 @@ export function body(level: 0 | 1 | 2, transport = false, operator = false): Sha
   }
   // Neck, jaw, cheeks, brow, crown.
   as(Bone.Head, Slot.Skin);
-  if (level < 2) loft([[1.42, -0.015, 0, 0.052, 0.054], [1.52, -0.008, 0, 0.05, 0.05]], pick(8));
-  if (level > 0) loft(level === 1 ? [HEAD[0], HEAD[3], HEAD[7], HEAD[11]] : [HEAD[0], HEAD[5], HEAD[11]], pick(14), true, true);
+  if (dubaiResident) residentSkull(s, level > 0);
   else {
-    // The front of each ring is pushed in or out: sockets either side of the bridge, cheekbones, lips, chin.
-    const n = 24;
-    s.skin(HEAD.map(([y, cx, , rx, rz], j) => Array.from({ length: n }, (_, i): V3 => {
-      const a = (i / n) * Math.PI * 2, off = Math.min(i, n - i), out = off < 5 ? FACE[j][off] : 0;
-      return [cx + Math.cos(a) * rx + out, y, -Math.sin(a) * rz];
-    })));
-    loft([[1.735, -0.01, 0, 0.066, 0.053], [1.75, -0.01, 0, 0.04, 0.03]], n, true);
+    if (level < 2) loft([[1.42, -0.015, 0, 0.052, 0.054], [1.52, -0.008, 0, 0.05, 0.05]], pick(8));
+    if (level > 0) loft(level === 1 ? [HEAD[0], HEAD[3], HEAD[7], HEAD[11]] : [HEAD[0], HEAD[5], HEAD[11]], pick(14), true, true);
+    else {
+      // The front of each ring is pushed in or out: sockets either side of the bridge, cheekbones, lips, chin.
+      const n = 24;
+      s.skin(HEAD.map(([y, cx, , rx, rz], j) => Array.from({ length: n }, (_, i): V3 => {
+        const a = (i / n) * Math.PI * 2, off = Math.min(i, n - i), out = off < 5 ? FACE[j][off] : 0;
+        return [cx + Math.cos(a) * rx + out, y, -Math.sin(a) * rz];
+      })));
+      loft([[1.735, -0.01, 0, 0.066, 0.053], [1.75, -0.01, 0, 0.04, 0.03]], n, true);
 
-    // Nose and ears.
-    const t = s.v([0.1, 1.646, 0], [0.95, 0.3, 0]), e = s.v([0.124, 1.6, 0], [1, 0, 0]), l = s.v([0.093, 1.594, -0.018], [0.45, -0.1, -0.88]), r = s.v([0.093, 1.594, 0.018], [0.45, -0.1, 0.88]), u = s.v([0.095, 1.589, 0], [0.4, -0.9, 0]);
-    s.idx.push(t, l, e, t, e, r, l, u, e, u, r, e);
-    for (const d of [-1, 1]) loft([[1.59, -0.005, d * 0.075, 0.012, 0.008], [1.62, -0.012, d * 0.081, 0.02, 0.009], [1.65, -0.012, d * 0.08, 0.016, 0.008]], 5, true, true);
+      // Nose and ears.
+      const t = s.v([0.1, 1.646, 0], [0.95, 0.3, 0]), e = s.v([0.124, 1.6, 0], [1, 0, 0]), l = s.v([0.093, 1.594, -0.018], [0.45, -0.1, -0.88]), r = s.v([0.093, 1.594, 0.018], [0.45, -0.1, 0.88]), u = s.v([0.095, 1.589, 0], [0.4, -0.9, 0]);
+      s.idx.push(t, l, e, t, e, r, l, u, e, u, r, e);
+      for (const d of [-1, 1]) loft([[1.59, -0.005, d * 0.075, 0.012, 0.008], [1.62, -0.012, d * 0.081, 0.02, 0.009], [1.65, -0.012, d * 0.08, 0.016, 0.008]], 5, true, true);
+    }
   }
   as(Bone.Hair, Slot.Hair);
-  loft(thin([[1.545, -0.036, 0, 0.066, 0.066], [1.6, -0.03, 0, 0.081, 0.08], [1.65, -0.02, 0, 0.093, 0.086], [1.69, -0.006, 0, 0.108, 0.087], [1.72, -0.004, 0, 0.107, 0.083], [1.75, -0.008, 0, 0.088, 0.07], [1.772, -0.014, 0, 0.055, 0.045]], level === 1 ? [0, 2, 3, 6] : [0, 3, 6]), pick(16), true);
-  if (level < 2) {
+  if (dubaiResident) {
+    residentHair(s, level > 0);
+    as(Bone.Long, Slot.Hair);
+    residentBun(s, level > 0);
+  } else loft(thin([[1.545, -0.036, 0, 0.066, 0.066], [1.6, -0.03, 0, 0.081, 0.08], [1.65, -0.02, 0, 0.093, 0.086], [1.69, -0.006, 0, 0.108, 0.087], [1.72, -0.004, 0, 0.107, 0.083], [1.75, -0.008, 0, 0.088, 0.07], [1.772, -0.014, 0, 0.055, 0.045]], level === 1 ? [0, 2, 3, 6] : [0, 3, 6]), pick(16), true);
+  if (level < 2 && !dubaiResident) {
     as(Bone.Long, Slot.Hair);
     loft(thin([[1.33, -0.1, 0, 0.022, 0.07], [1.4, -0.096, 0, 0.034, 0.09], [1.48, -0.076, 0, 0.048, 0.096], [1.56, -0.045, 0, 0.066, 0.093], [1.66, -0.022, 0, 0.09, 0.09]], [0, 2, 4]), pick(14));
     as(Bone.Hat, Slot.Hat);
@@ -163,14 +173,21 @@ export const PERSON = { aPos: 4, aSet: 4 };
 /** Legs reach this far apart: metres walked per full cycle (two steps) at full stride, for somebody 1.76 m tall. */
 export const STRIDE = 1.42;
 
-export function peopleMaterial(low: boolean): ShaderMaterial {
-  return new ShaderMaterial({ uniforms: { ...earthUniforms, ...faceAtlas() }, vertexShader: VERTEX, fragmentShader: FRAGMENT, defines: low ? { LOW: "" } : {} });
+export function peopleMaterial(low: boolean, dubaiResident = false): ShaderMaterial {
+  const defines: Record<string, string> = {};
+  if (low) defines.LOW = "";
+  if (dubaiResident) defines.DUBAI_RESIDENT = "";
+  return new ShaderMaterial({
+    uniforms: { ...earthUniforms, ...(dubaiResident ? dubaiPortraits() : faceAtlas()) },
+    vertexShader: VERTEX, fragmentShader: FRAGMENT, defines,
+  });
 }
 
 const VERTEX = /* glsl */ `
 ${CITY_VERTEX}
 ${AIR_VERTEX}
 ${PAINT_GLSL}
+${DUBAI_VERTEX_GLSL}
 attribute vec4 aPos;
 attribute vec4 aSet;
 varying vec3 vWp;
@@ -211,6 +228,13 @@ void main() {
   woman = seatId == 0. || seatId == 2. || seatId == 4. ? 1. : 0.;
   tall = (woman > .5 ? .94 : 1.) * (.95 + .10 * hash(seed, 4.));
 #endif
+#ifdef DUBAI_RESIDENT
+  int residentId = int(aExpression.x);
+  woman = residentId == 0 || residentId == 3 || residentId == 5 || residentId == 6 ? 1.0 : 0.0;
+  tall = uDubaiSkin[residentId].w;
+  vExpression = vec4(aExpression.yzw, aLook.w);
+  vGaze = clamp(aLook.x * 2.6, -1.0, 1.0);
+#endif
   float longCoat = coat < 0.34 ? 1.0 : coat < 0.68 ? 0.42 : 0.0, bag = hash(seed, 5.0);
   // The florist keeps a tote; the courier carries a delivery pack. Len wears a flat cap.
   if (role > 0.0) {
@@ -222,6 +246,11 @@ void main() {
   if (slot == 7.0) gone = (role != 4.0 && role != 5.0) || hands != 1.0;
   if (slot == 8.0) gone = !carrying || role != 5.0;
   if (slot >= 9.0) gone = !carrying || role != 4.0;
+#ifdef DUBAI_RESIDENT
+  cap = false;
+  longCoat = residentId == 0 || residentId == 6 ? .59 : residentId == 5 ? .46 : 0.0;
+  gone = bone == 10.0 && residentId != 0 && residentId != 5 || bone == 7.0 && longCoat == 0.0;
+#endif
   // Build: shoulders, hips, belly.
   float wide = 0.92 + 0.26 * stout * stout;
   if (bone < 0.5 || bone == 7.0) {
@@ -235,9 +264,12 @@ void main() {
   else if (bone < 4.5) p.z += sign(p.z) * (wide * mix(1.0, 0.93, woman) - 1.0) * 0.18;
   if (bone == 7.0) { p.y = 0.96 - (0.96 - p.y) * (longCoat < 0.9 ? 0.5 : 1.0); p.xz *= mix(vec2(1.0), vec2(1.17, 1.08), smoothstep(0.96, 0.75, position.y)); }
   // Everybody's hair falls its own way.
+#ifdef DUBAI_RESIDENT
+  if (bone == 5.0 || bone == 6.0 || bone == 10.0) poseResidentHead(p, bone, residentId);
+#else
   if (bone == 6.0 && cap) p = vec3((p.x + 0.01) * 0.9 - 0.01, min(p.y, 1.72), p.z * 0.9); // under a hat
   else if (bone == 6.0) p.xyz += vec3(p.x + 0.01, max(p.y - 1.66, 0.0) * 1.6, p.z) * (hash(seed, 9.0) - 0.25) * 0.14;
-
+#endif
   float A = 0.43 * go, phL = ph, phR = ph + 3.14159;
   float hipL = A * sin(phL) + 0.04 * go, hipR = A * sin(phR) + 0.04 * go;
   float drop = 0.84 * (1.0 - cos(A * abs(sin(ph)) * 0.94));
@@ -274,6 +306,9 @@ void main() {
         bend = bone == 3.0 ? 1.0 : 1.2 - .5 * reach;
       } else if (hands == 5.0 && bone == 4.0) {
         float beat = max(0.0, sin(eTime * 1.6 + seed * 9.0)) * (.5 + .5 * sin(eTime * .61));
+#ifdef DUBAI_RESIDENT
+        beat *= .48 + .52 * aExpression.y;
+#endif
         swing = .08 + .23 * beat;
         bend = .48 + .61 * beat;
       }
@@ -288,12 +323,21 @@ void main() {
     }
     if (bone >= 5.0 && bone != 8.0 && bone != 9.0) {
       // Looking about; down at the telephone.
-      float a = 0.35 * sin(eTime * 0.37 + seed * 50.0) * sin(eTime * 0.23 + seed * 90.0) - twist, c = cos(a), s = sin(a);
+      float a = 0.35 * sin(eTime * 0.37 + seed * 50.0) * sin(eTime * 0.23 + seed * 90.0) - twist;
+#ifdef DUBAI_RESIDENT
+      a = a * (.75 - .70 * aLook.z) + aLook.x;
+#endif
+      float c = cos(a), s = sin(a);
       p.xz = vec2(p.x * c - p.z * s, p.x * s + p.z * c);
       n.xz = vec2(n.x * c - n.z * s, n.x * s + n.z * c);
+#ifdef DUBAI_RESIDENT
+      float down = hands == 1.0 ? -.27 : hands == 4.0 ? -.13 : 0.0;
+      turn(p, n, vec2(-.02, 1.50), aLook.y + down * (1.0 - aLook.z));
+#else
       if (hands == 4.0) turn(p, n, vec2(-0.02, 1.5), -.17);
       if (hands == 5.0) turn(p, n, vec2(-0.02, 1.5), .05 * sin(eTime * 2.2 + seed * 40.0));
       if (hands > 0.5 && hands < 1.5) turn(p, n, vec2(-0.02, 1.5), -0.38);
+#endif
     }
     if (bone == 9.0) turn(p, n, vec2(0.0, 1.4), 0.1 * go * sin(phL));
     if (p.y > 0.95) {
@@ -408,6 +452,13 @@ void main() {
   vCol+=vec3(.018,.065,.083)*signal*max(0.,n.x+.2);
 #endif
 #endif
+#ifdef DUBAI_RESIDENT
+  if (slot <= .0) vCol = dubaiClothing(residentId) * (bone == 7.0 ? .77 : 1.0);
+  if (slot == 2.0) vCol = uDubaiSkin[residentId].rgb;
+  if (slot == 4.0) vCol = uDubaiHair[residentId].rgb;
+  slot = max(slot, 0.0);
+  vFaceId = float(residentId);
+#endif
   vHow = vec2(slot, seed);
   air(vWp);
   gl_Position = cityClip(vWp);
@@ -418,6 +469,7 @@ const FRAGMENT = /* glsl */ `
 ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
 ${FACE_GLSL}
+${DUBAI_FRAGMENT_GLSL}
 varying vec3 vWp;
 varying vec3 vN;
 varying vec3 vP;
@@ -457,13 +509,28 @@ void main() {
       a *= 1.0 + near * 0.5 * fold;
       n = normalize(n + near * fold * 0.35 * vec3(0.3, 1.0, 0.3));
     }
+#ifdef DUBAI_RESIDENT
+    if (near > .0) a = mix(a, residentTailoring(a, p, int(vFaceId), w), near);
+#else
     if (vHow.x >= 0.0 && p.x > 0.0 && abs(p.z) < 0.17) {
       float open = fract(seed * 7.13) < 0.55 ? smoothstep(1.12, 1.47, p.y) * 0.055 : 0.0;
       if (abs(p.z) < open) a = fract(seed * 3.7) < 0.5 ? vec3(0.5, 0.5, 0.48) : vec3(0.1, 0.03, 0.03) + 0.2 * h32(vec2(seed * 90.0));
       a *= 1.0 - 0.6 * near * line(p.z, open, 0.004, w);
     }
+#endif
     sheen = 0.06;
   } else if (slot < 1.5) a *= 1.0 + near * 0.5 * (vnoise(vec2(p.y * 16.0, atan(p.z, p.x) * 2.0 + seed * 40.0)) - 0.5);
+#ifdef DUBAI_RESIDENT
+  else if (slot < 2.5 && p.y > 1.45) {
+    float portraitDetail = 1.0 - smoothstep(.009, .022, w);
+    a = dubaiFace(p, a, int(vFaceId), portraitDetail);
+    a *= 1.0 - .15 * (1.0 - smoothstep(1.50, 1.56, p.y));
+    sheen = .10;
+  } else if (slot > 3.5 && slot < 4.5) {
+    a = dubaiHair(p, a, int(vFaceId), near, w);
+    sheen = .30;
+  }
+#else
   else if (slot < 2.5 && p.y > 1.45) {
     // A face, painted: sockets, eyes, brows, lips; blood nearer the surface at nose and cheeks.
     if (p.x > 0.03) {
@@ -501,6 +568,7 @@ void main() {
     n = normalize(n + near * (strand - 0.75) * 0.5 * vec3(-sin(t), 0.3, cos(t)));
     sheen = 0.45;
   }
+#endif
   if (slot > 2.5 && slot < 3.5 && p.y < 0.026) a = mix(a, fract(seed * 9.7) < 0.5 ? vec3(0.5) : vec3(0.03), 0.8 * near); // soles
   // Less sky low down between bodies, cars and walls; none under the arms.
   float ao = mix(0.62, 1.0, smoothstep(0.0, 1.2, p.y)) * (slot < 1.5 ? 1.0 - 0.25 * smoothstep(0.13, 0.19, abs(p.z)) * step(0.9, p.y) * smoothstep(1.36, 1.1, p.y) : 1.0);

@@ -3,8 +3,11 @@ import type { EarthWalk } from "../walk";
 import type { StreetDialogue } from "../square/dialogue";
 import type { StreetAudio } from "../../audio/street";
 import type { Input } from "../../engine/input";
+import { speakLocal } from "./speech";
+import { dubaiSpeech, residentScale } from "./face";
 import { STRIDE } from "../street/body";
 import { COURTS, STORES } from "./sites";
+import { advanceDubaiMinute, DUBAI_START_MINUTE, onTheWay, pathBetween, routineAt } from "./routines";
 
 // Each regular has a connection with the person behind the counter.
 // The player can carry one thing for each of them and get a different story afterwards.
@@ -56,37 +59,38 @@ export const locals = [
   },
 ];
 
-type Stop = [x:number,z:number,wait:number,pose:number,activity:string];
-function resident(id:number) {
-  const i=id>>1, vendor=id%2===0, shop=STORES[i], person=locals[i], side=i%2?1:-1;
-  const route:Stop[]=vendor ? [
-    [0,-6.58,6+i,4,"At the till"],[1.65,-6.6,3+i,4,"Checking stock"],
-    [.2,-6.58,8,2,"Serving"],[-1.6,-6.7,3,4,"Packing an order"]
-  ] : [
-    [-side*2,5,6+i,1,["Sketching","Taking a photo","Reading the tide table","Checking pace"][i]],
-    [-side*10,5,2,2,"Looking in the window"],[-side*18,5,3,1,"Checking messages"],
-    [-side*18,9,1,0,"Turning back"],[side*4,9,5+i,2,"Taking a break"],
-    [.78,3,1,0,"Heading inside"],[.78,-1,0,0,"Inside"],[2.2,-3.6,4,5,"At the counter"],[.78,-1,0,0,"Leaving the shop"],[.78,2,0,0,"Leaving the shop"]
-  ];
-  // The neighbouring shopper uses a parallel lane across the court.
-  if(!vendor && side===1) for(let j=0;j<5;j++) route[j][1]+=j<3?1.5:1;
-  const [x,z,wait]=route[0];
-  return {id,i,vendor,route,x:shop.x+x,z:shop.z+z,y:6.15,stop:0,wait,
-    name:vendor?person.owner:person.visitor, visible:true, yaw:vendor?-Math.PI/2:Math.PI/2,
+function roomAt(x:number,z:number) {
+  return STORES.findIndex(s=>Math.abs(s.x-x)<6.8 && z<s.z && z>s.z-10);
+}
+
+function resident(id:number,minute:number) {
+  const i=id>>1, vendor=id%2===0, court=COURTS[i>>1], person=locals[i];
+  const routine=routineAt(id,minute), visit=routine.minute>minute ? routine.visits.length-1 : 0;
+  const first=routine.visits[visit];
+  return {id,i,vendor,eyeHeight:1.638*residentScale[id],warmth:0,routine,visit,path:[] as ReturnType<typeof pathBetween>,station:first.place,
+    x:court.x+first.place.x,z:court.z+first.place.z,y:6.15,wait:first.hold,activity:first.activity,
+    name:vendor?person.owner:person.visitor, visible:first.place.home===undefined, yaw:first.yaw,
     phase:id*.91,walk:0,role:person.roles[id%2],seed:.129+id*.107,met:false,known:false,
-    speed:vendor?.8:i===3?1.88:1.12+.06*i};
+    speed:vendor?1.18:i===3?1.48:1.18+.06*i};
 }
 export type Local=ReturnType<typeof resident>;
 
 export class Neighbours {
-  readonly actors=Array.from({length:8},(_,i)=>resident(i));
+  readonly actors:Local[];
   private progress=[0,0,0,0];
+  private prepared = -1;
   private talking?:Local;
   get speaker(){ return this.talking; }
   private panel?:StreetDialogue;
   crowdLevel=0;
-  private clock=0;
+  private minute:number;
+  get minuteOfDay(){ return this.minute; }
   private indoors=-1;
+
+  constructor(private readonly startMinute=DUBAI_START_MINUTE) {
+    this.minute=startMinute;
+    this.actors=Array.from({length:8},(_,i)=>resident(i,this.minute));
+  }
 
   delivery(area:number){
     return this.progress.findIndex((state,i)=>state===1 && (i>>1)===area);
@@ -97,37 +101,84 @@ export class Neighbours {
     this.talking=undefined;
   }
   reset(){
-    this.close(); this.progress.fill(0); this.clock=0; this.indoors=-1;
-    this.actors.forEach((a,i)=>Object.assign(a,resident(i)));
+    this.close(); this.progress.fill(0); this.minute=this.startMinute; this.indoors=-1;
+    this.actors.forEach((a,i)=>Object.assign(a,resident(i,this.minute)));
+  }
+
+  private arrive(a:Local) {
+    const visit=a.routine.visits[a.visit];
+    a.station=visit.place;
+    a.wait=visit.hold;
+    a.activity=visit.activity;
+    a.visible=visit.place.home===undefined || this.awaitingDelivery(a);
+  }
+
+  private plan(a:Local) {
+    const visit=a.routine.visits[a.visit];
+    a.path=pathBetween(a.station,visit.place);
+    if(a.path.length){
+      a.visible=true;
+      a.activity=onTheWay(a.station,visit,a.i>>1);
+    }
+    else this.arrive(a);
+  }
+
+  private awaitingDelivery(a:Local) {
+    return !a.vendor && this.progress[a.i]===1;
+  }
+
+  private advance(a:Local,dt:number) {
+    // Finish the current path before switching tasks. This keeps late arrivals,
+    // pauses at doors, and conversations from cutting across fixtures.
+    if(a.path.length)return;
+    const routine=routineAt(a.id,this.minute,this.awaitingDelivery(a));
+    if(routine!==a.routine){
+      a.routine=routine;
+      a.visit=0;
+      this.plan(a);
+    }else if(a.visit+1<routine.visits.length){
+      a.wait-=dt;
+      if(a.wait<=0){
+        a.visit++;
+        this.plan(a);
+      }
+    }
   }
 
   private move(a:Local,dt:number,p:Vector3|undefined,step:(x:number,z:number,d:number)=>void){
-    const s=STORES[a.i], point=a.route[a.stop];
     let yaw=a.yaw, moving=0;
-    const givingWay=p && !a.vendor && Math.abs(p.y-a.y)<1.8 &&
-      (p.x-a.x)**2+(p.z-a.z)**2<.85**2 && (p.x-a.x)*(s.x+point[0]-a.x)+(p.z-a.z)*(s.z+point[1]-a.z)>0;
-    if((this.talking===a || givingWay) && p)yaw=Math.atan2(a.z-p.z,p.x-a.x);
-    else if(a.wait>0){
-      a.wait-=dt;
-      yaw=a.vendor?-Math.PI/2:a.stop===7?Math.PI/2:a.stop===4?-Math.PI/2:Math.PI*.65;
-      if(a.wait<=0)a.stop=(a.stop+1)%a.route.length;
-    } else {
-      const dx=s.x+point[0]-a.x,dz=s.z+point[1]-a.z,len=Math.hypot(dx,dz);
-      yaw=Math.atan2(-dz,dx);
-      const travel=Math.min(len,dt*a.speed);
-      if(len>0){
-        a.x+=dx*travel/len;a.z+=dz*travel/len;
-        const last=Math.floor(a.phase/Math.PI);
-        a.phase+=travel*2*Math.PI/STRIDE;
-        moving=Math.min(1,a.speed/1.25);
-        if(p && last!==Math.floor(a.phase/Math.PI)){
-          const d=Math.hypot(a.x-p.x,a.z-p.z);
-          if(d<9)step(a.x,a.z,d);
+    if(this.talking===a && p){
+      yaw=Math.atan2(a.z-p.z,p.x-a.x);
+    }else{
+      this.advance(a,dt);
+      const visit=a.routine.visits[a.visit], point=a.path[0], court=COURTS[a.i>>1];
+      yaw=visit.yaw;
+      if(point){
+        const dx=court.x+point.x-a.x,dz=court.z+point.z-a.z,len=Math.hypot(dx,dz);
+        const px=p ? p.x-a.x : Infinity, pz=p ? p.z-a.z : Infinity;
+        const givingWay=p && Math.abs(p.y-a.y)<1.8 && px*px+pz*pz<.84**2 && px*dx+pz*dz>0;
+        if(givingWay){
+          yaw=Math.atan2(-pz,px);
+        }else{
+          const pace=a.station.home===undefined ? visit.pace??1 : 1.25;
+          const speed=a.speed*pace;
+          const travel=Math.min(len,dt*speed);
+          if(travel>0){
+            yaw=Math.atan2(-dz,dx);
+            a.x+=dx*travel/len;a.z+=dz*travel/len;
+            const last=Math.floor(a.phase/Math.PI);
+            a.phase+=travel*2*Math.PI/STRIDE;
+            moving=Math.min(1,speed/1.25);
+            if(p && last!==Math.floor(a.phase/Math.PI)){
+              const d=Math.hypot(a.x-p.x,a.z-p.z);
+              if(d<9)step(a.x,a.z,d);
+            }
+          }
+          if(len<=travel){
+            a.path.shift();
+            if(!a.path.length)this.arrive(a);
+          }
         }
-      }
-      if(len<=travel){
-        a.wait=point[2];
-        if(!a.wait)a.stop=(a.stop+1)%a.route.length;
       }
     }
     a.walk+=(moving-a.walk)*(1-Math.exp(-dt*14));
@@ -136,22 +187,30 @@ export class Neighbours {
 
   private say(a:Local,choice:number,audio?:StreetAudio){
     const i=a.i,l=locals[i],state=this.progress[i];
-    let line=a.met?(state===2?(a.vendor?l.thanks:l.again):a.vendor?"Welcome back. What can I get you?":"Good to see you again."):a.vendor?l.hello:l.intro;
-    a.met=true;
-    if(choice===1){
-      line=a.vendor?l.answer:l.detail;
-      a.known=true;
+    // Each resident's recording follows this order, including return visits.
+    const lines = a.vendor
+      ? [l.hello, l.answer, l.receive, l.thanks, "Welcome back. What can I get you?"]
+      : [l.intro, l.detail, l.hint, l.finish, l.again, "Good to see you again."];
+    const afterDelivery = a.vendor ? 3 : 4;
+    let slot = a.met ? (state === 2 ? afterDelivery : lines.length - 1) : 0;
+    a.met = true;
+    if (choice === 1) {
+      slot = 1;
+      a.known = true;
+    } else if (choice === 2) {
+      if (state === 2) slot = afterDelivery;
+      else if (a.vendor) {
+        if (state === 0) { this.progress[i] = 1; audio?.coffee(); }
+        slot = 2;
+      } else if (state === 1) {
+        this.progress[i] = 2;
+        slot = 3;
+      } else slot = 2;
     }
-    if(choice===2){
-      if(state===2)line=a.vendor?l.thanks:l.again;
-      else if(a.vendor){
-        if(state===0){this.progress[i]=1;audio?.coffee();}
-        line=l.receive;
-      }else if(state===1){
-        this.progress[i]=2;
-        line=l.finish;
-      }else line=l.hint;
-    }
+    // A smile of recognition on a return visit, a broader one after the favour.
+    a.warmth = this.progress[i] === 2 ? .45 : slot === 2 ? .06 : slot === 1 ? .14 : .26;
+    const line = lines[slot];
+    if (audio) speakLocal(audio, a.id, slot);
     const done=this.progress[i]===2;
     const topic=a.vendor?l.question:l.ask;
     const task=done?"How did it go?":a.vendor?(this.progress[i]===1?"Who’s this for?":l.request):this.progress[i]===1?l.give:l.wish;
@@ -162,18 +221,18 @@ export class Neighbours {
   tick(dt:number,walk:EarthWalk,input:Input,dialogue:StreetDialogue,audio:StreetAudio|undefined,step:(x:number,z:number,d:number)=>void){
     const p=walk.state==="walking"&&!walk.astro.swimming?walk.position:undefined;
     this.panel=dialogue;
+    // The audio clock writes a fresh pose after tick when a source is active.
+    dubaiSpeech(-1,0,0,0);
     this.crowdLevel=0;
-    this.clock+=dt;
-    const slow=this.clock>=.25?this.clock:0;
-    if(slow)this.clock=0;
+    this.minute=advanceDubaiMinute(this.minute,dt);
     for(const a of this.actors){
       const c=COURTS[a.i>>1];
       const near=p && Math.abs(c.x-p.x)<110 && Math.abs(c.z-p.z)<110;
-      if(near||slow)this.move(a,near?dt:slow,near?p:undefined,step);
-      if(near)this.crowdLevel+=.28*Math.max(0,1-Math.hypot(p.x-a.x,p.z-a.z)/34);
+      this.move(a,dt,near?p:undefined,step);
+      if(near && a.visible)this.crowdLevel+=.28*Math.max(0,1-Math.hypot(p.x-a.x,p.z-a.z)/34);
     }
     if(!p){this.indoors=-1;this.close();return;}
-    const room=STORES.findIndex(s=>Math.abs(s.x-p.x)<6.8&&p.z<s.z && p.z>s.z-10 && p.y<10.8);
+    const room=p.y<10.8 ? roomAt(p.x,p.z) : -1;
     if(room!==this.indoors){
       if(room>=0)audio?.doorbell();
       this.indoors=room;
@@ -181,18 +240,22 @@ export class Neighbours {
     const held=this.talking;
     let best=Infinity,nearby:Local|undefined;
     for(const a of this.actors){
+      if(!a.visible)continue;
       if(held && a!==held)continue;
       const dx=a.x-p.x,dz=a.z-p.z,d=Math.hypot(dx,dz);
       if(d>(held?3.65:2.85)||Math.abs(p.y-a.y)>1.24)continue;
-      const inside=a.z<STORES[a.i].z;
-      if(inside?room!==a.i:room>=0)continue;
+      if(room!==roomAt(a.x,a.z))continue;
       const h=walk.astro.camHeading,facing=(h.x*dx+h.z*dz)/Math.max(.01,d);
       if(!held && facing<.12 && d>1.35)continue;
       const score=d-facing*1.65-(room>=0 && a.vendor && facing>.7 ? 1.25 : 0);
       if(score<best){best=score;nearby=a;}
     }
     if(!nearby || walk.prompt?.key==="G"){this.close();return;}
-    walk.prompt={key:"F",text:held?"Say goodbye":"Talk to "+nearby.name};
+    if (audio && !held && this.prepared!==nearby.id) {
+      this.prepared=nearby.id;
+      audio.prepareLocal(nearby.id);
+    }
+    walk.prompt={key:"F",text:held?"Say goodbye":"Talk to "+nearby.name+" · "+nearby.activity};
     if(input.justPressed("KeyF")){
       if(held){this.close();return;}
       this.talking=nearby;
@@ -203,5 +266,5 @@ export class Neighbours {
     }
   }
 
-  pose(a:Local){return a.role*8+(this.talking===a?5:a.wait>0?a.route[a.stop][3]:0);}
+  pose(a:Local){return a.role*8+(this.talking===a?5:a.path.length?0:a.routine.visits[a.visit].pose);}
 }

@@ -9,18 +9,52 @@ const capture=process.env.SHOTS;
 if(capture)mkdirSync(capture,{recursive:true});
 for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
   const area=district==="burj"?0:1;
-  const p=await open((process.env.GAME_URL??"http://localhost:5198")+"/?mission="+district,{width:1280,height:800,maxSeconds:215});
+  const p=await open((process.env.GAME_URL??"http://localhost:5198")+"/",{width:1280,height:800,maxSeconds:215});
   const snap=async name=>{if(capture)await p.shot(join(capture,district+"-"+name+".png"));};
   const tap=async code=>{
     await p.ev('i.press("'+code+'")');await sleep(125);
     await p.ev('i.release("'+code+'")');await sleep(115);
   };
+  const checkVoice=async(id,name)=>{
+    await p.until("e.streetAudio?.voice?.buffer?.duration>20 && e.streetAudio.ctx.state==='running' && !!e.streetAudio.mouth",8);
+    const result=await p.ev(`new Promise(resolve=>{
+       const m=e.world.scene.getObjectByName("Dubai regulars");
+       const a=m.geometry.getAttribute("aExpression"), id=e.world.neighbours.speaker.id;
+       const frames=[];let peak=0,min=1,other=0;
+       requestAnimationFrame(function sample(t){
+         frames.push(t);
+         for(let j=0;j<m.geometry.instanceCount;j++){
+           if(a.getX(j)===id){peak=Math.max(peak,a.getY(j));min=Math.min(min,a.getY(j));}
+           else other=Math.max(other,a.getY(j));
+         }
+         const elapsed=t-frames[0];
+         if(elapsed<1400)requestAnimationFrame(sample);
+         else resolve({id,peak,min,other,atlas:m.material.uniforms.uDubaiPortraitReady.value,
+           fps:Math.round(1000*(frames.length-1)/elapsed),cache:e.streetAudio.locals.size});
+       });
+     })`);
+    console.log(name,result);
+    assert.equal(result.id,id);
+    assert.equal(result.atlas,1);
+    assert.ok(result.cache<=2 && result.peak-result.min>.16 && result.other<.09);
+  };
   const words=()=>p.ev('document.querySelector(".street-dialogue").innerText');
   const report=()=>p.ev('[w.state,w.position.toArray(),w.prompt,document.querySelector(".player-map").innerText,e.car.vehicleId,document.querySelector(".street-dialogue").innerText]');
   try{
+    await p.send("Emulation.setFocusEmulationEnabled",{enabled:true});
+    await p.send("Page.bringToFront");
+    await p.until("window.__saad && !document.querySelector('#menu').classList.contains('hidden')",70);
+    if(process.env.LOW){
+      await p.ev('localStorage.setItem("saad-in-space.v1",JSON.stringify({settings:{quality:"low"}}))');
+      await p.send("Page.reload");
+      await sleep(600);
+      await p.until("window.__saad && !document.querySelector('#menu').classList.contains('hidden')",70);
+    }
+    await p.send("Runtime.evaluate",{expression:"document.querySelector('[data-action="+district+"]').click()",userGesture:true});
     await p.until('window.__saad?.earthSide?.walk.state==="walking"',110);
     await p.ev('window.e=__saad.earthSide;window.i=__saad.input;window.w=e.walk;window.n=e.world.neighbours;true');
     await sleep(3000);
+    assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.defines.LOW!==undefined'),!!process.env.LOW);
     assert.equal(await p.ev('e.car.fleetCars.length'),5);
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").geometry.instanceCount'),4);
     await snap("start");
@@ -38,6 +72,7 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
       await tap("KeyF");
       const intro=await words();
       assert.ok(intro.includes(owner),intro);
+      await checkVoice(id,owner);
       await tap("Digit1");assert.notEqual(await words(),intro);
       await snap(owner);
       await tap("Digit2");assert.ok((await words()).includes("Carrying"));
@@ -53,6 +88,7 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
       };
       await meet();
       assert.ok((await words()).includes(visitor),JSON.stringify(await report()));
+      await checkVoice(id+1,visitor);
       const pos=await p.ev('n.actors['+(id+1)+'].x');
       await tap("Digit1");await snap(visitor);
       assert.equal(await p.ev('n.actors['+(id+1)+'].x'),pos);
@@ -61,7 +97,9 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
       await tap("KeyF");await meet();
       assert.notEqual(await words(),delivered);
       assert.ok((await words()).includes("How did it go?"));
-      await tap("KeyF");
+      // Leave mid-line without using the close key.
+      await p.ev('w.startAt('+x+','+(z-2)+','+x+','+z+')');
+      await p.until("!n.speaker && !e.streetAudio.voice && !e.streetAudio.mouth",3);
       console.log("PASS",district,owner,visitor,"enter, talk, collect, exit, deliver, return");
     }
     const id=area*2+1;
