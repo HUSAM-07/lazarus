@@ -75,6 +75,7 @@ export class Menus {
       e11: () => h.launch("e11"),
       gates: () => h.launch("gates"),
       metro: () => h.launch("metro"),
+      workday: () => h.launch("workday"),
       airliner: () => h.launch("airliner"),
       settings: () => this.openSettings("menu"),
     });

@@ -352,6 +352,11 @@ export class PlayerMap {
       }
       places.push({name:"Gate A3 • A380",mark:"A",...DXB_A380_GATE});
       if(metro)places.push(metro.closestEntrance(p));
+      const worker=this.coast.workday?.target;
+      if(worker){
+        places.push({name:worker.profile.name,mark:worker.profile.name[0],x:worker.x,z:worker.z});
+        this.target=places.length-1;
+      }
     }else{this.lastParked="";}
     if (view !== "flight") places.push({ name: "Lazarus", mark: "L", x: ship.x, z: ship.z });
     const abroad = { ...CITIES.newYork, ...beyond(p, NEW_YORK_BEARING) };

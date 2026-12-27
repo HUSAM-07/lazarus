@@ -63,6 +63,17 @@ export class Metro implements Excursion {
     for(const t of this.trains)this.group.add(t.group);
     this.reset();
   }
+  skipped=0;
+  // The scheduled worker and the visible train share the same rail clock.
+  align(direction:Direction,time:number){
+    const service=this.trains[direction===1?0:1].service;
+    if(!this.aboard||service!==this.service)service.seek(time);
+    return Math.abs(service.time-time)<.12;
+  }
+  select(direction:Direction,destination:number){
+    this.side=direction===1?0:1;
+    this.destination=destination;
+  }
   reset(){
     this.platform=this.riding=-1;this.side=0;this.velocity.setScalar(0);
     this.trains[0].service.seek(0);this.trains[1].service.seek(75);
@@ -75,7 +86,7 @@ export class Metro implements Excursion {
     walk.startAt(p.x,p.z,q.x,q.z,FLOOR);
     this.destination=i+this.service.direction;
   }
-  private leave(walk:EarthWalk){
+  leave(walk:EarthWalk){
     const e=STOPS[this.platform].entrance,d=Math.cos(e.turn);
     this.platform=-1;
     walk.startAt(e.x,e.z+4*d,e.x,e.z+10*d);
@@ -89,6 +100,7 @@ export class Metro implements Excursion {
   }
   /** Advance even when unoccupied. The session calls only on live frames. */
   run(dt:number,p:Vector3){
+    this.skipped=0;
     if(!this.aboard)this.advance(dt,this.platform>=0?this.platform:nearestStation(p));
   }
   readonly paint=paintMetro;
@@ -113,7 +125,10 @@ export class Metro implements Excursion {
       walk.prompt={key:"G",text:this.prompt(walk.position)};
       if(input.justPressed("KeyG")){
         // Waiting speeds up the timetable, it never boards a moving train.
-        if(!this.service.ready(this.platform))this.advance(Math.max(0,this.service.wait(this.platform)+1.3),this.platform);
+        if(!this.service.ready(this.platform)){
+          this.skipped=Math.max(0,this.service.wait(this.platform)+1.3);
+          this.advance(this.skipped,this.platform);
+        }
         if(this.service.ready(this.platform))walk.boardExcursion(this,false);
       }
     }else{
@@ -143,7 +158,16 @@ export class Metro implements Excursion {
     this.destination=i+this.service.direction;
     return new Vector3(p.x,FLOOR,p.z);
   }
+  exitWith(walk:EarthWalk,i:number){
+    if(!this.aboard||!this.service.ready(i))return;
+    const k=this.service.direction;
+    this.alight(i);
+    walk.excursion=undefined;
+    const p=localPoint(STOPS[i],1.4*k,-1.9*k),q=localPoint(STOPS[i],4*k,-4.5*k);
+    walk.startAt(p.x,p.z,q.x,q.z,FLOOR);
+  }
   tick(dt:number,input:Input){
+    const step=dt;
     input.usePad();
     const service=this.service,k=service.direction,{stop,next,dwell}=service.state;
     const end=stop===service.terminal;
@@ -162,6 +186,7 @@ export class Metro implements Excursion {
       if(input.justPressed("KeyT")||input.justPressed("KeyB"))dt=Math.max(dt,arrival(this.destination,k)-service.time+1.1);
       else if(stop>=0&&input.justPressed("Space"))dt=Math.max(dt,DWELL-1.1-dwell);
     }
+    this.skipped=dt-step;
     this.advance(dt,nearestStation(this.position));
     this.pose();
   }

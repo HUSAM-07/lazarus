@@ -75,7 +75,7 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
-  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number; metro?:boolean};
+  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number; metro?:boolean; workday?:boolean};
   startExcursion?: "airliner" | "launch" | "patrol" | "buggy" | "e11";
   private instruments = document.createElement("div");
   private credit = document.createElement("span");
@@ -100,6 +100,7 @@ export class EarthSession {
   private audio: ReturnType<typeof createAirAudio> | null = null;
   private streetAudio?: StreetAudio;
   private audibleSteps = false;
+  private workerSteps = new Int32Array(8);
   private passengerSteps = new Int32Array(6);
   private passerby = (x: number, z: number, distance: number) => {
     if (!this.audibleSteps) return;
@@ -409,6 +410,7 @@ export class EarthSession {
     this.fragments.clear();
     this.impacts.clear();
     this.explosions.clear();
+    if(!dubai)this.world.dubaiDistrict?.workday?.reset();
     this.world.setDubai(dubai);
     const chart = dubai ? this.world.dubaiMap : undefined;
     this.credit.hidden = !dubai;
@@ -465,6 +467,7 @@ export class EarthSession {
     this.instruments.hidden = this.credit.hidden = true;
     if (!ascent && this.world.inDubai) {
       this.world.dubaiDistrict?.metro?.reset();
+      this.world.dubaiDistrict?.workday?.reset();
       this.world.dubaiDistrict?.patrol?.reset();
       this.world.dubaiDistrict?.buggy?.reset();
       this.world.dubaiDistrict?.launch?.reset();
@@ -572,6 +575,7 @@ export class EarthSession {
     const district = dubai ? this.world.dubaiDistrict : undefined;
     const wasRiding = !!this.walk.excursion;
     if(live)district?.metro?.run(dt,this.walk.active?this.walk.position:air.position);
+    district?.workday?.before(dt,this.walk,input,live);
     if (this.walk.active) {
       this.walk.update(live ? dt : 0, input, time, host.camera);
       const regulars = this.world.street.people?.regulars;
@@ -597,10 +601,11 @@ export class EarthSession {
         if (highway) district.patrol?.startHighway();
       }
       if (this.walkStart && tele.landed) {
-        const {x,z,lookX,lookZ,metro} = this.walkStart;
+        const {x,z,lookX,lookZ,metro,workday} = this.walkStart;
         this.walkStart = undefined;
         belly.rampTarget = 1;
-        if(metro&&district?.metro)district.metro.enter(this.walk,0);
+        if(workday&&district?.workday)district.workday.begin(this.walk);
+        else if(metro&&district?.metro)district.metro.enter(this.walk,0);
         else if (lookX !== undefined && lookZ !== undefined) this.walk.startAt(x,z,lookX,lookZ);
         else this.walk.startAt(x-7,z+6.5,x-7,z);
       }
@@ -616,7 +621,7 @@ export class EarthSession {
     this.cargo.update(live ? dt : 0, this.walk, this.car, input, tele.landed && !tele.afloat && belly.gear > .97);
     air.payloadKg = this.cargo.massKg;
     if (!dubai) this.world.airport.advance(live ? dt : 0, this.walk.active ? this.walk.position : air.position);
-    if (live && dubai) this.world.neighbours?.tick(dt, this.walk, input, this.dialogue, this.streetAudio, this.passerby);
+    if (live && dubai) this.world.neighbours?.tick(dt, this.walk, input, this.dialogue, this.streetAudio, this.passerby,district?.workday?.minute);
     else this.world.neighbours?.close();
     if (!live || !this.walk.active) this.dialogue.close();
     if (live && district && !wasRiding && this.walk.state === "walking") {
@@ -647,6 +652,7 @@ export class EarthSession {
       }
       if(this.walk.state==="walking")district.metro?.interact(this.walk,input);
     }
+    if(live)district?.workday?.after(this.walk,input);
     const rideVehicle = this.walk.excursion;
     district?.motors.update(rideVehicle && live ? host.audioOut() : null,rideVehicle,rideVehicle === district.airliner);
     this.instruments.hidden = !rideVehicle || !live;
@@ -691,6 +697,17 @@ export class EarthSession {
         this.passengerSteps[actor.id] = step;
         if (actor.walk > .1 && actor.position.distanceToSquared(cam.position) < 9 ** 2)
           this.passerby(actor.position.x, actor.position.z, actor.position.distanceTo(cam.position));
+      }
+    }
+    if(this.audibleSteps&&district?.workday&&this.streetAudio){
+      for(const w of district.workday.workers){
+        const step=Math.floor(w.phase/Math.PI);
+        if(this.workerSteps[w.id]===step)continue;
+        this.workerSteps[w.id]=step;
+        if(w.visible&&w.walk>.15&&w.sit<.15){
+          const d=Math.hypot(cam.position.x-w.x,cam.position.y-w.y,cam.position.z-w.z);
+          if(d<9)this.passerby(w.x,w.z,d);
+        }
       }
     }
     const metro=district?.metro;

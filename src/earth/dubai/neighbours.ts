@@ -221,13 +221,13 @@ export class Neighbours {
     this.panel!.local(a.name+" · "+role,line,a,[a.known?"Tell me again":topic,task],this.progress[i]===1?STORES[i].item+" for "+l.visitor:"");
   }
 
-  tick(dt:number,walk:EarthWalk,input:Input,dialogue:StreetDialogue,audio:StreetAudio|undefined,step:(x:number,z:number,d:number)=>void){
+  tick(dt:number,walk:EarthWalk,input:Input,dialogue:StreetDialogue,audio:StreetAudio|undefined,step:(x:number,z:number,d:number)=>void,minute?:number){
     const p=walk.state==="walking"&&!walk.astro.swimming?walk.position:undefined;
     this.panel=dialogue;
     // The audio clock writes a fresh pose after tick when a source is active.
     dubaiSpeech(-1,0,0,0);
     this.crowdLevel=0;
-    this.minute=advanceDubaiMinute(this.minute,dt);
+    this.minute=minute??advanceDubaiMinute(this.minute,dt);
     for(const a of this.actors){
       const c=COURTS[a.i>>1];
       const near=p && Math.abs(c.x-p.x)<110 && Math.abs(c.z-p.z)<110;

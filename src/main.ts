@@ -735,7 +735,7 @@ function boot() {
   const gates={...DXB_GATES_SPAWN, name:"DXB  ·  Concourse A", lookX:DXB_A380_GATE.x,lookZ:DXB_A380_GATE.z};
   const metro={x:DXB.x,z:DXB.z,metro:true,name:"Dubai Metro  ·  Red Line"};
   function gulfVisit(id:string){
-    return id==="metro"?metro:id==="gates"?gates:GULF_VISITS.find(v=>v.id===id);
+    return id==="workday"?{x:DXB.x,z:DXB.z,workday:true,name:"Dubai · Workday"}:id==="metro"?metro:id==="gates"?gates:GULF_VISITS.find(v=>v.id===id);
   }
   function launch(id: string) {
     terrainPatch.reset();
@@ -812,6 +812,7 @@ function boot() {
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
+    if (id === "workday") return wakeOnPad("Dubai  ·  Workday","WASD to walk yourself · Y to follow · [ ] to change commuter");
     if (id === "metro") return wakeOnPad(metro.name,"G to board · F for the airport · V for first person");
     if (id === "gates") return wakeOnPad(gates.name,"Walk to gate A3 · F to board the A380");
     if (id === "patrol" || id === "e11") return wakeOnPad("Nissan Patrol", "WASD to drive · T for cruise assist · V for driver view");

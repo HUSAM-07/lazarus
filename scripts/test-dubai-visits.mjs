@@ -6,7 +6,7 @@ const out=process.env.SHOTS;
 if(out)mkdirSync(out,{recursive:true});
 const url=process.env.GAME_URL||"http://127.0.0.1:5198";
 const ids=process.argv.length>2?process.argv.slice(2):["airliner","launch","fountain","mall","souk","jlt","royal","palm","dubai"];
-const p=await open(url+"/play/",{width:1366,height:820,maxSeconds:300});
+const p=await open(url+"/play/",{width:1366,height:820,maxSeconds:process.env.WALK_ALL?600:300});
 const shot=async id=>{if(out)assert.ok(await p.shot(out+"/"+id+".png")>3,"blank "+id);};
 const click=async sel=>{
   const [x,y]=await p.ev(`(()=>{const b=document.querySelector('${sel}');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width*.5,r.y+r.height*.5];})()`);
@@ -37,6 +37,75 @@ try{
       requestAnimationFrame(function sample(now){frames++;
         if(now-t<1150)requestAnimationFrame(sample);else resolve(Math.round(frames*1000/(now-t)));});})`);
     console.log(id,Date.now()-start,"ms incl. settle/sample",fps,"fps",await p.ev('document.querySelector(".player-map")?.innerText'));
+    if(id==="workday"){
+      const panel='document.querySelector(".workday")';
+      const full=!!process.env.WALK_ALL;
+      const sample=async scene=>{
+        const pace=await p.ev('new Promise(resolve=>{const start=performance.now(),times=[];let last=start;requestAnimationFrame(function frame(now){times.push(now-last);last=now;if(now-start<1900)return requestAnimationFrame(frame);times.sort((a,b)=>a-b);resolve({fps:Math.round(times.length*1000/(now-start)),p95:times[Math.floor(times.length*.95)]})})})');
+        console.log(scene,pace);
+      };
+      const stage=async (s,timeout=15)=>{
+        await p.until("!"+panel+".hidden&&"+panel+'.dataset.stage==="'+s+'"',timeout);
+        const label=await p.ev(panel+".innerText");
+        console.log(s,label.replaceAll("\n"," / "));
+        return label;
+      };
+      async function switchWorker(){
+        for(const type of ["keyDown","keyUp"]){
+          await p.send("Input.dispatchKeyEvent",{type,code:"BracketRight",key:"]",windowsVirtualKeyCode:221});
+          await sleep(140);
+        }
+      }
+      await shot("morning");
+      for(let i=0;i<(process.env.WORKER?Number(process.env.WORKER):8);i++)await switchWorker();
+      const name=(await stage("home")).split("  ·")[0].trim();
+      await key("Y");assert.match(await p.ev(panel+".innerText"),/Y  Follow/);
+      await key("Y");assert.match(await p.ev(panel+".innerText"),/Y  Walk yourself/);
+      for(const leg of ["morning","evening"]){
+        await stage("out",12);await sleep(3550);await shot(leg+"-door");
+        if(full){await sleep(9500);await shot(leg+"-street");}
+        else await key("H");
+        await stage("platform",52);await sample("Platform");await sleep(1480);await shot(leg+"-platform");
+        if(process.env.MANUAL && leg==="morning"){
+          const map='document.querySelector(".player-map").innerText';
+          const before=await p.ev(map);await key("U");await sleep(400);
+          assert.notEqual(await p.ev(map),before);
+          assert.match(await p.ev(panel+".innerText"),/Y  Follow/);
+          await key("Y");await sleep(400);
+          assert.equal(await p.ev(map),before);
+          await key("G");await p.until("!"+flight+".hidden",7);
+          assert.match(await p.ev(panel+".innerText"),/Y  Follow/);
+          await key("Y");
+        }else if(!full)await key("H");
+        await stage("board",75);await shot(leg+"-boarding");
+        assert.ok(await p.ev("!"+flight+".hidden"));
+        assert.ok((await stage("train")).includes(name));await sleep(1050);await shot(leg+"-seat");
+        console.log("Train",await telemetry());
+        for(const type of ["keyDown","keyUp"]){
+          await p.send("Input.dispatchKeyEvent",{type,code:"Space",key:" ",windowsVirtualKeyCode:32});
+          await sleep(130);
+        }
+        await sleep(1600);
+        await sample("Rolling");
+        assert.match(await telemetry(),/[1-9]\d* km\/h/);
+        await shot(leg+"-rolling");
+        await key("T");await stage("alight");await sleep(3100);await shot(leg+"-alight");
+        assert.ok(await p.ev(flight+".hidden"));
+        await stage("exit");await sleep(2600);await shot(leg+"-exit");
+        if(!full)await key("H");
+        await stage("in",66);
+        if(full){await sleep(15400);await shot(leg+"-entrance");}
+        else {await sleep(800);await key("H");}
+        await sleep(3650);await shot(leg+"-lobby");
+        const final=leg==="morning"?"office":"home";
+        const text=await stage(final,40);assert.ok(text.includes(name));
+        await sample(final);await shot(final);
+        if(final==="office"){assert.match(text,/At work/);await key("H");}
+        else assert.match(text,/Back home/);
+      }
+      await key("O");
+      assert.doesNotMatch(await p.ev(panel+".innerText"),/Walk yourself/);
+    }
     if(id==="metro"){
       const inCar="!"+flight+".hidden";
       const button=async(code,vk)=>{

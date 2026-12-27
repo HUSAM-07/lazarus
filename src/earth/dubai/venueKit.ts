@@ -47,7 +47,7 @@ export class VenuePlot {
   readonly actions: VenueAction[] = [];
   readonly routes: Stop[][] = [];
 
-  constructor(readonly solids: CitySolids, readonly floor = venueFloor) {}
+  constructor(readonly solids: Pick<CitySolids,"add">, readonly floor = venueFloor) {}
 
   solid(x: number, z: number, w: number, d: number, y0: number, y1: number, angle = 0) {
     // Keep the boxes inside the lookup grid's largest supported half-width.

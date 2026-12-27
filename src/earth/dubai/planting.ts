@@ -1,4 +1,5 @@
 import {Color,DynamicDrawUsage,Group,InstancedMesh,Object3D,type Material,type Vector3,type WebGLRenderer} from "three";
+import {commuteClearance} from "./commuteSites";
 import {railClearance} from "./metroLine";
 import {highwayClearance} from "./corridors";
 import {outlines} from "./groundShade";
@@ -96,7 +97,7 @@ export class Planting{
     this.mesh(bench(),mat,low?40:90,"Benches and bins");
     const hits:SolidBox[]=[];
     const free=this.free=(x,z,r)=>{
-      if(highwayClearance(x,z,r)||railClearance(x,z,r))return false;
+      if(highwayClearance(x,z,r)||railClearance(x,z,r)||commuteClearance(x,z,r))return false;
       const n=solids.query(x,z,r,hits);
       for(let i=0;i<n;i++){
         const b=hits[i],dx=x-b.x,dz=z-b.z,c=Math.cos(b.angle),s=Math.sin(b.angle);

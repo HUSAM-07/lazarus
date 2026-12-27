@@ -33,7 +33,8 @@ const angleTo = (a: number, b: number) => Math.atan2(Math.sin(b-a),Math.cos(b-a)
 type Point = readonly [x:number,z:number];
 type Spot = { p: Point; face: number; seat: boolean };
 const spots: Spot[] = [
-  { p:[-1.13,-2.15], face:0, seat:true },
+  // The left-hand seat at z = -2.15 is reserved for a scheduled worker.
+  { p:[-1.13,2.75], face:0, seat:true },
   { p:[1.13,-2.07], face:Math.PI, seat:true },
   { p:[-1.13,1.82], face:0, seat:true },
   { p:[1.13,2.09], face:Math.PI, seat:true },
