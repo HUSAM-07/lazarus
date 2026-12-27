@@ -2,6 +2,12 @@
 
 `src/earth/city/`. Manhattan in full, and the near sides of Queens, Brooklyn, the Bronx and New Jersey: about 43,000 buildings, then 20,000 suburban houses round the edge. All procedural, from fixed seeds.
 
+## Starting and approaching the city
+
+The terrain worker reconstructs the original height data while the main thread plans the streets, builds tree models and prepares the sky. The GPU keeps the same erosion iterations and texture sizes. An opaque loading screen allows dependent draws to run in order without waiting after every pass. CPU readbacks still wait for a GPU fence. In-flight generation keeps the original pacing.
+
+Water tanks, awnings, stoops, fire escapes and sheds build in nearby cells. One sample of each type primes its shader. Each frame admits the nearest cells first, up to eight cells or roughly 1.2 ms of CPU work. Stoops and the main building collisions are active independently of visibility. A newly visible batch inherits any damage already applied to its buildings, including ongoing collapse. Generated cells are retained for the session and culled outside their draw range.
+
 ## How it is made
 - `streets.ts`: the street plan (frozen: traffic, the car and landmarks read it). Grid turned 29°, cross streets every 86 m, avenues, Broadway's slant, the tangle below Houston Street, riverside roads 36 m behind the quay.
 - `roads.ts`, `structures.ts`: bridge decks, the expressway on its viaduct (7.6 m up, steepest 6.5 %), the gate road from where the airport's own paving ends. `solids.deckAt` answers for every raised road.

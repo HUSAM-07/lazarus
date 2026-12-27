@@ -3,6 +3,7 @@ import {open,sleep} from "./chrome.mjs";
 import {mkdirSync,writeFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const [id="burj",dir]=process.argv.slice(2);
+const ny=id==='rooftop';
 if(dir)mkdirSync(dir,{recursive:true});
 const p=await open("about:blank",{width:1366,height:820,maxSeconds:230});
 const shot=async name=>{if(dir){const b=await p.shot(dir+"/"+name+".png");if(name==="street")assert.ok(b>4,name);}};
@@ -13,6 +14,17 @@ try{
     performance.setResourceTimingBufferSize(2000);
     window.longTasks=[];
     new PerformanceObserver(list=>list.getEntries().forEach(e=>longTasks.push([Math.round(e.startTime),Math.round(e.duration)]))).observe({type:'longtask'});
+  `});
+  if(process.env.BURST)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const loadOriginal=window.fetch;
+    window.fetch=async(resource,options)=>{
+      if(/cast[/]|person[.]bin|marina-(stone|relief)|dubai-(visitors|wardrobe|faces)/.test(String(resource))){
+        const response=await loadOriginal(resource,options);
+        while(!window.drawn||performance.now()<window.start+window.drawn+1700)await new Promise(r=>setTimeout(r,15));
+        return response;
+      }
+      return loadOriginal(resource,options);
+    };
   `});
   if(process.env.DELAY_PILOT)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const early=window.fetch;
@@ -51,8 +63,8 @@ try{
       }
     };
   `});
-  if(process.env.RETURNING)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:'localStorage.setItem("lazarus.last-region","dubai")'});
-  await p.send("Page.navigate",{url:(process.env.GAME_URL??"http://127.0.0.1:4178")+"/play/"});
+  if(process.env.RETURNING)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem("lazarus.last-region","${ny?"new-york":"dubai"}")`});
+  await p.send("Page.navigate",{url:(process.env.GAME_URL??"http://127.0.0.1:4178")+"/play/"+(process.env.BENCH?"?bench":"")});
   await p.until('document.querySelector("#menu") && !document.querySelector("#menu").classList.contains("hidden")',70);
   const menu=Math.round(await p.ev("performance.now()"));
   const [x,y]=await p.ev(`(()=>{const b=document.querySelector('#menu [data-action="${id}"]');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
@@ -67,8 +79,8 @@ try{
     window.start=performance.now();window.frames=[];window.seen=0;window.drawn=0;
     requestAnimationFrame(function tick(){
       frames.push(performance.now()-start);
-      if(!seen && document.querySelector(".gulf-credit")?.hidden===false && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
-      if(seen&&!drawn && document.querySelector(".player-map")?.hidden===false &&
+      if(!seen && (${ny} || document.querySelector(".gulf-credit")?.hidden===false) && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
+      if(seen&&!drawn && (${ny} || document.querySelector(".player-map")?.hidden===false) &&
           (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away")))drawn=performance.now()-start;
       if(frames.length<12000)requestAnimationFrame(tick);
     });
@@ -79,7 +91,8 @@ try{
   await p.until("window.seen>0 || document.body.innerText.includes('Dubai unavailable')",125);
   assert.ok(await p.ev("seen"),"Dubai startup failed");
   await p.until("window.drawn>0",15);
-  console.log("Click to Dubai HUD and first scene update (ms)",await p.ev("[Math.round(seen),Math.round(drawn)]"));
+  console.log("Click to city HUD and first scene update (ms)",await p.ev("[Math.round(seen),Math.round(drawn)]"));
+  if(ny&&process.env.BENCH)console.log(await p.ev("window.__saad?.earthSide?.world.timings"));
   await sleep(400);
   await shot("arrival");
   if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
@@ -93,7 +106,7 @@ try{
     return {entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
       stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
   if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));
-  console.log(report.marks.filter(([key])=>key.startsWith("dubai:")));
+  console.log(report.marks.filter(([key])=>key.startsWith("dubai:")||key.startsWith("earth:")));
   if(process.env.STALL_MAP)assert.ok(await p.ev("window.retriedMap"),"Stalled survey was not cancelled");
   if(process.env.DELAY_MAP||process.env.STALL_MAP){
     assert.ok(report.marks.some(([key])=>key==="dubai:skyline"));
@@ -109,15 +122,25 @@ try{
     const scan=report.entries.find(([file])=>file==="8.bin");
     assert.ok(scan&&scan[1]>report.drawn+1300&&scan[3]>0,"Expected full pilot after arrival");
   }
+  if(process.env.BURST){
+    assert.ok(fetched("8.bin")&&fetched("person.bin"),"Pilot assets were not fetched");
+    const ids=id==="burj"?[0,1,2,3]:[4,5,6,7];
+    for(const i of ids)for(const suffix of [".bin","-face.webp","-cloth.webp"])assert.ok(fetched(i+suffix),"Missing resident "+i+suffix);
+    assert.ok(report.stats.max<100,"At least one 100ms hitch while streaming");
+  }
   if(process.env.FALLBACK)assert.ok(fetched("dubai-atlas.bin"),"Missing map fallback");
   if(process.env.CHECK_DETAIL)assert.ok(report.entries.some(([file,,,size])=>file.startsWith("dubai-survey-")&&size>2000000),"Full survey missing");
+  if(ny){
+    assert.ok(!report.entries.some(([file])=>file.startsWith("dubai-survey-")),"Unrequested Dubai survey");
+    assert.ok(report.marks.some(([name])=>name==="earth:street"));
+  }
   if(id==="burj"){
     assert.ok(!fetched("marina-stone.jpg")&&!fetched("marina-relief.jpg"));
     for(let i=4;i<8;i++)assert.ok(!fetched(i+".bin"),"Unnecessary Marina scan");
   }
   if(id==="waterfront"||id==="marina")assert.ok(fetched("marina-stone.jpg")&&fetched("marina-relief.jpg"));
   assert.ok(await p.ev('document.querySelector("#pause").classList.contains("hidden")'),"Paused on arrival");
-  if(process.env.HOVER||process.env.RETURNING)assert.ok(report.entries.some(e=>e[0].startsWith("dubai-")&&e[1]<0),"No Dubai warmup");
+  if(process.env.HOVER||process.env.RETURNING)assert.ok(report.entries.some(e=>e[0].startsWith(ny?"session-":"dubai-")&&e[1]<0),"No city warmup");
   assert.deepEqual(p.errors,[]);
 } catch(e){
   if(dir)writeFileSync(dir+"/failed-resources.json",JSON.stringify(await p.ev('performance.getEntriesByType("resource").map(r=>[r.name.split("/").at(-1),r.startTime,r.responseEnd,r.encodedBodySize])')));

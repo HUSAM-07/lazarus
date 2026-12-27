@@ -95,7 +95,7 @@ void main() {
 const nextFrame = () => new Promise<void>((r) => (document.hidden ? setTimeout(r, 16) : requestAnimationFrame(() => r())));
 
 /** All cloud noise, baked on the GPU a few slices per frame (~0.2 ms of GPU each: nobody flying notices). */
-export async function bakeNoise(renderer: WebGLRenderer, breathe: () => Promise<void>) {
+export async function bakeNoise(renderer: WebGLRenderer, breathe: () => Promise<void>, fast?:()=>boolean) {
   const scene = new Scene(), camera = new OrthographicCamera(), quad = new Mesh(new PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   scene.add(quad);
@@ -132,7 +132,7 @@ export async function bakeNoise(renderer: WebGLRenderer, breathe: () => Promise<
       // The mip chain once, with the last slice.
       if (z === size - 1) t.generateMipmaps = true;
       draw(m, rt, z);
-      if (z % 6 === 5) await nextFrame();
+      if (z % 6 === 5 && !fast?.()) await nextFrame();
       await breathe();
     }
     t.generateMipmaps = false;

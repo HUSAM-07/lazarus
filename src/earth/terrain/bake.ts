@@ -413,6 +413,7 @@ export class Baker {
   constructor(
     private renderer: WebGLRenderer,
     private breathe: () => Promise<void>,
+    private fast?: () => boolean,
   ) {}
 
   private data(a: Float32Array | Uint8Array, n: number, format: PixelFormat, linear = false) {
@@ -445,7 +446,10 @@ export class Baker {
     r.autoClear = auto;
   }
   /** Wait until the GPU has done what it was given, and let a frame through. */
-  private async settle() {
+  private async settle(readback=false) {
+    // GL already orders dependent passes. During a direct visit, fence only
+    // the readbacks that actually need CPU access. Flying keeps the old pacing.
+    if (!readback && this.fast?.()) return this.breathe();
     const gl = this.renderer.getContext() as WebGL2RenderingContext, sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const t0 = performance.now();
@@ -599,7 +603,7 @@ export class Baker {
       gl.readPixels(0, y, n, rows, red ? gl.RED : gl.RGBA, gl.FLOAT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       r.setRenderTarget(null);
-      await this.settle();
+      await this.settle(true);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
       if (tmp) {
         gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, tmp);
@@ -618,7 +622,7 @@ export class Baker {
       gl.readPixels(0, y, n, rows, gl.RGBA, gl.UNSIGNED_BYTE, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       r.setRenderTarget(null);
-      await this.settle();
+      await this.settle(true);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, tmp);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);

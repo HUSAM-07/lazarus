@@ -1,3 +1,5 @@
+import { streamAsset } from "../engine/streamAsset";
+
 /**
  * Arrays in a file, small: numbers are rounded to a `step`, each stored as its difference from what its neighbours in the grid
  * (left, above) lead one to expect, low bytes first, then the higher ones, and the whole gzipped. Written by
@@ -39,13 +41,26 @@ export function unpack(file: Uint8Array): { meta: unknown; arrays: Record<string
   const len = new DataView(file.buffer, file.byteOffset).getUint32(0, true), { meta, toc } = JSON.parse(new TextDecoder().decode(file.subarray(4, 4 + len))) as { meta: unknown; toc: Record<string, Entry> };
   const arrays: Record<string, Numbers> = {};
   for (const [name, e] of Object.entries(toc)) {
-    const { n } = e, v = new Int32Array(n), b = file.subarray(4 + len + e.at, 4 + len + e.at + 4 * n);
-    each(n, e.stride, e.row, (i, k, guess) => {
-      const z = b[k] | (b[n + k] << 8) | (b[2 * n + k] << 16) | (b[3 * n + k] << 24);
-      v[i] = (guess(v) + ((z >>> 1) ^ -(z & 1))) | 0;
-    });
-    const step = steps(e.step, e.stride);
-    arrays[name] = e.step ? Float32Array.from(v, (x, i) => x * step[i % e.stride]) : e.kind === "Float32Array" ? new Float32Array(v.buffer) : new KINDS[e.kind](v);
+    // Reconstruct the integer predictor in place, then scale it in the
+    // same storage. Avoid one callback and a boxed float per terrain sample.
+    const {n,stride,row}=e, v=new Int32Array(n), up=row*stride;
+    const b=file.subarray(4+len+e.at,4+len+e.at+4*n);
+    let k=0;
+    for(let s=0;s<stride;s++){
+      let left=0,aboveLeft=0;
+      for(let i=s;i<n;i+=stride,k++){
+        if(up && i%up<stride)left=aboveLeft=0;
+        const above=up && i>=up?v[i-up]:0;
+        const z=b[k]|(b[n+k]<<8)|(b[2*n+k]<<16)|(b[3*n+k]<<24);
+        left=v[i]=(left+above-aboveLeft+((z>>>1)^-(z&1)))|0;
+        aboveLeft=above;
+      }
+    }
+    if(e.step){
+      const f=new Float32Array(v.buffer), step=steps(e.step,stride);
+      for(let i=0;i<n;i++)f[i]=v[i]*step[i%stride];
+      arrays[name]=f;
+    }else arrays[name]=e.kind==="Float32Array"?new Float32Array(v.buffer):new KINDS[e.kind](v);
   }
   return { meta, arrays };
 }
@@ -66,12 +81,12 @@ function each(n: number, stride: number, row: number, f: (i: number, k: number, 
 
 /** Fetch and unpack. */
 export async function loadPack(url: string) {
-  // The terrain and car workers can generate their own geometry if a download stalls.
-  // The deadline also applies while reading the response body after headers arrive.
-  const r = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  let raw = new Uint8Array(await r.arrayBuffer());
-  // Some servers unpack a gzipped file on the way, some don't.
-  if (raw[0] === 0x1f && raw[1] === 0x8b) raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-  return unpack(raw);
+  // Retry stalled transfers without putting a time limit on large but
+  // healthy downloads. Both workers still have their procedural fallback.
+  const file=await streamAsset(url);
+  const prefix=new Uint8Array(await file.slice(0,2).arrayBuffer());
+  const bytes=prefix[0]===0x1f && prefix[1]===0x8b
+    ?await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+    :await file.arrayBuffer();
+  return unpack(new Uint8Array(bytes));
 }

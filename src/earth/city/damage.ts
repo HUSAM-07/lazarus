@@ -42,7 +42,22 @@ export class BuildingDamage {
   private settling = new Set<Site>();
   register(geometry: InstancedBufferGeometry, owners: Int32Array) {
     const attribute = (key: string) => geometry.getAttribute(key) as InstancedBufferAttribute;
-    this.batches.push({ facade: geometry.hasAttribute("aStyle"), owners, pos: attribute("aPos"), size: attribute("aSize"), tint: attribute("aTint") });
+    const batch={facade:geometry.hasAttribute("aStyle"),owners,pos:attribute("aPos"),size:attribute("aSize"),tint:attribute("aTint")};
+    this.batches.push(batch);
+    // A distant building can have collapsed before its trim came into range.
+    if(this.touched.size){
+      const changed=new Set<Site>();
+      for(let i=0;i<owners.length;i++){
+        const site=this.touched.get(owners[i]);
+        if(site){site.rows.push(this.row(batch,i));changed.add(site);}
+      }
+      for(const site of changed)this.apply(site,site.progress);
+    }
+  }
+
+  private row(batch:Batch,i:number):Row {
+    const {pos,size,tint}=batch;
+    return {batch,i,y:pos.getY(i),height:size.getY(i),red:tint.getX(i),green:tint.getY(i),blue:tint.getZ(i),flags:tint.getW(i),sizeW:size.getW(i)};
   }
 
   strike(id: number, ground: number, height: number, nearby: SolidBox[], count: number, burst = false) {
@@ -50,9 +65,9 @@ export class BuildingDamage {
     if (!site) {
       const rows: Row[] = [];
       for (const batch of this.batches) {
-        const { owners, pos, size, tint } = batch;
+        const { owners } = batch;
         for (let i = owners.indexOf(id); i >= 0; i = owners.indexOf(id, i + 1)) {
-          rows.push({ batch, i, y: pos.getY(i), height: size.getY(i), red: tint.getX(i), green: tint.getY(i), blue: tint.getZ(i), flags: tint.getW(i), sizeW: size.getW(i) });
+          rows.push(this.row(batch,i));
         }
       }
       const bounds = [];

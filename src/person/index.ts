@@ -3,9 +3,11 @@ import { EARTH } from "../earth/layout";
 import type { Suit, SuitBones } from "../eva/suit";
 import { loadScannedBody, makeScannedBody, type ScannedBody } from "./fullScan";
 import { PersonAsset } from "./asset";
+import { suitGeometry, type AttributeData, type SuitGeometry } from "./suitGeometry";
 import { Mover, type PersonPose, type Wheel } from "./gait";
 import { BONE_INDEX, DIMS, HEAD_AT } from "./rig";
-import { depthMaterial, eyeMaterial, hairMaterial, skinMaterial, suitMaterial, type Look, type Uniforms } from "./shade";
+import {stageTexture} from "../engine/textureStream";
+import { makePatches, sharedTextures, depthMaterial, eyeMaterial, hairMaterial, skinMaterial, suitMaterial, type Look, type Uniforms } from "./shade";
 import { SelfShadow } from "./shadow";
 import { BodySkeleton, createBones } from "./skeleton";
 
@@ -20,6 +22,7 @@ export type { PersonPose, Wheel } from "./gait";
 export { strideAt } from "./gait";
 
 export interface PersonOptions {
+  prepareSuit?: (model:Object3D)=>Promise<unknown>;
   /** Lit by the Earth's sun and sky (default), or by the scene's own lamps. */
   earth?: boolean;
   /** Linear-light colours. */
@@ -161,7 +164,7 @@ export function createPerson(opts: PersonOptions = {}): Person {
     return o;
   };
 
-  const build = (a: PersonAsset) => {
+  const build = async (kit: SuitGeometry) => {
     if (disposed) return;
     // Three figures: face to face, across a room (coarser hair, plainer clothes), and across the airfield.
     const lod = new LOD(), close = new Group(), near = new Group(), far = new Group();
@@ -169,48 +172,35 @@ export function createPerson(opts: PersonOptions = {}): Person {
     // Distances count from the LOD's origin: his face, not the ground between his feet.
     lod.position.y = 1.6;
     for (const g of [close, near, far]) g.position.y = -1.6;
-    const at = (arr: ArrayLike<number> & ArrayBufferView, n: number, norm = false) => new BufferAttribute(arr as never, n, norm);
-    // Skin: head, then hands, in one set of vertices.
-    const skin: Attrs = {
-      position: at(a.points("skin.pos"), 3), normal: at(a.normals("skin.nor", 12), 4, true), skinIndex: at(a.bytes("skin.bi"), 4), skinWeight: at(a.bytes("skin.bw"), 4, true),
-      aA: at(a.bytes("skin.mA"), 4, true), aB: at(a.bytes("skin.mB"), 4, true), aO: at(a.bytes("skin.ao"), 1, true),
-    };
+    const {noise,locks}=sharedTextures(kit.pores);
+    const name=opts.name??"SAAD",patches=makePatches(name);
+    if(opts.prepareSuit){
+      await Promise.all([noise,locks,patches].map(map=>stageTexture(map)));
+      if(disposed){patches.dispose();return;}
+    }
+    const skin=attributes(kit.skin);
     const skinMat = skinMaterial(earth, uniforms, look), skinDepth = depthMaterial("skin", uniforms), suitDepth = depthMaterial("suit", uniforms), y = skin.position;
-    for (const [name, to] of [["skin.idx0", near], ["skin.idx1", far]] as const) {
+    for (const [idx, to] of [[kit.face, near], [kit.farFace, far]] as const) {
       const also = to === near ? [near, close] : [far];
-      const idx = a.index(name);
       let cut = 0;
       while (cut < idx.length && y.getY(idx[cut]) > 1.35) cut += 3;
       const face = shape(skin, idx.slice(0, cut)), palms = shape(skin, idx.slice(cut));
       for (const l of also) heads.push(skinned(face, skinMat, l)), hands.push(skinned(palms, skinMat, l));
       shadow.add(skinned(shape(skin, idx), skinDepth, null), to === near);
     }
-    // Clothes: two drapes, blended by how far the joints are bent.
-    const mm = a.meta("suit.mat").mats!, which = a.bytes("suit.mat"), ao = a.bytes("suit.ao"), n = which.length, col = new Uint8Array(n * 4), par = new Uint8Array(n * 4), uv = a.bytes("suit.uv");
-    for (let i = 0; i < n; i++) {
-      const m = mm[which[i]];
-      for (let k = 0; k < 3; k++) col[i * 4 + k] = Math.sqrt(m.c[k]) * 255;
-      col[i * 4 + 3] = ao[i];
-      par[i * 4] = m.r * 255;
-      par[i * 4 + 1] = m.m * 255;
-      par[i * 4 + 2] = m.w * 255;
-      par[i * 4 + 3] = which[i] === PATCH && uv[i * 2] + uv[i * 2 + 1] > 0 ? 255 : 0;
-    }
-    const suit: Attrs = {
-      position: at(a.points("suit.pos"), 3), normal: at(a.normals("suit.nor", 10), 4, true), aN1: at(a.normals("suit.nor1", 9), 4, true), aD: at(a.steps("suit.d"), 3),
-      skinIndex: at(a.bytes("suit.bi"), 4), skinWeight: at(a.bytes("suit.bw"), 4, true), aFlex: at(a.bytes("suit.flex"), 4, true), aCol: at(col, 4, true), aPar: at(par, 4, true), aUv: at(uv, 2, true),
-    };
-    const suitMat = suitMaterial(earth, uniforms, cloth, opts.name ?? "SAAD"), suitNear = shape(suit, a.index("suit.idx0")), suitMid = shape(suit, a.index("suit.idxM")), suitFar = shape(suit, a.index("suit.idx1"));
+    const suit=attributes(kit.suit);
+    const suitMat = suitMaterial(earth,uniforms,cloth,name,patches), suitNear = shape(suit, kit.detail), suitMid = shape(suit, kit.medium), suitFar = shape(suit, kit.distant);
     skinned(suitMid, suitMat, near), skinned(suitNear, suitMat, close);
     skinned(suitFar, suitMat, far);
     shadow.add(skinned(suitMid, suitDepth, null), true);
     shadow.add(skinned(suitFar, suitDepth, null), false);
     // Hair.
-    const hairMat = hairMaterial(earth, uniforms, look), hairNear = cards(a, 3, 1.7);
-    heads.push(skinned(cards(a, 1, 1), hairMat, close, 1), skinned(hairNear, hairMat, near, 1), skinned(cards(a, 22, 4.2), hairMat, far, 1));
+    const [hairClose,hairNear,hairFar]=kit.hair.map(h=>shape(attributes(h.attrs),h.index));
+    const hairMat = hairMaterial(earth, uniforms, look);
+    heads.push(skinned(hairClose, hairMat, close, 1), skinned(hairNear, hairMat, near, 1), skinned(hairFar, hairMat, far, 1));
     shadow.add(skinned(hairNear, depthMaterial("hair", uniforms), null), true);
     // Eyes.
-    const info = a.meta("hair.info");
+    const info = kit.info;
     blinkTurn = info.turn!;
     for (const c of ["L", "R"] as const) {
       const s = c === "L" ? -1 : 1, e = eyeMaterial(earth, uniforms, look, info.lids!, info.fissure!, s), ball = eyeball(s, BONE_INDEX[`eye${c}`], 30, 40), dot = eyeball(s, BONE_INDEX[`eye${c}`], 6, 14);
@@ -220,12 +210,14 @@ export function createPerson(opts: PersonOptions = {}): Person {
     if (env) person.setEnvMap(env);
     person.setHeadVisible(headOn);
     person.setArms(!bare.value);
+    if(opts.prepareSuit)await opts.prepareSuit(lod);
+    if(disposed)return;
     root.add(lod);
     original=lod;
     selectBody();
   };
 
-  const ready=PersonAsset.load().then(build);
+  const ready=PersonAsset.load().then(prepareSuit).then(build);
   // Direct Earth visits can start without awaiting the suit.
   if(earth)void ready.catch(error=>{if(!disposed)console.warn("Suit unavailable",error);});
   const person: Person = {
@@ -292,52 +284,31 @@ export function createPerson(opts: PersonOptions = {}): Person {
   person.rest();
   return person;
 }
-const IDENTITY = new Group().matrix, BOUNDS = new Sphere(new Vector3(0, 0.95, -0.1), 1.25), PATCH = 6;
-
-/** Locks of hair as ribbons, brows and lashes as thin ones; every `step`-th, `fat` times as wide. */
-function cards(a: PersonAsset, step: number, fat: number) {
-  const P = a.points("hair.pts"), N = a.normals("hair.n", 8), I = a.bytes("hair.info"), pos: number[] = [], nor: number[] = [], tan: number[] = [], par: number[] = [], bi: number[] = [], bw: number[] = [], idx: number[] = [];
-  const t = new Vector3(), n = new Vector3(), side = new Vector3(), m = new Vector3(), HEAD = BONE_INDEX.head, LIDS = [HEAD, BONE_INDEX.lidL, BONE_INDEX.lidR];
-  for (let l = 0, o = 0; l < I.length / 6; l++) {
-    const [len, w20, rnd, kind, bone, share] = I.subarray(l * 6, l * 6 + 6), at = o;
-    o += len;
-    // Clipped hair stays single hairs across a room too, two for eight and wider: as ribbons it looks like scales.
-    const short = !kind && step <= 3 && len < 6;
-    if (kind === 0 ? !short && l % step : step > 1 && kind === 2) continue;
-    const half = (w20 / 40000) * (kind ? 1 : fat);
-    n.set(-N[l * 4], N[l * 4 + 1], -N[l * 4 + 2]).normalize();
-    // Close up every lock is three, side by side, of different length and height; clipped hair is single hairs, six for one.
-    const MANY = short ? (step === 1 ? 8 : 2) : 3, luck = (k: number) => ((Math.sin((l * 7 + k) * 12.9898) * 43758.5453) % 1 + 1) % 1 - 0.5;
-    for (let c = 0; c < (kind || (step > 1 && !short) ? 1 : MANY); c++) {
-    const twin = !kind && step === 1, MID = (MANY - 1) / 2, shift = short ? luck(c) * 0.0034 : twin ? (c - MID) * 0.8 * half : 0, slip = short ? luck(c + 40) * 0.0034 : 0, lift = twin ? ((c * 2) % MANY) * 0.0005 : 0, cutAt = twin ? 1 - 0.13 * ((c + rnd) % MANY) : 1;
-    // Clipped hair is too short to bend: root and tip will do.
-    for (let i = 0; i < len; i += short ? len - 1 : 1) {
-      const p = (at + i) * 3, q0 = (at + Math.max(0, i - 1)) * 3, q1 = (at + Math.min(len - 1, i + 1)) * 3;
-      t.set(P[q0] - P[q1], P[q1 + 1] - P[q0 + 1], P[q0 + 2] - P[q1 + 2]).normalize();
-      side.crossVectors(t, n).normalize();
-      m.crossVectors(side, t).normalize();
-      // A lock is round: its edges face outwards.
-      const v = i / (len - 1), taper = kind ? 1.05 - v ** 1.4 : 1 - v * v * 0.6, wide = short ? (step === 1 ? 0.00013 : 0.0003) * (1.08 - v) : half * taper * (twin ? 0.5 : 1), back = i && cutAt < 1 ? (1 - cutAt) * v : 0;
-      for (const s of [-1, 1]) {
-        const off = shift + s * wide;
-        pos.push(-(P[p] + (P[at * 3] - P[p]) * back) / 1000 + side.x * off + n.x * lift * v + t.x * slip, HEAD_AT.y + (P[p + 1] + (P[at * 3 + 1] - P[p + 1]) * back) / 1000 + side.y * off + n.y * lift * v + t.y * slip, HEAD_AT.z - (P[p + 2] + (P[at * 3 + 2] - P[p + 2]) * back) / 1000 + side.z * off + n.z * lift * v + t.z * slip);
-        const b = kind ? 0.2 : 0.45;
-        nor.push(m.x + side.x * s * b, m.y + side.y * s * b, m.z + side.z * s * b);
-        tan.push(t.x, t.y, t.z);
-        par.push(v * 255, s > 0 ? 255 : 0, (rnd + c * 97) & 255, short ? 64 : kind * 127);
-        bi.push(LIDS[bone], HEAD, 0, 0);
-        bw.push(bone ? share : 255, bone ? 255 - share : 0, 0, 0);
-      }
-      if (i) { const w = pos.length / 3 - 2; idx.push(w - 2, w - 1, w, w - 1, w + 1, w); }
-    }
-    }
-  }
-  const unit = (v: number[]) => { const out = new Int8Array((v.length / 3) * 4); for (let i = 0; i < v.length / 3; i++) { const l = 127 / Math.hypot(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]); for (let k = 0; k < 3; k++) out[i * 4 + k] = v[i * 3 + k] * l; } return out; };
-  return shape({
-    position: new BufferAttribute(new Float32Array(pos), 3), normal: new BufferAttribute(unit(nor), 4, true), aT: new BufferAttribute(unit(tan), 4, true), aH: new BufferAttribute(new Uint8Array(par), 4, true),
-    skinIndex: new BufferAttribute(new Uint8Array(bi), 4), skinWeight: new BufferAttribute(new Uint8Array(bw), 4, true),
-  }, new Uint32Array(idx));
+const IDENTITY = new Group().matrix, BOUNDS = new Sphere(new Vector3(0, 0.95, -0.1), 1.25);
+function attributes(source:Record<string,AttributeData>):Attrs {
+  const attrs:Attrs={};
+  for(const [name,{array,size,normalized}] of Object.entries(source))
+    attrs[name]=new BufferAttribute(array,size,normalized);
+  return attrs;
 }
+
+async function prepareSuit(asset:PersonAsset){
+  if(typeof Worker==="undefined")return suitGeometry(asset);
+  let worker:Worker|undefined;
+  try{
+    const w=worker=new Worker(new URL("./suit.worker.ts",import.meta.url),{type:"module"});
+    return await new Promise<SuitGeometry>((resolve,reject)=>{
+      w.onmessage=e=>resolve(e.data);
+      w.onerror=e=>{e.preventDefault();reject(e);};
+      w.onmessageerror=reject;
+      // Clone the compressed source. Its original remains in the shared cache.
+      w.postMessage(asset);
+    });
+  }catch{
+    return suitGeometry(asset);
+  }finally{worker?.terminate();}
+}
+
 /** Front of an eyeball: 12.3 mm, with the cornea (7.8 mm) standing out of it. */
 function eyeball(s: number, bone: number, rows: number, seg: number) {
   const R = 12.3, C = 7.8, limb = 5.9, c0 = Math.sqrt(R * R - limb * limb) - Math.sqrt(C * C - limb * limb), pos: number[] = [], nor: number[] = [], bi: number[] = [], bw: number[] = [], idx: number[] = [];

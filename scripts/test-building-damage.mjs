@@ -58,7 +58,11 @@ for(let i=0;i<mesh.count;i++){
   const p=v.setFromMatrixPosition(m),b=out.find(q=>Math.abs(q.x-p.x)<.0001&&Math.abs(q.z-p.z)<.0001);
   assert.ok(b && b.building===9);eq(b.y0,p.y);eq(b.y1,p.y+m.elements[5]);
 }
+// New York binds trim on approach, possibly after a remote strike.
+const lateTrim=geometry(false,62,2);
+assert.deepEqual(snapshot(lateTrim),snapshot(kit));
 damage.reset();rubble.reset();
+assert.deepEqual(snapshot(lateTrim),original[2]);
 assert.deepEqual([walls,upper,kit].map(snapshot),original);
 assert.deepEqual(power,[[9,false],[9,true]]);eq(bounds[1].y1,77);
 assert.equal(rubble.append(100,80,20,out,0),0);assert.equal(damage.stage(9),0);

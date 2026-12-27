@@ -1,11 +1,10 @@
-import { TextureLoader } from "three";
+import {sharedPhoto} from "../engine/textureStream";
 
 // One linear data map for the whole cast. See scripts/person/bake-scan.mjs.
 // R = registered depth, G = high-pass displacement, B = specular response.
 function loadScan() {
-  const ready = { value: 0 };
-  const texture = new TextureLoader().load(import.meta.env.BASE_URL + "earth/skin-relief.png", () => ready.value = 1);
-  return { uScan: { value: texture }, uScanReady: ready };
+  const {map,ready}=sharedPhoto("skin-relief.png",false);
+  return { uScan: map, uScanReady: ready };
 }
 let shared: ReturnType<typeof loadScan> | undefined;
 export const scanSurface = () => shared ??= loadScan();

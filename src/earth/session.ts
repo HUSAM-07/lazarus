@@ -167,7 +167,16 @@ export class EarthSession {
     host.hudRoot.append(this.instruments,this.credit);
     this.map = new PlayerMap(host.hudRoot);
     this.dialogue = new StreetDialogue(host.hudRoot, () => this.streetAudio);
-    this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, (this.pilot = createPerson()), host.crew);
+    this.pilot=createPerson({prepareSuit:async model=>{
+      if(!this.active)return; // The regular warm-up includes it before arrival.
+      // Late first-person sleeves need the same HDR variant as the active scene.
+      const previous=renderer.getRenderTarget();
+      try{
+        renderer.setRenderTarget(host.composer.inputBuffer);
+        return renderer.compileAsync(model,camera,this.world.scene);
+      }finally{renderer.setRenderTarget(previous);}
+    }});
+    this.walk = new EarthWalk(this.world.scene, this.world.ground, this.world.solids, ship.root, ship.belly!, this.pilot, host.crew);
     this.helicopter = new Helicopter(this.world.scene,this.world.ground,this.world.solids,host.hudRoot,this.pilot,host.audioOut,host.toast,host.quality === "low");
     this.walk.helicopter = this.helicopter;
     this.world.solids.add(this.helicopter);
@@ -304,7 +313,8 @@ export class EarthSession {
     renderer.setRenderTarget(composer.inputBuffer);
     const jobs = [
       renderer.compileAsync(this.world.scene, camera, this.world.scene),
-      this.pilot.ready.then(() => renderer.compileAsync(this.pilot.root, camera, this.world.scene)),
+      // The animated pilot preview is already drawable while the full suit streams.
+      renderer.compileAsync(this.pilot.root, camera, this.world.scene),
     ];
     // The ship as it will look under this sky: another environment map can mean another program.
     if (this.world.light.env) {

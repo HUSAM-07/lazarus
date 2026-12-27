@@ -85,9 +85,9 @@ All integers are little endian. The atlas starts with four unsigned 32-bit value
 
 ## Rendering and verification
 
-Direct Dubai starts build the Gulf coast and the shared sky independently of New York. Intercity flights prepare the destination before departure. The menu can start the work after a short hover or keyboard focus on a Dubai option. On a return visit, the last selected region in local storage can trigger this preparation while the menu is open. The automatic return preload respects data saver.
+Direct Dubai starts build the Gulf coast and the shared sky independently of New York. Intercity flights prepare the destination before departure. Hovering over or focusing a city option starts preparing that region. On a fresh desktop profile with a fine pointer, pausing on the main menu for 750 ms prepares Dubai by default. On return visits the game uses the last city. Data saver, a reported 2G or 3G connection and hidden tabs suppress speculative starts. This trades extra background bandwidth on the game menu for a shorter wait after selection. The public landing page stays independent.
 
-Session and district scripts take priority over map data. District initialization starts the survey, land and park requests once these modules have loaded. The production build checks a lossless round trip of the survey before compressing it. If the compressed file fails, the browser requests the original atlas. A small layer of tall buildings and major roads ships with the production Dubai module. If the full map is still pending after terrain generation and a 110 ms grace period, play starts on that layer with the handcrafted streets. The background job stages the remaining surveyed buildings, collisions, roads, ground plan, parks and shadows together. The navigation chart refreshes offscreen. If both downloads fail the skyline and handcrafted areas remain playable until a reload. A worker produces the coastline, normals and dune heights in parallel. The same calculation can run in slices on the main thread.
+Session and district scripts take priority over map data. District initialization starts the survey, land and park requests once these modules have loaded. The production build checks a lossless round trip of the survey before compressing it. If the compressed file fails, the browser requests the original atlas. A small layer of tall buildings and major roads ships with the production Dubai module. Direct production starts use this layer and the handcrafted streets immediately, even on a cache hit. The full survey is prepared separately. The preview uses a smaller ground texture until the full-resolution plan has reached the GPU. The background job stages the remaining surveyed buildings, collisions, roads, ground plan, parks and shadows together. The navigation chart refreshes offscreen. If both downloads fail the skyline and handcrafted areas remain playable until a reload. A worker produces the coastline, normals and dune heights in parallel. The same calculation can run in slices on the main thread.
 
 The game retains the whole spatial index for collision, navigation and shadows. The renderer sizes each 1,250 m tile's building buffers by distance. The reflection pass shares those buffers. Road strips near the player appear first and a small time budget per frame fills the surrounding ring. Distant details give way to the mipmapped ground plan and skyline. Low mode has a smaller detail budget.
 
@@ -95,7 +95,9 @@ Resident scans stream nearest first within 90 m, two people at a time. Animated 
 
 The production player bundle includes a small, vertex-coloured version of the pilot derived from the same scan at build time. It uses the same joints while the full scan and its two maps download. If the scan fails, the original fitted suit takes over as soon as it is available. The survey and body downloads retry once after nine seconds without new bytes. The second attempt allows twenty seconds of inactivity. Leaving the streaming radius cancels the request without retrying.
 
-`test-dubai-entry.mjs` times the menu click, first Dubai HUD, and first in-world map with the pedestrian HUD active for on-foot starts. It records network timings, startup long tasks and frame intervals, with screenshots and JSON when given a directory. Compare an immediate click with a prepared menu separately. The frame sample starts 1.1 seconds after arrival.
+In both regions a worker builds pilot geometry and the skin noise volume. A shared queue admits one decoded character or paving texture per animation frame. Existing materials remain visible until their replacement is ready.
+
+`test-dubai-entry.mjs` times the menu click, first city HUD, and first in-world map with the pedestrian HUD active for on-foot starts. For the rooftop flight it measures the first active New York HUD. It records network timings, startup long tasks and frame intervals, with screenshots and JSON when given a directory. Compare an immediate click with a prepared menu separately. The frame sample starts 1.1 seconds after arrival.
 
 Run the following checks with a local dev server and GAME_URL pointing at its origin. The visits test also runs against the production preview or public site using the regular user interface. Set SHOTS to a directory for screenshots. Set FLY=1 for a real-time takeoff.
 
@@ -115,6 +117,10 @@ node scripts/test-dubai-walk.mjs
 node scripts/test-intercity.mjs
 node scripts/test-intercity.mjs --from-dubai
 node scripts/test-dubai-entry.mjs burj /tmp/burj-cold
+DWELL=4500 CHECK_DETAIL=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-first-menu
+BURST=1 CHECK_DETAIL=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-burst
+node scripts/test-dubai-entry.mjs rooftop /tmp/nyc-cold
+node --test scripts/test-city-streaming.mjs scripts/test-building-damage.mjs
 HOVER=1 DWELL=6000 node scripts/test-dubai-entry.mjs marina /tmp/marina-prepared
 FALLBACK=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-fallback
 DELAY_MAP=6500 node scripts/test-dubai-entry.mjs burj /tmp/burj-streaming

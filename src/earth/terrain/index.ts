@@ -98,13 +98,15 @@ export function createTerrain(): Terrain {
         await ctx.breathe();
       }
       detail.done();
-      const t = maps(), baker = new Baker(ctx.renderer, ctx.breathe);
+      const t = maps(), baker = new Baker(ctx.renderer, ctx.breathe,ctx.fastStart);
       const land = await bones;
+      performance.mark("earth:land");
       (parkTexture.image.data as Uint8Array).set(land.park.map);
       parkTexture.needsUpdate = true;
       ctx.renderer.initTexture(parkTexture);
       await ctx.breathe();
       await baker.run(land, t, field, low ? 80 : 160);
+      performance.mark("earth:erosion");
       baker.dispose();
       const material = terrainMaterial(
         { inner: t.inner.texture, outer: t.outer.texture, innerSlope: t.innerSlope.texture, outerSlope: t.outerSlope.texture, innerMask: t.innerMask.texture, outerMask: t.outerMask.texture, detail: detail.target.texture, noise: detail.noise.texture, park: parkTexture },

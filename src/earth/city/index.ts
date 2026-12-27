@@ -35,6 +35,7 @@ import { planStreets } from "./streets";
  * "Less detail" is another slice of the same index buffer (a box with cornices or without): no swaps.
  */
 export interface City extends EarthModule {
+  preparePlan(ctx: EarthCtx): Promise<void>;
   readonly solids: Solids;
   strike(box: SolidBox, burst?: boolean): boolean;
   readonly damageRevision: number;
@@ -104,7 +105,8 @@ export function createCity(): City {
   let revision = 0;
   const chunks: Chunk[] = [];
   const sorted: { mesh: Mesh; late: number }[] = [];
-  const kits: { x: number; z: number; range: number; mesh: Mesh; tanks: boolean }[] = [];
+  type DetailCell={x:number;z:number;range:number;tanks:boolean;mesh?:Mesh;create?():Mesh;distance:number};
+  const kits:DetailCell[]=[], waiting:DetailCell[]=[];
   const sheets: { near: Mesh; far: Mesh; flat: number; all: number }[] = [];
   const uPx = { value: 900 }, uCut = { value: new Vector2() }, uNoise = { value: noiseTexture() }, uSigns: { value: ReturnType<typeof signTexture> | null } = { value: null };
   const trash: { dispose(): void }[] = [uNoise.value];
@@ -193,10 +195,14 @@ export function createCity(): City {
     return geometry;
   };
 
+  let layout: ReturnType<typeof planStreets> | undefined;
+  async function preparePlan(ctx:EarthCtx) { await (layout ??= planStreets(ctx.breathe)); }
+
   async function init(ctx: EarthCtx) {
     const h = ctx.height, breathe = ctx.breathe;
     low = ctx.quality === "low";
-    const streets = await planStreets(breathe);
+    const streets = await (layout ?? planStreets(breathe));
+    layout=undefined;
     await breathe();
     const ribbons = planRibbons(streets, h);
     for (const r of ribbons) if (r.deck) solids.addDeck(r.pts, r.half);
@@ -276,6 +282,12 @@ export function createCity(): City {
     for (let i = 0; i < plan.kits.length; i++) {
       if (i % 4000 === 0) await breathe();
       const k = plan.kits[i];
+      // Physics is resident from the start, even on a block never drawn.
+      if(k.kind===Kit.Stoop){
+        const y=feet[k.building]+k.y,c=Math.cos(k.angle),s=Math.sin(k.angle);
+        for(const [d,top] of [[k.sz,.55],[k.sz*.5,1.2]])
+          solids.add({building:k.building,x:k.x+s*d/2,z:k.z+c*d/2,hx:k.sx/2,hz:d/2,angle:k.angle,y0:y-1,y1:y+top});
+      }
       let m = byKind.get(k.kind);
       if (!m) byKind.set(k.kind, (m = new Map()));
       file(m, k, sizeOf(k.kind));
@@ -284,22 +296,26 @@ export function createCity(): City {
       const base = kitGeometry(kind), size = sizeOf(kind);
       trash.push(base);
       for (const [key, list] of squares) {
-        const n = list.length, pos = new Float32Array(n * 4), dim = new Float32Array(n * 4), tint = new Float32Array(n * 4), [i, j] = key.split(",").map(Number);
-        list.forEach((k, m) => {
-          const y = feet[k.building] + k.y;
-          pos.set([k.x, y, k.z, k.angle], m * 4);
-          dim.set([k.sx, k.sy, k.sz, k.storeys], m * 4);
-          tint.set([...k.tint, plan!.buildings[k.building].canyon], m * 4);
-          if (kind !== Kit.Stoop) return;
-          const c = Math.cos(k.angle), s = Math.sin(k.angle);
-          for (const [d, top] of [[k.sz, 0.55], [k.sz * 0.5, 1.2]]) solids.add({ building: k.building, x: k.x + (s * d) / 2, z: k.z + (c * d) / 2, hx: k.sx / 2, hz: d / 2, angle: k.angle, y0: y - 1, y1: y + top });
-        });
-        const g = instanced(base, { aPos: pos, aSize: dim, aTint: tint }, n);
-        damage.register(g, Int32Array.from(list, k => k.building));
-        g.boundingSphere = sphere(list, 0, kind === Kit.Tank ? 160 : 60, 20);
-        const mesh = show(g, kind === Kit.Escape ? lattice : solidKit, "kit", kind === Kit.Escape ? 8 : 1);
-        kits.push({ x: (i + 0.5) * size, z: (j + 0.5) * size, range: KIT_RANGE[kind] + size / 2, mesh, tanks: kind === Kit.Tank });
-        await breathe();
+        const [i,j]=key.split(",").map(Number);
+        const cell:DetailCell={
+          x:(i+.5)*size,z:(j+.5)*size,range:KIT_RANGE[kind]+size/2,tanks:kind===Kit.Tank,distance:0,
+          create(){
+            const n=list.length,pos=new Float32Array(n*4),dim=new Float32Array(n*4),tint=new Float32Array(n*4);
+            list.forEach((k,m)=>{
+              pos.set([k.x,feet[k.building]+k.y,k.z,k.angle],m*4);
+              dim.set([k.sx,k.sy,k.sz,k.storeys],m*4);
+              tint.set([...k.tint,plan!.buildings[k.building].canyon],m*4);
+            });
+            const g=instanced(base,{aPos:pos,aSize:dim,aTint:tint},n);
+            damage.register(g,Int32Array.from(list,k=>k.building));
+            g.boundingSphere=sphere(list,0,kind===Kit.Tank?160:60,20);
+            return show(g,kind===Kit.Escape?lattice:solidKit,"kit",kind===Kit.Escape?8:1);
+          },
+        };
+        // One sample of each kind for the initial shader compile.
+        if(key===squares.keys().next().value){cell.mesh=cell.create!();cell.create=undefined;}
+        kits.push(cell);
+        if(kits.length%128===0)await breathe();
       }
     }
 
@@ -378,11 +394,29 @@ export function createCity(): City {
       far.instanceCount = d < 2600 ? c.all : c.town;
       if (c.small) c.small.visible = d < 550;
     }
+    waiting.length=0;
     for (const c of kits) {
-      c.mesh.visible = Math.hypot(cam.x - c.x, Math.max(0, cam.y - 60), cam.z - c.z) < c.range * k + 100;
+      c.distance=Math.hypot(cam.x-c.x,Math.max(0,cam.y-60),cam.z-c.z)-c.range*k-100;
+      if(!c.mesh){
+        if(c.distance<300)waiting.push(c);
+        continue;
+      }
+      c.mesh.visible=c.distance<0;
       if (c.tanks && c.mesh.visible) {
         const r = off(c.x, c.z, CHUNK / 2, 60) < 700 * k ? TANK_LOD.near : TANK_LOD.far;
         c.mesh.geometry.setDrawRange(r[0], r[1]);
+      }
+    }
+    if(waiting.length){
+      // Prepare cells ahead of the camera with limited new batches per draw.
+      const deadline=performance.now()+1.2;
+      waiting.sort((a,b)=>a.distance-b.distance);
+      for(let i=0;i<Math.min(8,waiting.length);i++){
+        const c=waiting[i];
+        c.mesh=c.create!();
+        c.mesh.visible=c.distance<0;
+        c.create=undefined;
+        if(performance.now()>deadline)break;
       }
     }
     // A kerb is 12 cm high: under a third of a pixel from 600 m on.
@@ -396,7 +430,7 @@ export function createCity(): City {
   }
 
   const city: City = {
-    name: "city",
+    name: "city", preparePlan,
     object,
     get plan() {
       return plan;

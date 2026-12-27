@@ -66,6 +66,8 @@ export interface EarthCtx {
    * `await ctx.breathe()` between slices of work; it resolves on a later task when over budget.
    */
   breathe(): Promise<void>;
+  /** True only behind an opaque loading screen. GPU passes can run in batches. */
+  fastStart?(): boolean;
 }
 
 /** What modules may read each frame. Don't keep references to it. */

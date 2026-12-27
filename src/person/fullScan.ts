@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Matrix4, Mesh, Sphere, SRGBColorSpace, Texture, Vector3, type Group } from "three";
+import { stageTexture } from "../engine/textureStream";
 import { streamAsset } from "../engine/streamAsset";
 import { scanMaterial } from "./scanMaterial";
 import { BONES, BONE_INDEX } from "./rig";
@@ -110,6 +111,7 @@ export async function loadScannedBody(id:number,signal:AbortSignal,low=false){
     tex.flipY=false;tex.anisotropy=reduce?1:4;
     tex.needsUpdate=true;
     images.push(tex);
+    await stageTexture(tex,signal);
     return tex;
   }
   // Wait for all decodes on failure too. A district may have been unloaded

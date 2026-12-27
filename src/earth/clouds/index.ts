@@ -232,7 +232,7 @@ export function createClouds(): EarthClouds {
     async init(ctx) {
       pass = new CloudPass(ctx.camera, ctx.quality === "low");
       const c = await bakeCells(ctx.breathe), g = await bakeRegion(ctx.breathe), blue = await bakeBlueNoise(ctx.breathe);
-      const n = await bakeNoise(ctx.renderer, ctx.breathe);
+      const n = await bakeNoise(ctx.renderer, ctx.breathe,ctx.fastStart);
       const u = pass.u;
       u.tCells.value = c.tex;
       u.tRegion.value = g.tex;

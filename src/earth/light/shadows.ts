@@ -273,7 +273,7 @@ export class StaticShadows {
           rt.viewport.set(left * n, row, wide, rows);
           pass(renderer, store, rt, sheet);
         });
-        if (row % (BAND * 3) === 0) await nextFrame();
+        if (row % (BAND * 3) === 0 && !ctx.fastStart?.()) await nextFrame();
         await ctx.breathe();
       }
       rects[k].set(u0, v0, 1 / L.su, 1 / L.sv);

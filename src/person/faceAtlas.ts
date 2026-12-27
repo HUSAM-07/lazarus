@@ -1,11 +1,8 @@
-import { SRGBColorSpace, TextureLoader } from "three";
+import {sharedPhoto} from "../engine/textureStream";
 
 function loadFaces() {
-  const ready = { value: 0 };
-  const texture = new TextureLoader().load(import.meta.env.BASE_URL + "earth/faces.jpg", () => { ready.value = 1; });
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
-  return { uFaces: { value: texture }, uFacesReady: ready };
+  const {map,ready}=sharedPhoto("faces.jpg",true);
+  return { uFaces: map, uFacesReady: ready };
 }
 let shared: ReturnType<typeof loadFaces> | undefined;
 export const faceAtlas = () => shared ??= loadFaces();

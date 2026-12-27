@@ -21,10 +21,14 @@ export function startGrid(){
   });
 }
 export async function loadGrid(){
-  const result=await startGrid();
-  grid=undefined;
+  const task=startGrid();
+  const result=await task;
+  if(grid===task)grid=undefined;
   return result;
 }
+
+/** Drop an unused speculative grid after a different game mode wins. */
+export function releaseGrid(){grid=undefined;}
 
 let greenery:Promise<ParkData|null>|undefined;
 export function loadParks():Promise<ParkData|null>{

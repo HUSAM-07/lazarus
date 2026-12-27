@@ -125,13 +125,14 @@ export function createLight(): EarthLight {
     async init(ctx) {
       renderer = ctx.renderer;
       air = new Atmosphere(renderer);
-      await air.bake(ctx.breathe);
+      const fast=ctx.fastStart;
+      await air.bake(ctx.breathe,fast);
       u.eSkyTex.value = air.sky.texture;
       u.eAirTex.value = air.haze.texture;
       const amb = u.eAmb.value as Vector3[];
       await air.ambient(ctx.breathe, ENV_GLSL, { eSunDir: u.eSunDir, eAirAt: u.eAirAt, eSkyTex: u.eSkyTex }, amb);
       (u.eSkyColor.value as Vector3).copy(amb[0]).add(amb[2]);
-      await reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe);
+      await reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe,fast);
       env = reflections.ground;
       dome = await Dome.create(renderer, ctx.breathe);
       await ctx.breathe();

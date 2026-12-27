@@ -277,7 +277,7 @@ export class Atmosphere {
     for (const t of [this.sky.texture, this.haze.texture, this.trans.texture, this.multi.texture]) t.wrapS = t.wrapT = ClampToEdgeWrapping;
   }
 
-  async bake(breathe: () => Promise<void>) {
+  async bake(breathe: () => Promise<void>, fast?:()=>boolean) {
     const { renderer } = this;
     const trans = passMaterial(TRANS_FRAG, {}), multi = passMaterial(MULTI_FRAG, { tTrans: this.tables.tTrans }), sky = passMaterial(SKY_FRAG, this.tables);
     await compiled(renderer, breathe, [trans, multi, sky, this.hazePass]);
@@ -289,7 +289,7 @@ export class Atmosphere {
     for (let i = 0; i < SKY_SIZE.h; i++) {
       this.h.value = Math.max(0.001, SKY_TOP * (i / (SKY_SIZE.h - 1)) ** 2);
       offscreen(renderer, () => pass(renderer, sky, this.sky, i));
-      if (i % 4 === 3) await nextFrame();
+      if (i % 4 === 3 && !fast?.()) await nextFrame();
       await breathe();
     }
     for (const m of [trans, multi, sky]) m.dispose();

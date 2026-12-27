@@ -1,4 +1,5 @@
-import {DataTexture, LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping, SRGBColorSpace, TextureLoader, type MeshStandardMaterial} from "three";
+import {stageTexture,streamPhoto} from "../../engine/textureStream";
+import {DataTexture, LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping,  type MeshStandardMaterial} from "three";
 import type {SolidBox} from "../types";
 import {quayX,QUAY,START,END} from "./marinaLayout";
 
@@ -37,7 +38,6 @@ function contactMap(objects:SolidBox[],low:boolean){
 // sampler. Use the existing analytic material if decoding the asset fails.
 export function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:boolean){
   if(typeof document==="undefined")return;
-  const loader=new TextureLoader();
   const contact=contactMap(objects,low),before=mat.onBeforeCompile;
   const stone={value:null as import("three").Texture|null},bump={value:null as import("three").Texture|null};
   const ready={value:0};
@@ -48,18 +48,17 @@ export function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:boolea
     if(loading||disposed||performance.now()<retryAfter)return;
     loading=true;
     void Promise.all(["stone","relief"].map(id=>
-      loader.loadAsync(import.meta.env.BASE_URL+"earth/marina-"+id+".jpg").catch(()=>null)
+      streamPhoto("marina-"+id+".jpg",id==="stone",low?2:4).then(async map=>{
+        map.wrapS=map.wrapT=RepeatWrapping;
+        try{await stageTexture(map);return map;}
+        catch{map.dispose();return null;}
+      }).catch(()=>null)
     )).then(([albedo,detail])=>{
       if(disposed||!albedo||!detail){
         albedo?.dispose();detail?.dispose();
         loading=false;
         retryAfter=performance.now()+15000;
         return;
-      }
-      albedo.colorSpace=SRGBColorSpace;
-      for(const map of [albedo,detail]){
-        map.wrapS=map.wrapT=RepeatWrapping;
-        map.anisotropy=low?2:4;
       }
       stone.value=albedo;bump.value=detail;ready.value=1;
     });

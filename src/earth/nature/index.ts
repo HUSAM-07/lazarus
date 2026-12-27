@@ -1,5 +1,5 @@
 import { Group } from "three";
-import type { EarthFrame, EarthModule } from "../types";
+import type { EarthCtx, EarthFrame, EarthModule } from "../types";
 import { createBirds } from "./birds";
 import { drawFoliage } from "./foliage";
 import { createForest } from "./forest";
@@ -9,16 +9,19 @@ import { createRocks } from "./rocks";
 import { growTrees } from "./trees";
 
 /** Forest, grass, rocks and birds. See docs/earth/nature.md. */
-export function createNature(): EarthModule {
+export function createNature(): EarthModule & { prepareTrees(ctx:EarthCtx): Promise<void> } {
   const object = new Group();
   const parts: { update(f: EarthFrame): void; dispose(): void }[] = [];
+  const trees=(ctx:EarthCtx)=>Promise.all([drawFoliage(ctx.breathe, ctx.quality==="high"?4:1),growTrees(ctx.breathe,ctx.quality==="high"?1:.88)]);
+  let ready:ReturnType<typeof trees>|undefined;
   return {
     name: "nature",
+    async prepareTrees(ctx){await (ready??=trees(ctx));},
     object,
     async init(ctx) {
       await bakeCover(ctx);
-      const leaves = await drawFoliage(ctx.breathe, ctx.quality === "high" ? 4 : 1);
-      const models = await growTrees(ctx.breathe, ctx.quality === "high" ? 1 : 0.88);
+      const [leaves,models]=await (ready??trees(ctx));
+      ready=undefined;
       const height = { tInner: { value: ctx.height.inner }, tOuter: { value: ctx.height.outer } };
       const forest = await createForest(ctx, models, leaves, height);
       await ctx.breathe();

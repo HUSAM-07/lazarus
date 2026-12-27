@@ -161,7 +161,7 @@ interface PmremInternals {
  * PMREMGenerator.fromScene in slices. The generator lists its own passes: we let it run with the drawing step swapped
  * for a note-taker, then replay the notes one mip level at a time.
  */
-async function filtered(renderer: WebGLRenderer, gen: PMREMGenerator, scene: Scene, breathe: () => Promise<void>): Promise<WebGLCubeRenderTarget> {
+async function filtered(renderer: WebGLRenderer, gen: PMREMGenerator, scene: Scene, breathe: () => Promise<void>, fast?:()=>boolean): Promise<WebGLCubeRenderTarget> {
   const p = gen as unknown as PmremInternals;
   if (![p._setSize, p._allocateTarget, p._getSourceTarget, p._applyPMREM, p._renderCube].every((f) => typeof f === "function"))
     return offscreen(renderer, () => gen.fromScene(scene, 0, 0.1, 100));
@@ -177,7 +177,7 @@ async function filtered(renderer: WebGLRenderer, gen: PMREMGenerator, scene: Sce
   for (const j of jobs) {
     for (const [k, v] of j.values) j.material.uniforms[k].value = v;
     offscreen(renderer, () => p._renderCube(out, j.lod, j.material));
-    if (j.lod % 2) await nextFrame();
+    if (j.lod % 2 && !fast?.()) await nextFrame();
     await breathe();
   }
   return out;
@@ -188,7 +188,7 @@ export class SkyReflections {
   private maps: { from: number; rt: WebGLCubeRenderTarget }[] = [];
   private band = 0;
 
-  async bake(renderer: WebGLRenderer, heights: number[], breathe: () => Promise<void>) {
+  async bake(renderer: WebGLRenderer, heights: number[], breathe: () => Promise<void>, fast?:()=>boolean) {
     const gen = new PMREMGenerator(renderer);
     const at = { value: new Vector3() };
     const mesh = new Mesh(screenTriangle, new ShaderMaterial({
@@ -203,7 +203,7 @@ export class SkyReflections {
     await compiled(renderer, breathe, [mesh.material]);
     for (const h of heights) {
       at.value.set(horizonY(h), skySlice(h), 0);
-      this.maps.push({ from: h, rt: await filtered(renderer, gen, scene, breathe) });
+      this.maps.push({ from: h, rt: await filtered(renderer, gen, scene, breathe, fast) });
     }
     gen.dispose();
     mesh.material.dispose();

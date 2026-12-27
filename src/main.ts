@@ -1,3 +1,4 @@
+import { pumpTextures } from "./engine/textureStream";
 import { createPerson, type Person } from "./person";
 import "./ui/styles.css";
 import {
@@ -73,8 +74,24 @@ import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
 import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
-import {startGrid} from "./earth/dubai/stream";
+import {startGrid,releaseGrid} from "./earth/dubai/stream";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
+
+// Discover the flight and district modules while the procedural space menu
+// boots. The initial menu gives the player first choice of which city to prepare.
+const regionKey="lazarus.last-region";
+const connection=(navigator as Navigator & {connection?:{saveData?:boolean;effectiveType?:string}}).connection;
+const mayPrepare=!connection?.saveData && !/[23]g/.test(connection?.effectiveType??"");
+let lastRegion:string|null=null;
+try { lastRegion=localStorage.getItem(regionKey); } catch { /* Storage is optional. */ }
+const districtCode=()=>Promise.all([import("./earth/dubai"),import("./earth/dubai/landmarks")]);
+if(import.meta.env.PROD && mayPrepare && !document.hidden){
+  void import("./earth/session").catch(()=>{});
+  if(lastRegion!=="new-york"){
+    void districtCode().catch(()=>{});
+    void startGrid();
+  }
+}
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = new Hud();
@@ -743,8 +760,7 @@ function boot() {
   function gulfVisit(id:string){
     return id==="workday"?{x:DXB.x,z:DXB.z,workday:true,name:"Dubai · Workday"}:id==="metro"?metro:id==="gates"?gates:GULF_VISITS.find(v=>v.id===id);
   }
-  // A first visit to the menu costs no Dubai assets. Overlap local terrain,
-  // GPU setup and network I/O with a deliberate selection or a repeat visit.
+  // Construct a region on selection, deliberate hover or a return visit.
   let requestedDubai = false;
   function preloadDubai() {
     if (requestedDubai || earthSide?.world.dubaiMap) return;
@@ -753,7 +769,7 @@ function boot() {
     // connection, starting the survey first can starve the session module.
     // District.init starts the large data transfers once the code is ready.
     loadEarth(true);
-    void Promise.all([import("./earth/dubai"), import("./earth/dubai/landmarks")]).catch(() => {});
+    void districtCode().catch(() => {});
     void startGrid();
   }
   function primeDubai() {
@@ -761,20 +777,28 @@ function boot() {
     preloadDubai();
     if (earthSide) void earthSide.prepareDubai().catch(() => {});
   }
-  const menu = document.getElementById("menu")!;
   const dubaiButtons = '.dubai-walks button, [data-action="dubai"]';
-  function hintDubai(event: Event) {
-    const button = event.target instanceof Element && event.target.closest(dubaiButtons);
-    if (!button || requestedDubai) return;
-    setTimeout(() => { if (button.matches(":hover, :focus")) primeDubai(); }, 140);
+  const nyButtons = '[data-action="rooftop"], [data-action="intercity"], [data-mission="m11"]:enabled';
+  let hint=0;
+  function hintCity(event:Event){
+    if(!mayPrepare||mode!=="menu"||!(event.target instanceof Element))return;
+    const button=event.target.closest(dubaiButtons+", "+nyButtons);
+    if(!button)return;
+    clearTimeout(hint);
+    hint=window.setTimeout(()=>{
+      if(mode!=="menu"||!button.matches(":hover, :focus")||document.hidden)return;
+      if(button.matches(nyButtons))loadEarth();
+      else primeDubai();
+    },80);
   }
-  menu.addEventListener("pointerover", hintDubai);
-  menu.addEventListener("focusin", hintDubai);
-  const regionKey = "lazarus.last-region";
-  try {
-    const net = (navigator as Navigator & {connection?:{saveData?:boolean}}).connection;
-    if (!net?.saveData && localStorage.getItem(regionKey) === "dubai") setTimeout(primeDubai, 350);
-  } catch { /* Private storage is optional. */ }
+  for(const type of ["pointerover","focusin"])document.addEventListener(type,hintCity);
+  if(mayPrepare && lastRegion){
+    setTimeout(()=>{
+      if(document.hidden||mode!=="menu"||earthLoading||earthSide)return;
+      if(lastRegion==="dubai")primeDubai();
+      else if(lastRegion==="new-york")loadEarth();
+    },200);
+  }
 
   function launch(id: string) {
     terrainPatch.reset();
@@ -790,8 +814,10 @@ function boot() {
     spacePayload(0);
     const directDubai = intercity && id !== "intercity";
     if (directDubai) preloadDubai();
+    else if(!requestedDubai)releaseGrid();
     try {
       if (directDubai) localStorage.setItem(regionKey, "dubai");
+      else if(def.earth || rooftopStart || intercity)localStorage.setItem(regionKey,"new-york");
       else localStorage.removeItem(regionKey);
     } catch { /* Keep playing without a saved preference. */ }
     if (def.earth || rooftopStart || intercity) loadEarth(directDubai);
@@ -854,7 +880,7 @@ function boot() {
     audio.start();
     audio.launch();
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
-    if (!directDubai) warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
+    if (!(intercity || rooftopStart || spawn.home)) warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
     if (id === "waterfront") return wakeOnPad("Dubai Marina","C for a clear view · Follow the water to Pier 7 · F at shops");
@@ -942,6 +968,7 @@ function boot() {
 
   function toMenu() {
     homeward = 0;
+    if(earthSide)earthSide.world.hurry=false;
     fadeEl.classList.remove("wait");
     fadeEl.textContent = "";
     earthSide?.leave();
@@ -1319,6 +1346,7 @@ function boot() {
   if (import.meta.env.DEV) Object.assign(window, { __hitches: hitches });
   function frame(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000); // clamp: no huge jumps after a tab switch
+    pumpTextures(renderer);
     // The Idlewild loading screen is opaque. Give the GPU to the terrain bake until the pad is ready.
     if (homeward) {
       last = now;
@@ -2244,5 +2272,13 @@ function boot() {
     hud.hideLoading();
     if (mode === "menu" && !devActive && menus.current === null) menus.show("menu");
     frame(t);
+    // A new profile has no favourite yet. If the player pauses on the
+    // desktop city menu, use that time for Dubai. An immediate choice,
+    // changing screens, reduced-data mode or a background tab wins.
+    if(import.meta.env.PROD && mayPrepare && !lastRegion && matchMedia("(pointer:fine)").matches){
+      setTimeout(()=>{
+        if(mode==="menu" && menus.current==="menu" && !earthLoading && !earthSide && !document.hidden)primeDubai();
+      },750);
+    }
   });
 }

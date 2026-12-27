@@ -105,7 +105,7 @@ export class EarthWorld {
 
   /** Build everything, a few milliseconds at a time (`eager`: flat out, for a loading screen). */
   async build(eager = false) {
-    let sliceStart = performance.now(), longest = 0;
+    let sliceStart = performance.now();
     const budget = eager ? 60 : 7;
     const ctx: EarthCtx = {
       renderer: this.renderer,
@@ -113,33 +113,58 @@ export class EarthWorld {
       camera: this.camera,
       quality: this.quality,
       height: this.terrain,
+      fastStart: () => this.hurry,
       solids: this.homeSolids,
       breathe: async () => {
         const t = performance.now() - sliceStart;
-        longest = Math.max(longest, t);
         if (t < (this.hurry ? 40 : budget)) return;
         await new Promise<void>((r) => (eager || this.hurry ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
         sliceStart = performance.now();
       },
     };
     const parts = this.modules.filter((m) => !this.skip.has(m.name));
-    const steps = parts.length + 1;
-    const run = async (name: string, job: () => Promise<void>) => {
+    // Terrain readback, atmosphere and cloud noise are independent. Their
+    // shaders can compile while the worker unpacks land and the GPU erodes it.
+    const steps=parts.length+1;
+    const run = async (m:EarthModule) => {
       const t0 = performance.now();
-      sliceStart = t0;
-      longest = 0;
-      await job();
-      longest = Math.max(longest, performance.now() - sliceStart);
-      this.timings[name] = { total: Math.round(performance.now() - t0), longest: Math.round(longest) };
+      let last=t0,longest=0;
+      const measure=()=>{ longest=Math.max(longest,performance.now()-last); };
+      await this.initPart(m,{...ctx, breathe:async()=>{
+        measure(); await ctx.breathe(); last=performance.now();
+      }});
+      measure();
+      this.timings[m.name] = { total: Math.round(performance.now() - t0), longest: Math.round(longest) };
+      performance.mark(`earth:${m.name}`);
       this.progress += 1 / steps;
     };
-    for (const m of parts) {
-      await run(m.name, () => this.initPart(m, ctx));
+    const independent = [this.light,this.terrain,this.clouds] as EarthModule[];
+    await Promise.all([
+      ...parts.filter(m=>independent.includes(m)).map(run),
+      parts.includes(this.city) && this.city.preparePlan(ctx),
+      parts.includes(this.nature) && this.nature.prepareTrees(ctx),
+    ]);
+    // City planning, street furniture and traffic share solids and depend on
+    // their insertion order. Keep those deterministic.
+    for(const m of parts) {
+      if (!independent.includes(m)) await run(m);
     }
-    await run("shadows", () => this.light.bakeShadows(ctx, this.casters()));
+    const start=performance.now();
+    await this.light.bakeShadows(ctx, this.casters());
+    this.timings.shadows={total:Math.round(performance.now()-start),longest:0};
+    performance.mark("earth:shadows");
     this.modules = parts;
     this.progress = 1;
     this.ready = true;
+  }
+
+  private background(ctx:EarthCtx):EarthCtx {
+    let started=performance.now();
+    return {...ctx,fastStart:()=>false,breathe:async()=>{
+      if(performance.now()-started<2.5)return;
+      await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+      started=performance.now();
+    }};
   }
 
   private casters(): Object3D[] {
@@ -158,6 +183,7 @@ export class EarthWorld {
     const [{ createDubai, paintDubai, DubaiNavigation, DUBAI_SHADOWS }, { createDubaiLandmarks }] = await Promise.all([
       import("./dubai"), import("./dubai/landmarks"),
     ]);
+    performance.mark('earth:gulf');
     const district = createDubai(), landmarks = createDubaiLandmarks();
     const terrain = this.terrain;
     const height: HeightField = {
@@ -172,7 +198,7 @@ export class EarthWorld {
     let started = performance.now();
     const ctx: EarthCtx = {
       renderer: this.renderer, scene: this.scene, camera: this.camera, quality: this.quality,
-      solids: this.gulfSolids, height,
+      solids: this.gulfSolids, fastStart:()=>this.hurry, height,
       breathe: async () => {
         if (performance.now() - started < (this.hurry ? 18 : 6)) return;
         await new Promise<void>(resolve => this.hurry ? setTimeout(resolve, 0) : requestAnimationFrame(() => resolve()));
@@ -181,14 +207,13 @@ export class EarthWorld {
     };
     const modules = [district, landmarks];
     try {
-      const sky = async () => {
-        for (const part of [this.light, this.clouds])
-          if (!this.skip.has(part.name)) await this.initPart(part, ctx);
-      };
+      const sky = () => Promise.all([this.light,this.clouds]
+        .filter(m=>!this.skip.has(m.name)).map(m=>this.initPart(m,ctx)));
       const assemble = async () => {
         for (const part of modules) await part.init(ctx);
       };
       await Promise.all([sky(), assemble()]);
+      performance.mark('earth:assembled');
       // Compile the variant used by the HDR composer. Restore the target
       // synchronously since the menu can render while the driver works.
       const prev = this.renderer.getRenderTarget();
@@ -201,7 +226,9 @@ export class EarthWorld {
         }
       };
       const programs = compile();
+      performance.mark('earth:compile');
       await this.light.bakeRegion(ctx, modules.flatMap((m) => m.shadowCasters?.() ?? []), DUBAI_SHADOWS);
+      performance.mark('earth:bake');
       const chart = document.createElement("canvas");
       chart.width = chart.height = 2048;
       const pen = chart.getContext("2d")!;
@@ -226,14 +253,16 @@ export class EarthWorld {
     this.gulf = modules;
     if (district.finishDetail) {
       performance.mark("dubai:skyline");
-      let start = performance.now();
-      const background: EarthCtx = {...ctx, breathe: async () => {
-        if (performance.now() - start < 3) return;
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-        start = performance.now();
-      }};
+      const background=this.background(ctx);
+      const prepare=async (object:Object3D)=>{
+        const prev=this.renderer.getRenderTarget();
+        try {
+          if(this.renderTarget)this.renderer.setRenderTarget(this.renderTarget());
+          return this.renderer.compileAsync(object,this.camera,this.scene).then(()=>{});
+        }finally{this.renderer.setRenderTarget(prev);}
+      };
       void district.finishDetail(background, casters => this.light.bakeRegion(background,
-        [...casters, ...(landmarks.shadowCasters?.() ?? [])], DUBAI_SHADOWS)).then(async () => {
+        [...casters, ...(landmarks.shadowCasters?.() ?? [])], DUBAI_SHADOWS),prepare).then(async () => {
         if (district.finishDetail || !this.dubaiMap) return;
         this.dubaiRoads!.survey = district.survey;
         // Paint into a spare surface so U and the dashboard never see half a map.
