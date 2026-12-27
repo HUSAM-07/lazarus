@@ -1,4 +1,4 @@
-import {LAUNCH_DOCKS} from "./launchDocks";
+import {LAUNCH_DOCKS,MARINA_EXIT} from "./launchDocks";
 
 type Point={x:number;z:number};
 const [marina,palm,royal,creek]=LAUNCH_DOCKS;
@@ -9,7 +9,7 @@ const via=(...points:[number,number][])=>points.forEach(([x,z])=>channel.push({x
 const stops:number[]=[];
 function berth(p:Point){stops.push(channel.length);channel.push(p);}
 berth(marina.berth);
-via([-638,6930],[-690,6740],[-830,6410],[-1030,6160],[-1320,6020],[-1740,5890],
+via(MARINA_EXIT,[-690,6740],[-830,6410],[-1030,6160],[-1320,6020],[-1740,5890],
     [-2320,5850],[-2920,5680],[-3380,5380],[-3540,5030]);
 berth(palm.berth);
 via([-3520,4520],[-3410,4280],[-3190,4050]);

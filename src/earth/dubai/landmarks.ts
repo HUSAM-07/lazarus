@@ -4,7 +4,8 @@ import {Group,type Mesh,type MeshStandardMaterial,type Vector3} from "three";
 import {SolidGrid} from "../city/solids";
 import type {EarthModule,Solids} from "../types";
 import {Batch,limestone,sand,landmarkMaterial} from "./landmarkKit";
-import {harbour} from "./landmarkHarbour";
+import {marinaSkyline} from "./marinaSkyline";
+import {createMarinaTenders,harbour} from "./landmarkHarbour";
 import {lakeTowers} from "./landmarkLakes";
 import {burj,frame,sail} from "./landmarkBuildings";
 import {buildLaunchDocks,LAUNCH_DOCKS} from "./launchDocks";
@@ -18,6 +19,7 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
   const object=new Group(),grid=new SolidGrid(),close:CloseDetail[]=[],meshes:Mesh[]=[];
   object.name="Dubai landmarks";
   let gates:ReturnType<typeof createDubaiGates>|undefined;
+  let tenders:ReturnType<typeof createMarinaTenders>|undefined;
   let signs:ReturnType<typeof airportSigns>,flights:DubaiFlights|undefined,material:MeshStandardMaterial|undefined,low=false;
   const solids:Solids={
     query(x,z,r,out){const n=grid.query(x,z,r,out);return flights?flights.query(x,z,r,out,n):n;},
@@ -44,7 +46,7 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
     name:"Dubai landmarks",object,solids,
     async init(ctx){
       low=ctx.quality==="low";material=landmarkMaterial();
-      for(const [name,build,range] of [["Burj Khalifa",burj,2100],["Burj Al Arab",sail,1600],["Dubai Frame",frame,900],["Jumeirah Lakes Towers",lakeTowers,1300],["Marina yacht berths",harbour,520],["Dubai International Airport",airfield,2000]] as const){
+      for(const [name,build,range] of [["Burj Khalifa",burj,2100],["Burj Al Arab",sail,1600],["Dubai Frame",frame,900],["Jumeirah Lakes Towers",lakeTowers,1300],["Marina skyline",marinaSkyline,990],["Marina yacht berths",harbour,520],["Dubai International Airport",airfield,2000]] as const){
         const main=new Batch(),details=new Batch();build(main,details,grid);show(main,name);
         await ctx.breathe();show(details,name+" details",range);await ctx.breathe();
       }
@@ -65,6 +67,7 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
         const pier=new Batch(), fittings=new Batch();
         buildLaunchDocks(pier,fittings,grid,dock);show(pier,dock.name+" pier");show(fittings,dock.name+" moorings",320);
       }
+      tenders=createMarinaTenders(material,grid);object.add(tenders.mesh);
       signs=airportSigns();if(signs)object.add(signs.mesh);
       flights=new DubaiFlights(material,grid);object.add(flights.group);
       gates=createDubaiGates(ctx,grid);object.add(gates.group);
@@ -74,10 +77,10 @@ export function createDubaiLandmarks():EarthModule & {object:Group;solids:Solids
     update(f){
       const ratio=(low?.59:1)*Math.min(1.4,f.height/(Math.tan(f.camera.fov*Math.PI/360)*1550));
       for(const {mesh,range} of close)mesh.visible=distance(f.camera.position,mesh)<range*ratio;
-      flights?.update(f.dt,f.focus);gates?.update(f);
+      flights?.update(f.dt,f.focus);gates?.update(f);tenders?.update(f);
     },
     dispose(){
-      gates?.dispose();flights?.dispose();flights=undefined;signs?.dispose();
+      gates?.dispose();flights?.dispose();flights=undefined;signs?.dispose();tenders?.dispose();
       for(const mesh of meshes)mesh.geometry.dispose();
       material?.dispose();meshes.length=close.length=0;object.clear();
     }

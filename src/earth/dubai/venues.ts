@@ -9,6 +9,7 @@ import { buildMall } from "./venuesMall";
 import { venuePeople } from "./venuesPeople";
 import { buildSouk, CREEK_SOUK } from "./venuesSouk";
 import type {ParkWalk} from "./parkWalks";
+import type {MarinaPeoplePlan} from "./marinaPeople";
 
 export function createVenues(ctx:EarthCtx,solids:CitySolids) {
   const group=new Group(),material=landmarkMaterial(),casters:Mesh[]=[];
@@ -45,9 +46,9 @@ export function createVenues(ctx:EarthCtx,solids:CitySolids) {
   const people=venuePeople(group,[...mall.routes,...souk.routes],mall.floor,low);
   const actions=[...mall.actions,...souk.actions];
   function actionAt(p:Vector3) {
-    if(Math.abs(p.y-mall.floor)>1.35)return;
     let best:VenueAction|undefined,min=Infinity;
     for(const a of actions){
+      if(Math.abs(p.y-(a.y??mall.floor))>1.35)continue;
       const d=(p.x-a.x)**2+(p.z-a.z)**2;
       if(d<(a.reach??2.35)**2&&d<min){min=d;best=a;}
     }
@@ -55,7 +56,9 @@ export function createVenues(ctx:EarthCtx,solids:CitySolids) {
   }
   return {
     group,casters,
+    addActions(list:VenueAction[]){actions.push(...list);},
     addParkWalks(routes:readonly ParkWalk[]){people?.addParkWalks(routes);},
+    addMarinaPeople(plan:MarinaPeoplePlan){people?.addMarinaPeople(plan);},
     prompt(p:Vector3){return actionAt(p)?.label??"";},
     use(p:Vector3){return actionAt(p)?.use()??"";},
     update(frame:EarthFrame){

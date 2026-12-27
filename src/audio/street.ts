@@ -1,6 +1,7 @@
 import { regularVoiceCues, type RegularCue, type RegularVoiceId } from "./regularVoiceCues";
 import { passengerVoiceCues } from "./passengerVoiceCues";
 import { passengers } from "../earth/helicopter/stories";
+import { MarinaAmbience, type MarinaListener } from "./marina";
 import { burst, filter, gain, thump } from "./synth";
 
 /** The crowd bed is decoded once per audio context, only when there are people within earshot. */
@@ -21,6 +22,7 @@ function recording(ctx: AudioContext, name = "plaza") {
 }
 
 export class StreetAudio {
+  private marina?: MarinaAmbience;
   private crowd: GainNode;
   private cutoff: BiquadFilterNode;
   private source: AudioBufferSourceNode | null = null;
@@ -137,6 +139,14 @@ export class StreetAudio {
     this.voicePan.pan.setTargetAtTime(Math.max(-1, Math.min(1, (dx * rightX + dz * rightZ) / Math.max(1, d))), t, .08);
   }
 
+  waterfront(listener: MarinaListener | null, live: boolean, exposure = 1, minute = 900) {
+    if (!this.active || !listener || !live || exposure <= 0) {
+      this.marina?.stop();
+      return;
+    }
+    (this.marina ??= new MarinaAmbience(this.ctx, this.out)).update(listener, live, exposure, minute);
+  }
+
   update(density: number, enclosure: number, live: boolean) {
     if (this.live && !live) this.hush();
     if (live) this.mouth?.();
@@ -214,6 +224,8 @@ export class StreetAudio {
 
   stop() {
     this.active = false;
+    this.marina?.stop();
+    this.marina = undefined;
     this.hush();
     this.locals.clear();
     this.speaker.disconnect(); this.voicePan.disconnect();

@@ -39,11 +39,11 @@ void shapeDubaiHair(inout vec3 p, int id) {
     fringe = .006 * front + .025 * temples;
     top = .001; body = -.001; nape = .018;
   } else if (id == 5) { // Leila, brushed from an off-center part into a low bun.
-    fringe = -.009 * front + .008 * front * smoothstep(-.11, .34, z) + .002 * temples;
-    top = .0; body = .001; sweep = -.005; nape = -.016;
+    fringe = -.014 * front + .010 * front * smoothstep(-.47, .30, z) - .007 * temples + .0037*ripple;
+    top = -.003; body = .002 + .003*spread*front; sweep = -.008; nape = -.014;
   } else if (id == 6) { // Asha, a compact coil pattern with a tapered nape.
     fringe = .004 * ripple - .009 * front - .005 * temples;
-    top = .013; body = .017 + .005 * ripple; nape = .006;
+    top = .008; body = .013 + .004 * ripple; nape = .006;
   } else { // Dani, an asymmetric short crop brushed forward.
     fringe = -.019 * front * smoothstep(-.68, .75, z) + .012 * temples;
     top = .012 + .015 * spread * front * smoothstep(-.55, .50, z);
@@ -71,16 +71,18 @@ void shapeDubaiHair(inout vec3 p, int id) {
 
 void poseResidentHead(inout vec3 p, float bone, int id) {
   float open = pow(clamp(aExpression.y,0.,1.),1.35), roundMouth = aExpression.z, smile = .55*aExpression.w;
-  float width = id == 3 || id == 6 ? .95 : id == 4 || id == 7 ? 1.07 : 1.0;
-  float headLength = id == 0 || id == 3 ? .96 : id == 4 ? 1.055 : 1.0;
+  float width = id == 3 || id == 6 ? .95 : id == 4 || id == 7 ? 1.07 : id == 5 ? 1.055 : 1.0;
+  float headLength = id == 0 || id == 3 ? .96 : id == 4 ? 1.055 : id == 5 ? .947 : 1.0;
   float head = smoothstep(1.47, 1.545, p.y);
   float lowerFace = 1.0-smoothstep(1.531, 1.623, p.y);
-  float cheek = exp(-pow((p.y-1.604)/.044,2.0)) * smoothstep(.023,.073,abs(p.z));
-  float jawWidth = id==2||id==4 ? .076 : id==0||id==3||id==5 ? -.063 : -.012;
+  float cheekY = (p.y-1.604)/.044;
+  float cheek = exp(-cheekY*cheekY) * smoothstep(.023,.073,abs(p.z));
+  float jawWidth = id==2||id==4 ? .076 : id==0||id==3 ? -.063 : id==5 ? -.037 : -.012;
   p.z *= mix(1.0, width + lowerFace*jawWidth, head);
-  p.x += head*cheek*(id==0||id==3||id==6 ? .007 : -.003);
+  p.x += head*cheek*(id==0||id==3||id==6 ? .007 : id==5 ? .004 : -.003);
   if (bone==5.0) {
-    float nose=exp(-pow((p.y-1.605)/.034,2.0)-pow(p.z/.025,2.0))*smoothstep(.075,.102,p.x);
+    vec2 bridge=vec2((p.y-1.605)/.034,p.z/.025);
+    float nose=exp(-dot(bridge,bridge))*smoothstep(.075,.102,p.x);
     p.x+=nose*(id==2||id==4 ? .009 : id==0||id==5 ? -.006 : .001);
   }
   p.y += (p.y - 1.63) * (headLength - 1.0) * head;
@@ -173,7 +175,7 @@ vec3 dubaiSkinDetail(vec3 p, vec3 skin, int id, float pixel, float detail) {
 vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
   float footprint = max(.00028, length(fwidth(p)));
   skin = dubaiSkinDetail(p, skin, id, footprint, detail);
-  float front = smoothstep(.014, .068, p.x) * (1.0 - smoothstep(.054, .079, abs(p.z)));
+  float front = smoothstep(.009, .080, p.x) * (1.0 - smoothstep(.047, .080, abs(p.z)));
   if (front <= 0.0 || detail <= 0.0) return skin;
   vec2 q = vec2(-p.z, p.y), sampleAt = q;
   float open = pow(clamp(vExpression.x,0.,1.),1.35), roundMouth = vExpression.y, smile = .55*vExpression.z, blink = vExpression.w;
@@ -195,7 +197,7 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
   float e = abs(q.x) - .033;
   float eyeShape = sqrt(max(0.0, 1.0 - pow(abs(e / .019), 2.0)));
   float eyeY = q.y - 1.638;
-  float upperLid = .0064 * eyeShape;
+  float upperLid = (.0064-.0009*smile) * eyeShape;
   float lowerLid = -.0044 * eyeShape;
   float shut = mix(upperLid, lowerLid, blink);
   float eyeZone = (1.0 - smoothstep(.013, .020, abs(e))) * (1.0 - smoothstep(.008, .013, abs(eyeY)));
@@ -212,7 +214,7 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
   float brow = (1.0 - smoothstep(.008, .021, abs(eyeY-.023)))
              * (1.0 - smoothstep(.017, .032, abs(e)));
   sampleAt.y -= brow * (.0036 * smile + .0029 * open) * (1.0 - .35*blink);
-  float portraitWeight = front * smoothstep(1.493, 1.531, p.y) * (1.0 - smoothstep(1.706, 1.733, p.y));
+  float portraitWeight = front * smoothstep(1.480, 1.536, p.y) * (1.0 - smoothstep(1.694, 1.739, p.y));
   vec3 face = skin;
   if (uDubaiPortraitReady > .5 && portraitWeight > .0) {
     // Follow the curve of the temple outside the eye anchors and keep the
@@ -222,7 +224,11 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
     // During a vowel this avoids stretching the dark crease over both lips.
     sampleAt.y += lipRange * sign(q.y-lipY) * min(.0025,gap*.22);
     vec3 picture = dubaiPortraitAt(id, dubaiFaceUV(sampleAt, id));
-    face = mix(face, picture, portraitWeight * detail);
+    float features=max(eyeZone,lipRange*.80);
+    features=max(features,1.-smoothstep(.008,.021,abs(q.x)));
+    // The image carries identity; the broad cheek and neck colour comes from
+    // the same skin as the ears so the lighting has no hard photograph edge.
+    face = mix(face, picture, portraitWeight * detail * mix(.70,.98,features));
   } else {
     // While the shared atlas is arriving, keep the same silhouette and animation.
     float eye = eyeShape * (1.0 - smoothstep(shut - pixelY, shut + pixelY, eyeY)) * smoothstep(lowerLid - pixelY, lowerLid + pixelY, eyeY);
@@ -233,10 +239,19 @@ vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail) {
 
   float lid = smoothstep(.69, .99, blink) * eyeShape * (1.0 - smoothstep(pixelY, pixelY + .0009, abs(eyeY - lowerLid)));
   face *= 1.0 - .64 * lid * front * detail;
+  float wetEdge=(1.0-smoothstep(pixelY,pixelY+.0008,abs(eyeY-lowerLid)))*eyeShape*(1.0-blink);
+  float highlight=1.0-smoothstep(.0007,.0023,length(vec2(e+.003*vGaze+.0011,eyeY-.002)));
+  face+=vec3(.095,.091,.079)*highlight*eyeZone*front*detail*(1.0-blink)*.53;
+  face+=vec3(.044,.031,.024)*wetEdge*front*detail;
 
   if (mouthSpan > 0.0 && gap > .0007) {
     float inner = front * smoothstep(-pixelY, pixelY, lower) * (1.0 - smoothstep(-pixelY, pixelY, upper));
     inner *= smoothstep(0.0, .0034, gap);
+    #ifndef LOW
+    // The close mesh has a curved inner mouth behind these lips. Keep the
+    // paint at the feathered edges and on narrow, subpixel consonants.
+    if (gap>.0022 && lower>.30*pixelY && upper<-.30*pixelY && front>.58) discard;
+    #endif
     float fromTop = max(0.0, -upper), across = abs(lens / .0265);
     vec3 cavity = mix(vec3(.026, .0065, .0062), vec3(.066, .015, .016), fromTop / max(.004, gap));
     float tongueTop = bottom + .0056 * (1.0 - across * across);

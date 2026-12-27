@@ -21,7 +21,7 @@ try{
     const initial=fleet.instanceMatrix.array.slice();for(let i=0;i<10;i++)L.frame(.1);
     const x=fleet.instanceMatrix.array[12],z=fleet.instanceMatrix.array[14],hits=[];
     const n=L.world.solids.query(x,z,.2,hits);
-    const found=hits.slice(0,n).some(b=>b.hx>2&&b.hx<2.4&&b.hz<1);
+    const found=hits.slice(0,n).some(b=>(Math.abs(b.hx-2.38)<.01||Math.abs(b.hx-2.44)<.01)&&b.hz<1);
     return {cars:fleet.count,moving:fleet.instanceMatrix.array.some((v,i)=>Math.abs(v-initial[i])>.1),solid:found,
       pedestrians:L.world.scene.getObjectByName("People on Dubai pavements").geometry.instanceCount,
       streets:fleet.parent.userData};

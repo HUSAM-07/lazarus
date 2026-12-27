@@ -75,7 +75,7 @@ const REVEAL = 1.6;
 export class EarthSession {
   readonly world: EarthWorld;
   readonly air: AirFlight;
-  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number; metro?:boolean; workday?:boolean};
+  walkStart?: {x:number; z:number; lookX?:number; lookZ?:number; metro?:boolean; workday?:boolean; streetView?:boolean};
   startExcursion?: "airliner" | "launch" | "patrol" | "buggy" | "e11";
   private instruments = document.createElement("div");
   private credit = document.createElement("span");
@@ -556,6 +556,7 @@ export class EarthSession {
       this.openAudio();
       this.audio?.update(tele, dt);
       this.streetAudio?.update(0, 0.96, true);
+      this.streetAudio?.waterfront(null, false);
       host.chase.addShake(dt * tele.heat * 0.5);
       return;
     }
@@ -611,13 +612,17 @@ export class EarthSession {
         if (highway) district.patrol?.startHighway();
       }
       if (this.walkStart && tele.landed) {
-        const {x,z,lookX,lookZ,metro,workday} = this.walkStart;
+        const {x,z,lookX,lookZ,metro,workday,streetView} = this.walkStart;
         this.walkStart = undefined;
         belly.rampTarget = 1;
         if(workday&&district?.workday)district.workday.begin(this.walk);
         else if(metro&&district?.metro)district.metro.enter(this.walk,0);
         else if (lookX !== undefined && lookZ !== undefined) this.walk.startAt(x,z,lookX,lookZ);
         else this.walk.startAt(x-7,z+6.5,x-7,z);
+        if(streetView){
+          this.walk.astro.firstPerson=true;
+          this.walk.astro.camPitch=.035;
+        }
       }
       if (this.startInTransport && tele.landed) {
         this.startInTransport = false;
@@ -698,6 +703,9 @@ export class EarthSession {
     const cam = host.camera, right = cam.matrixWorld.elements;
     this.audio?.airfield.update(this.world.airport.operations.jets, cam, live && !dubai, view === "walking" || (!!rotorcraft && !this.helicopter.inside) || (view === "driving" && this.car.view !== "inside"));
     this.dialogue.locate(cam.position, right[0], right[2]);
+    const openBoat = !!rideVehicle && rideVehicle === district?.launch;
+    const exposure = view === "walking" || openBoat ? 1 : view === "driving" ? (this.car.view === "inside" ? .28 : .66) : 0;
+    this.streetAudio?.waterfront(dubai ? cam : null, live, exposure, district?.workday?.minute ?? this.world.neighbours?.minuteOfDay);
     this.audibleSteps = live && view === "walking";
     if (people && this.streetAudio) people.footfall = this.passerby;
     if (!dubai && this.audibleSteps && this.streetAudio && this.helicopter.passengers.state !== "aboard") {

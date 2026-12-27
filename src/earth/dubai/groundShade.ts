@@ -21,7 +21,7 @@ const HEAD=`
 const blend={transparent:true,depthWrite:false,blending:CustomBlending,blendSrc:ZeroFactor,blendDst:SrcColorFactor,side:DoubleSide} as const;
 
 /** The shadow of every instance of a mesh (palms, lamps): its outline seen from the sun, drawn once and stretched out behind each. */
-export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string){
+export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string,floor=LIFT){
   const pos=(of.geometry as BufferGeometry).getAttribute("position");
   let near=0,far=0,wide=0;
   for(let i=0;i<pos.count;i++){
@@ -46,7 +46,7 @@ export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string){
     void main(){
       float size=length(instanceMatrix[0].xyz);vec3 c=instanceMatrix[3].xyz;at=uv;
       vec2 p=c.xz+size*(AWAY*mix(frame.x,frame.y,uv.x)+ASIDE*mix(-frame.z,frame.z,uv.y));
-      wp=vec3(p.x,${LIFT.toFixed(3)},p.y);gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);
+      wp=vec3(p.x,${floor.toFixed(3)},p.y);gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);
     }`,fragmentShader:`
     ${HEAD}
     uniform sampler2D outline;varying vec2 at;varying vec3 wp;

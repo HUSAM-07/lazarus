@@ -1,5 +1,5 @@
 import { Shape, type V3 } from "../street/mesh";
-import { residentBun, residentHair, residentSkull } from "./faceMesh";
+import { residentBun, residentHair, residentMouth, residentSkull } from "./faceMesh";
 
 // Rest space in metres. The garment, fingers and footwear share their limb's
 // joints, so no per-person child objects or draw calls are needed.
@@ -109,5 +109,6 @@ export function figure(low: boolean) {
   part(5,2); residentSkull(s,low);
   part(6,4); residentHair(s,low);
   part(10,4); residentBun(s,low);
+  if(!low)residentMouth(s);
   return s.geometry();
 }

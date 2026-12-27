@@ -812,6 +812,7 @@ function boot() {
     warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
+    if (id === "waterfront") return wakeOnPad("Dubai Marina","C for a clear view · Follow the water to Pier 7 · F at shops");
     if (id === "workday") return wakeOnPad("Dubai  ·  Workday","WASD to walk yourself · Y to follow · [ ] to change commuter");
     if (id === "metro") return wakeOnPad(metro.name,"G to board · F for the airport · V for first person");
     if (id === "gates") return wakeOnPad(gates.name,"Walk to gate A3 · F to board the A380");

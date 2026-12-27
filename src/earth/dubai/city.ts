@@ -1,3 +1,4 @@
+import {marinaSkylineReserve} from "./marinaSites";
 import {Group, Mesh, type Material,type Vector3} from "three";
 import type {EarthCtx,SolidBox,Solids} from "../types";
 import {commuteClearance} from "./commuteSites";
@@ -128,7 +129,7 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
         const n=ix*2+iz+1,r=(k:number)=>noise(i*4+ix,j*3+iz,k),x=cx+((ix+.5)/splits-.5)*wLand+(r(16)-.5)*5,z=cz+((iz+.5)/rows-.5)*dLand+(r(18)-.5)*5;
         if(survey&&!handcrafted(x,z))continue;
         const setback=Math.hypot(wLand/splits,dLand/rows)*.5;
-        if(highwayClearance(x,z,setback)||railClearance(x,z,setback)||commuteClearance(x,z,setback)||!urban(x,z)||protectedSite(x,z,38)||canalEdge(x,z)<115||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
+        if(marinaSkylineReserve(x,z,setback)||highwayClearance(x,z,setback)||railClearance(x,z,setback)||commuteClearance(x,z,setback)||!urban(x,z)||protectedSite(x,z,38)||canalEdge(x,z)<115||reservedAccess(x,z)||mainlandHeight(x,z)>6.3||shoreDistance(x,z)<64)continue;
         const ground=tile(x,z),g=ground.walls,sw=wLand/splits*.5,sd=dLand/rows*.5;
         if(r(2)<.14){
           if(!paved)g.surface(x,z,sw*.95,sd*.95,6.12,8,.62,r(11));
@@ -217,12 +218,13 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
     // for districts close enough to see. Restore the wider ring on climb.
     survey?.update(p,ctx.quality==="low");
     const ground=1-Math.min(1,Math.max(0,(p.y-18)/170));
+    const marina=p.y<50&&p.z>6100&&p.z<8030&&p.x<0&&p.x> -1410;
     const near=(ctx.quality==="low"?2200:3100)-ground*(ctx.quality==="low"?570:900);
     for(const t of levels){
       const d=(t.x-p.x)**2+(t.z-p.z)**2+(p.y*.65)**2;
       if(t.close)t.close.visible=!t.far||d<near*near;
       if(t.far)t.far.visible=d>=near*near&&d<16500**2;
-      if(t.paving)t.paving.visible=d<15500**2;
+      if(t.paving)t.paving.visible=d<(marina?2100:15500)**2;
     }
   }
   group.userData.buildings=buildings+(survey?.group.userData.houses??0);group.userData.roadSegments=roads.length+(survey?.group.userData.roads??0);group.userData.shopfronts=addresses.length;

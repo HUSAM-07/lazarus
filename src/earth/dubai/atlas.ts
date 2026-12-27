@@ -1,6 +1,7 @@
 /** OpenStreetMap contributors, ODbL 1.0. See /earth/dubai-atlas.txt.
  * Packed positions are half-metres; decode only while Dubai is being prepared.
  * The map and the rendered road strips share their clipped segment list. */
+import {marinaSkylineReserve} from "./marinaSites";
 import {BoxGeometry,Color,Group,InstancedMesh,Matrix4,PlaneGeometry,Vector3,type Material,type Mesh} from "three";
 import type {EarthCtx} from "../types";
 import type {CitySolids,Road} from "./city";
@@ -183,7 +184,7 @@ export class Survey {
     for(let i=links*6;i<(plots+links)*6;i+=6){
       if(i%3072===0)await ctx.breathe();
       const x=a[i]*.5,z=a[i+1]*.5,hx=a[i+2]/8,hz=a[i+3]/8,pad=Math.hypot(hx,hz);
-      if(highwayClearance(x,z,pad)||railClearance(x,z,pad)||commuteClearance(x,z,pad)||handcrafted(x,z)||protectedSite(x,z,pad+5)||shoreDistance(x,z)<56+pad||a[i+4]<2)continue;
+      if(marinaSkylineReserve(x,z,pad)||highwayClearance(x,z,pad)||railClearance(x,z,pad)||commuteClearance(x,z,pad)||handcrafted(x,z)||protectedSite(x,z,pad+5)||shoreDistance(x,z)<56+pad||a[i+4]<2)continue;
       const angle=bytes[i*2+10]*Math.PI/128,c=Math.cos(angle),s=Math.sin(angle);
       if(obstructs(x,z,hx,hz,c,s))continue;
       // Never strand a solid across a narrow lane after compressing the geography.
@@ -253,18 +254,23 @@ export class Survey {
 
   update(p:Vector3,low:boolean){
     this.architecture?.update(p,low);
+    // At quay level the embankment masks distant roads and shorter lots.
+    // The existing terrain plan and tower batches stay active past that band.
+    const walking=p.y<50&&p.z>6100&&p.z<8030&&p.x<0&&p.x> -1410;
+    const lots=walking?(low?650:950):(low?2000:3250);
+    const medium=walking?2100:5800, skyline=walking?10400:22500;
     for(const t of this.tiles.values()){
       const dx=Math.max(0,Math.abs(p.x-t.x)-TILE*.5),dz=Math.max(0,Math.abs(p.z-t.z)-TILE*.5);
       const d=dx*dx+dz*dz;
       if(t.houses){
-        t.houses.count=d<(low?2000:3250)**2?t.lots.length:d<5800**2?t.medium:t.far;
-        t.houses.visible=t.houses.count>0&&d<22500**2;
+        t.houses.count=d<lots**2?t.lots.length:d<medium**2?t.medium:t.far;
+        t.houses.visible=t.houses.count>0&&d<skyline**2;
       }
       if(t.mirror){
         t.mirror.count=d<550**2?t.lots.length:d<1600**2?t.medium:t.far;
         t.mirror.visible=t.mirror.count>0&&d<5700**2;
       }
-      if(t.streets)t.streets.visible=d<(low?2250:3450)**2;
+      if(t.streets)t.streets.visible=d<(walking?1050:low?2250:3450)**2;
     }
   }
   dispose(){this.architecture?.dispose();for(const t of this.tiles.values()){t.streets?.dispose();t.houses?.dispose();t.mirror?.dispose();}}

@@ -10,13 +10,15 @@ import { bodyMotion, motionLayout } from "./motion";
 import {crescentPoint,ROYAL_THETA} from "./landmarkIslands";
 import type { Stop } from "./venueKit";
 import type {ParkWalk} from "./parkWalks";
+import {marinaCapacity,marinaPeople,type MarinaActor,type MarinaGesture,type MarinaPeoplePlan} from "./marinaPeople";
+import {marinaCrowdShade} from "./marinaCrowdShade";
 
 const tau=2*Math.PI;
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const turn=(a:number,b:number)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 
 type RouteStop=Stop&{y?:number};
-const parkCell=128,parkLimit=13;
+const routeCell=128,parkLimit=13;
 
 interface Leg {
   a:RouteStop;
@@ -70,68 +72,89 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
     routes.push([{x:83,z:7222+j,wait:2},{x:113,z:7222+j},{x:126,z:7218+j,wait:9,pose:1}]);
     heights.push(6.05);
   }
-  const motion=bodyMotion(visitorScale,routes.length+parkLimit);
+  const motion=bodyMotion(visitorScale,routes.length+parkLimit+marinaCapacity);
   if(near)group.add(near.mesh);
   group.add(mid.mesh);
-  function visitor(route:RouteStop[],slot:number,height:number,seed=noise(slot,49200)) {
-    const pace=.85+.39*seed,id=slot<routes.length?(slot*5+3)%8:Math.floor(seed*8);
+  function visitor(route:RouteStop[],slot:number,height:number,seed=noise(slot,49200),pace=.85+.39*seed,
+    start=seed,jog=0,gesture?:MarinaGesture){
+    const id=slot<routes.length?(slot*5+3)%8:Math.floor(seed*8);
     const path=makeRoute(route,pace);
-    return {slot,id,seed,pace,path,floor:height,stride:STRIDE*visitorScale[id],x:route[0].x,z:route[0].z,
-      yaw:route[0].face??0,clock:seed*path.duration,travel:0,phase:0,walk:0,pose:0,distance:0};
+    return {slot,id,seed,pace,path,floor:height,stride:STRIDE*visitorScale[id]*(1+jog*.61),x:route[0].x,z:route[0].z,
+      yaw:route[0].face??0,clock:start*path.duration,travel:0,phase:slot>=routes.length+parkLimit?seed*tau:0,
+      walk:0,pose:0,distance:0,jog,gesture};
   }
   const people=routes.map((route,slot)=>visitor(route,slot,heights[slot]));
   const visible:typeof people=[];
-  const parkTiles=new Map<number,ParkWalk[]>();
-  const parkPeople=new Map<ParkWalk,ReturnType<typeof visitor>>();
-  const parkCandidates:{route:ParkWalk;d:number}[]=[];
-  let lastX=Infinity,lastZ=Infinity;
-
-  function addParkWalks(walks:readonly ParkWalk[]) {
-    parkPeople.clear();parkTiles.clear();
-    for(const walk of walks){
-      const k=Math.floor(walk.x/parkCell)*4096+Math.floor(walk.z/parkCell);
-      const tile=parkTiles.get(k);
-      if(tile)tile.push(walk);else parkTiles.set(k,[walk]);
-    }
-    lastX=lastZ=Infinity;
-  }
-
-  function parkNear(x:number,y:number,z:number) {
-    if(y>87||!parkTiles.size)return false;
-    if((x-lastX)**2+(z-lastZ)**2<26**2)return true;
-    lastX=x;lastZ=z;parkCandidates.length=0;
-    const range=167;
-    for(let i=Math.floor((x-range)/parkCell);i<=Math.floor((x+range)/parkCell);i++)
-      for(let j=Math.floor((z-range)/parkCell);j<=Math.floor((z+range)/parkCell);j++){
-        const tile=parkTiles.get(i*4096+j);
-        if(!tile)continue;
-        for(const a of tile){
-          const d=(a.x-x)**2+(a.z-z)**2;
-          if(d<range**2)parkCandidates.push({route:a,d});
-        }
+  type LocalWalk=ParkWalk|MarinaActor;
+  function localVisitors(capacity:number,baseSlot:number,range:number){
+    const tiles=new Map<number,LocalWalk[]>(),active=new Map<LocalWalk,ReturnType<typeof visitor>>();
+    const candidates:{route:LocalWalk;d:number}[]=[];
+    let lastX=Infinity,lastZ=Infinity;
+    let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+    function setWalks(walks:readonly LocalWalk[]){
+      active.clear();tiles.clear();
+      minX=minZ=Infinity;maxX=maxZ=-Infinity;
+      for(const w of walks){
+        minX=Math.min(minX,w.x);maxX=Math.max(maxX,w.x);minZ=Math.min(minZ,w.z);maxZ=Math.max(maxZ,w.z);
+        const k=Math.floor(w.x/routeCell)*4096+Math.floor(w.z/routeCell);
+        const list=tiles.get(k);
+        if(list)list.push(w);else tiles.set(k,[w]);
       }
-    parkCandidates.sort((a,b)=>a.d-b.d);
-    parkCandidates.length=Math.min(parkCandidates.length,low?8:parkLimit);
-    const selected=new Set(parkCandidates.map(a=>a.route));
-    for(const route of parkPeople.keys())if(!selected.has(route))parkPeople.delete(route);
-    const taken=new Set(Array.from(parkPeople.values(),person=>person.slot));
-    let slot=people.length;
-    for(const {route} of parkCandidates){
-      if(parkPeople.has(route))continue;
-      while(taken.has(slot))slot++;
-      parkPeople.set(route,visitor(route.stops,slot++,route.stops[0].y,route.seed));
+      lastX=lastZ=Infinity;
     }
-    return true;
+    function update(x:number,y:number,z:number){
+      if(y>87||x<minX-range||x>maxX+range||z<minZ-range||z>maxZ+range)return;
+      if((x-lastX)**2+(z-lastZ)**2<26**2)return active;
+      lastX=x;lastZ=z;candidates.length=0;
+      for(let i=Math.floor((x-range)/routeCell);i<=Math.floor((x+range)/routeCell);i++)
+        for(let j=Math.floor((z-range)/routeCell);j<=Math.floor((z+range)/routeCell);j++){
+          const tile=tiles.get(i*4096+j);
+          if(!tile)continue;
+          for(const route of tile){
+            const d=(route.x-x)**2+(route.z-z)**2;
+            if(d<range**2)candidates.push({route,d});
+          }
+        }
+      candidates.sort((a,b)=>a.d-b.d);
+      candidates.length=Math.min(candidates.length,capacity);
+      const selected=new Set(candidates.map(a=>a.route));
+      for(const r of active.keys())if(!selected.has(r))active.delete(r);
+      const taken=new Set(Array.from(active.values(),p=>p.slot));
+      let slot=baseSlot;
+      for(const {route} of candidates){
+        if(active.has(route))continue;
+        while(taken.has(slot))slot++;
+        const v="pace" in route
+          ? visitor(route.stops,slot++,route.stops[0].y,route.seed,route.pace||1,route.start,route.jog,route.gesture)
+          : visitor(route.stops,slot++,route.stops[0].y,route.seed);
+        active.set(route,v);
+      }
+      return active;
+    }
+    return {update,setWalks,clear(){active.clear();tiles.clear();candidates.length=0;}};
+  }
+  const parks=localVisitors(low?8:parkLimit,people.length,167);
+  const marina=localVisitors(low?18:marinaCapacity,people.length+parkLimit,149);
+  let marinaShade:ReturnType<typeof marinaCrowdShade>|undefined;
+  function addParkWalks(walks:readonly ParkWalk[]){parks.setWalks(walks);}
+  function addMarinaPeople(plan:MarinaPeoplePlan){
+    const walks=marinaPeople(plan,low);
+    marina.setWalks(walks);
+    if(walks.length&&!marinaShade){
+      marinaShade=marinaCrowdShade(low?18:marinaCapacity,low);
+      group.add(marinaShade.mesh);
+    }
   }
 
   function update(frame:EarthFrame) {
     near?.open();
     mid.open();
+    marinaShade?.open();
     visible.length=0;
     const camera=frame.camera, p=camera.position, m=camera.matrixWorld.elements;
     const projection=camera.projectionMatrix.elements;
     const screenCos=1/Math.hypot(1,1/projection[0],1/projection[5]);
-    const dt=Math.min(frame.dt,.14),hasPark=parkNear(p.x,p.y,p.z);
+    const dt=Math.min(frame.dt,.14);
     const headingBlend=1-Math.exp(-dt*7.3),gaitBlend=1-Math.exp(-dt*7);
     function advance(person:ReturnType<typeof visitor>) {
       const {path,pace,seed,floor}=person;
@@ -166,7 +189,8 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
       const moved=path.length>0?((dist-person.travel)%path.length+path.length)%path.length:0;
       if(moved<1)person.phase=(person.phase+moved*tau/person.stride)%tau;
       person.travel=dist;
-      const walk=still?0:clamp(pace*step/Math.max(.001,dt)/.92);
+      const speed=pace*step/Math.max(.001,dt);
+      const walk=still?0:clamp(speed/.92)+(person.jog?person.jog*clamp((speed-.96)/Math.max(.1,pace-.96)):0);
       person.walk+=(walk-person.walk)*gaitBlend;
       person.pose=still?(leg.a.pose??0):0;
 
@@ -177,7 +201,9 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
       visible.push(person);
     }
     for(const person of people)advance(person);
-    if(hasPark)for(const person of parkPeople.values())advance(person);
+    const parkVisitors=parks.update(p.x,p.y,p.z),marinaVisitors=marina.update(p.x,p.y,p.z);
+    if(parkVisitors)for(const person of parkVisitors.values())advance(person);
+    if(marinaVisitors)for(const person of marinaVisitors.values())advance(person);
     visible.sort((a,b)=>a.distance-b.distance);
     for (const a of visible) {
       const batch=near&&a.distance<12**2&&near.count<near.most?near:mid;
@@ -185,19 +211,39 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
       if(i<0)break;
       const d=batch.data,t=frame.time;
       const blink=(t+a.seed*24)%(3.8+a.seed*3.6);
+      let pose=a.pose,voice=pose===5?.39:0,glance=.09*Math.sin(t*.43+a.seed*21);
+      let nod=pose===3?-.09:.028*Math.sin(t*.79+a.seed*37),attention=.42;
+      if(a.gesture){
+        const {kind,seed,member,count}=a.gesture;
+        const elapsed=(t+49*seed)%(count*4.35),beat=elapsed%4.35;
+        const speaking=Math.floor(elapsed/4.35)===member&&beat<3.15;
+        const breath=clamp((3.15-beat)*3)*clamp(beat*4);
+        if(speaking){
+          voice=breath*(.13+.43*(.5+.5*Math.sin(t*12.9+member*2.39))*Math.sin(t*4.4+seed*19)**2);
+          if(a.walk<.28)pose=kind==="view"?3:5;
+        }else if(a.walk<.23&&kind!=="view"&&beat>1.34&&beat<1.83){
+          nod-=.072*Math.sin((beat-1.34)*6.4);
+        }
+        if(kind==="couple")glance+=(member===0?.27:-.27)*(a.travel<a.path.length*.5?1:-1)*breath*Math.sin(elapsed*.358+seed*3.1)**2;
+        if(kind==="view")glance+=.19*Math.sin(t*.22+member*.61);
+        attention=speaking?.70:.61;
+      }
       d[i]=a.x;d[i+1]=a.floor+.023;d[i+2]=a.z;d[i+3]=a.yaw;
-      d[i+4]=a.phase;d[i+5]=a.walk;d[i+6]=a.seed;d[i+7]=a.pose;
-      d[i+8]=a.id;d[i+9]=a.pose===5?.39:0;d[i+10]=0;d[i+11]=.08;
-      d[i+12]=.09*Math.sin(t*.43+a.seed*21);
-      d[i+13]=a.pose===3?-.09:.028*Math.sin(t*.79+a.seed*37);
-      d[i+14]=.42;d[i+15]=Math.max(0,1-Math.abs(blink-.082)/.082);
-      motion(d,i+16,a,a.pose,t,frame.dt,a.slot);
+      d[i+4]=a.phase;d[i+5]=a.walk;d[i+6]=a.seed;d[i+7]=pose;
+      d[i+8]=a.id;d[i+9]=voice;d[i+10]=a.gesture?voice*.33:0;d[i+11]=.08+(a.gesture?voice*.055:0);
+      d[i+12]=glance;d[i+13]=nod;
+      d[i+14]=attention;d[i+15]=Math.max(0,1-Math.abs(blink-.082)/.082);
+      motion(d,i+16,a,pose,t,frame.dt,a.slot);
+      // Use the very same foot phase and stride offsets as the drawn figure.
+      if(a.slot>=people.length+parkLimit&&a.distance<(low?39:53)**2)
+        marinaShade?.cast(a.x,a.floor,a.z,a.yaw,visitorScale[a.id],a.phase,a.walk,d[i+19],d[i+23]);
     }
     near?.flush();
     mid.flush();
+    marinaShade?.flush();
   }
-  return {update,addParkWalks,dispose(){
-    parkPeople.clear();parkTiles.clear();
+  return {update,addParkWalks,addMarinaPeople,dispose(){
+    parks.clear();marina.clear();marinaShade?.dispose();
     nearMaterial?.dispose();
     midMaterial.dispose();
     near?.dispose();mid.dispose();

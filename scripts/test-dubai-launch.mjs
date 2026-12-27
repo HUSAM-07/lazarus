@@ -87,6 +87,11 @@ for (const {name, land, pier, berth, yaw} of LAUNCH_DOCKS) {
   assert.equal(launch.navigable(land.x, land.z, yaw), false, name + " bank stops the launch");
 }
 
+launch.board(true);
+advance(390, ["KeyW"]);
+assert.ok(launch.position.z<home.berth.z-65 && launch.position.x<home.berth.x-30, "Hold ahead to clear the finger pontoons");
+assert.doesNotMatch(launch.status,/obstruction/);
+launch.reset();
 assert.match(launch.prompt(launch.position.clone().set(home.pier.x, home.pier.y, home.pier.z)), /Board/);
 launch.board(false);
 launch.takePilot(pilot);

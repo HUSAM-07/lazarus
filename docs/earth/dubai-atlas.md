@@ -9,6 +9,8 @@ Use **Explore Dubai** for the spaceship approach, or **New York to Dubai** for t
 | E11 | Join Sheikh Zayed Road near Downtown in the Patrol. This start is south of the Al Ain exit. Use T to continue toward Marina Walk. |
 | Dune buggy | Use the same manual driving controls as the Patrol. Follow the ruts and flags toward the camp. Leave the vehicle with G at a stop. |
 | Fly A380 | T starts takeoff assistance on 12L. Use W and S for throttle, down arrow to pull up, up arrow for nose down, left and right arrows to bank, Q and E for rudder, K for gear and B for brakes. L toggles return and approach assistance while airborne. V cycles views. Stop before using G to leave. R resets to the runway. |
+| Dubai Marina | Start at eye level on the east promenade. Press U to select the Marina Mall terrace, Pier 7 and the Mina 07 jetty in sequence. Press F at shop counters or the Pier 7 directory. C hides the controls. |
+| Marina shops | Use F to talk to Salim, Leila, Asha and Dani. The west path leads down to the marina. Cross at the pedestrian signal or take a parked car with G. |
 | Marina boat | W powers ahead, S reverses, A and D steer and Space brakes. V changes between helm and chase. U changes the highlighted dock. Follow the amber channel to the Palm, Royal or Creek. Use G in calm water at the dock under 6 knots. Walk to the end of the pontoon and press G to reboard. |
 | Safa Park | Follow the paved path past the park sign. C opens a first-person walk with the map and prompts hidden. Press C again for controls. V still changes the camera. |
 | Metro | Board at Airport Terminal 3 with G. Use V for carriage, exterior and cab views. C toggles a clear view. |
@@ -26,6 +28,20 @@ The data comes from [OpenStreetMap contributors](https://www.openstreetmap.org/c
 The city's landing frame predates this data. Its north follows the coast. The transform in `scripts/dubai/projection.py` rotates the features around Downtown and compresses travel between anchor districts. The street data covers a clipped metropolitan window, including some bordering areas. The database excludes tunnels, restricted lanes, many paths, parking aisles and outlying roads. Long roads consist of many segments. Building records are oriented envelopes with inferred heights where map attributes are unavailable. Complex podiums, setbacks, interiors, and multi-level interchanges need individual work.
 
 The airport and the existing walkable districts use custom geometry and take precedence over the extract. The airport has parallel runways, scheduled traffic, terminal groups, freight stands and a custom landing circle and crew pickup. Its apron and concourses have been adjusted for clearance around the game's existing gate and taxi paths. The main shoreline, Marina, Palm, Creek and Water Canal use simplified game geometry. Three JLT lakes and 180 of The World's island outlines use simplified mapped rings. Only the dedicated play areas have scripted interactions. The shops and encounters are fictional. Driving directions use the through routes and local streets maintained by the game. Additional mapped roads can be driven freely, with nearest street names in the car. There is no turn-by-turn coverage of all new lanes. The boat guide follows one marked channel. It cannot plan a path around every obstacle if you leave it.
+
+## Marina on foot
+
+The east walkway covers 820 game metres. The outer rails, storefronts, jetty openings, height sampling, planters and walking routes use the same local coordinate system. The waterfront includes 19 accessible shops and a Pier 7 directory. Shop counters give a short response. The two shops up on the boulevard have the longer character conversations and errands. A shared pedestrian batch includes clerks, friends, joggers and people looking over the water. The two additional yacht gangways are for walking. Mina 07 remains the playable boat.
+
+The game compresses the geography. The Marina Mall frontage, Pier 7, the Marina Gate cluster, JBR residences and Address Beach Resort are visual interpretations. Tenants from the local OSM extract have been rearranged, with representative counters and a fictional Marina Market. The map does not document every present-day business or interior. Lighting uses the existing late-afternoon sun, independently of the social clock.
+
+The [morning walk](https://www.youtube.com/watch?v=O2VWfORT-8c) and [evening walk](https://www.youtube.com/watch?v=en7wGwIaJTg) informed street-level materials, railing heights, awnings, boat berths and planting. Additional visual references include [Marina Walk](https://www.visitdubai.com/en/places-to-visit/marina-walk), [Pier 7](https://www.visitdubai.com/en/restaurants/pier-7), [Marina Gate](https://www.aedas.com/en/project/the-residences-at-marina-gate/), [Address Beach Resort](https://www.killadesign.com/portfolio/address-beach-resort/) and [Dubai Marina Yacht Club](https://www.dubaimarinayachtclub.com/berthing/). No footage is shipped.
+
+The paving uses [ambientCG Tiles 143](https://ambientcg.com/view?id=Tiles143), CC0. The two JPEGs in public/earth contain the 1K colour and a 768px packed texture with the OpenGL normal's red and green channels and roughness in blue. Only the Dubai region loads them. A single-channel contact map is built from static fixtures at district setup. Water reflections use a reduced-resolution mirrored camera, and glass samples a shared city probe. All are raster effects.
+
+The local traffic simulation covers 15 signal sites, including the crossing southeast of the Marina shops. A 70-second cycle separates turning traffic from people on foot. Nearby sedans and SUVs have wheels driven by distance travelled, occupants, transparent windows and brake lamps. The closest fleet uses at most eight detailed cars on high or four on low. Expressway routes run separately. The effects bus adds directional water, foliage and café ambience with a quieter night mix.
+
+Run the navigation and traffic tests below with Node. The Marina browser test expects the development server at http://127.0.0.1:5198. Use TEST_QUALITY=low to check the reduced scene. The visits test works on the production bundle with GAME_URL pointing to its origin.
 
 ## Street views and parks
 
@@ -73,6 +89,11 @@ Run the following checks with a local dev server and GAME_URL pointing at its or
 
 ```sh
 node scripts/test-dubai-navigation.mjs
+node scripts/test-dubai-signals.mjs
+node scripts/test-dubai-marina-audio.mjs
+node --test scripts/test-dubai-people.mjs
+node scripts/test-dubai-marina.mjs
+node scripts/test-dubai-visits.mjs waterfront launch marina
 node scripts/test-dubai-launch.mjs
 node scripts/test-dubai-airliner.mjs
 node scripts/test-dubai-atlas.mjs

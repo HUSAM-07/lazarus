@@ -1,3 +1,4 @@
+import {coatOf,gulfVehicles} from "../street/vehicles";
 import {commuteClearance} from "./commuteSites";
 import {railClearance} from "./metroLine";
 import {highwayClearance} from "./corridors";
@@ -17,13 +18,16 @@ import type {Road} from "./city";
 import {footprints,outlines} from "./groundShade";
 import {ROAD} from "./streets";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
+import {along,DubaiSignals,signalTime,WALK_START} from "./trafficSignals";
+import {createSignalArt} from "./trafficSignalArt";
+import {advanceLocalCar,createLocalTrafficPath,localTrafficAt,localTrafficPoints,placeLocalCar,type LocalCar,type LocalTrafficPath} from "./trafficMotion";
 
 export function palm(short:boolean){
   const s=new Shape(),low=short,top:V3=[.51,7.0,.23];
   s.as(0,[.274,.174,.093]);
   s.bar([0,0,0],[.14,3.15,.07],.28,.228,low?5:8);s.bar([.14,3.15,.07],top,.228,.17,low?5:8);
   if(!low)for(let i=1;i<11;i++){const f=i/11;s.as(0,[.195,.117,.062]).bar([.51*f*f,7*f,.23*f*f],[.51*f*f,7*f+.07,.23*f*f],.275-f*.08,.26-f*.08,7);}
-  const count=low?7:11;
+  const count=low?7:17;
   for(let n=0;n<count;n++){
     const a=n*2.39996,dx=Math.cos(a),dz=Math.sin(a),length=(2.3+noise(n,2)*1.35)*(n<3?.72:1),lift=n<3?2.45:1.32;
     const p=(f:number,k=0):[number,number,number]=>[top[0]+dx*length*f-dz*k,top[1]+lift*Math.sin(f*Math.PI*.85)-1.78*f*f,top[2]+dz*length*f+dx*k];
@@ -33,9 +37,15 @@ export function palm(short:boolean){
       const f=i/7,next=(i+1)/7,start=p(f),end=p(next);
       s.bar(start,end,.043*(1-f)+.009,.02,3);
       const leafWidth=.07+.67*Math.sin((f*.84+.12)*Math.PI);
-      for(const side of [-1,1]){const outer=p(Math.min(1,f+.19),side*leafWidth);outer[1]-=.19+.18*f;
-        const center=p(f+.055,side*leafWidth*.41);center[1]-=.025;
-        s.quad(start,center,outer,p(Math.min(1,next+.016)));
+      for(const side of [-1,1]){
+        for(let j=0;j<2;j++){
+          const at=f+j/14, offset=.11+.035*noise(i,j,n);
+          const outer=p(Math.min(1,at+offset),side*leafWidth*(.71+noise(n,i,j)*.33));
+          outer[1]-=.20+.25*at;
+          const rib=p(Math.min(1,at+.048),side*leafWidth*.42);
+          rib[1]-=.067;
+          s.quad(p(at),rib,outer,p(Math.min(1,at+.064)));
+        }
       }
     }
   }
@@ -98,9 +108,11 @@ export function propsMat(){return new ShaderMaterial({side:DoubleSide,uniforms:{
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`});}
-interface Loop {i:number;j:number;cx:number;cz:number;seed:number;phase:Float64Array;speed:Float64Array;last:number;}
+interface Loop {i:number;j:number;cx:number;cz:number;seed:number;path:LocalTrafficPath;cars:LocalCar[];last:number;}
 export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const group=new Group(),mat=propsMat(),low=ctx.quality==="low",dummy=new Object3D();
+  const signals=new DubaiSignals(roads),signalArt=createSignalArt(signals);
+  group.add(signalArt.group);
   const instance=(g:BufferGeometry,cap:number,name:string)=>{
     const m=new InstancedMesh(g,mat,cap);m.name=name;m.count=0;m.frustumCulled=false;m.instanceMatrix.setUsage(DynamicDrawUsage);group.add(m);return m;
   };
@@ -119,16 +131,20 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     if(contacts.count>=contacts.instanceMatrix.count)return;
     dummy.position.set(x,6.18,z);dummy.scale.set(w,1,d);dummy.rotation.set(0,angle,0);dummy.updateMatrix();contacts.setMatrixAt(contacts.count++,dummy.matrix);
   }
-  const fleetColors=[0xdfdbcd,0xd3bd8b,0xe3e1dc,0x252d34,0x9f5550,0xeee7db,0x395772,0x7d888b].map(t=>new Color(t));
+  const detailed=typeof document!=="undefined"?gulfVehicles(group,low):undefined;
+  const palette=Array.from({length:128},(_,k)=>k<25?new Color(.85,.69,.46):new Color(...coatOf(0,k/128,false)));
+  let carCount=0;
   // A static loop is admitted only where all four streets actually exist. Cars never turn through a building.
   const stamps=new Set<string>();for(const r of roads)stamps.add(Math.round(r.ax)+","+Math.round(r.az)+","+Math.round(r.bx)+","+Math.round(r.bz));
   const has=(x:number,z:number,xx:number,zz:number)=>stamps.has(Math.round(x)+","+Math.round(z)+","+Math.round(xx)+","+Math.round(zz));
   const loops:Loop[]=[];
   for(let j=-66;j<67;j++)for(let i=-9;i<21;i++){
     const a=streetZ(j),b=streetZ(j+1),x=streetX(i,a),xx=streetX(i,b),cx=(x+xx+BLOCK)/2,cz=(a+b)/2;
-    if(has(x,a,xx,b)&&has(x+BLOCK,a,xx+BLOCK,b)&&has(x,a,x+BLOCK,a)&&has(xx,b,xx+BLOCK,b))loops.push({i,j,cx,cz,seed:noise(i,j,87),phase:new Float64Array(3),speed:new Float64Array(3),last:-Infinity});
+    if(has(x,a,xx,b)&&has(x+BLOCK,a,xx+BLOCK,b)&&has(x,a,x+BLOCK,a)&&has(xx,b,xx+BLOCK,b))
+      loops.push({i,j,cx,cz,seed:noise(i,j,87),path:createLocalTrafficPath(i,j,signals),cars:[],last:-Infinity});
   }
   group.userData.trafficRoutes=loops.length;group.userData.trafficCap=cars.instanceMatrix.count;group.userData.pedestrianCap=pedestrians.most;
+  group.userData.signalSites=signals.sites.map(({x,z,midblock})=>({x,z,midblock}));
   const prev=new Vector3(Infinity,0,0);let local:Loop[]=[],visibleRoads:Road[]=[];
   const add=(m:InstancedMesh,x:number,y:number,z:number,angle:number,scale:number)=>{
     if(m.count>=m.instanceMatrix.count)return;
@@ -138,36 +154,24 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const bins:SolidBox[][]=Array.from({length:127},()=>[]);
   const bucket=(i:number,j:number)=>((i*73856093^j*19349663)>>>0)%127;
   function query(x:number,z:number,r:number,out:SolidBox[]){
-    let count=0;
-    if(r>=26){for(let i=0;i<cars.count;i++){const b=carBounds[i];if(Math.abs(x-b.x)<r+2.4&&Math.abs(z-b.z)<r+2.4)out[count++]=b;}return count;}
+    let count=signalArt.query(x,z,r,out);
+    if(r>=26){for(let i=0;i<carCount;i++){const b=carBounds[i];if(Math.abs(x-b.x)<r+2.4&&Math.abs(z-b.z)<r+2.4)out[count++]=b;}return count;}
     const bounds=r+2.5;
     for(let i=Math.floor((x-bounds)/64);i<=Math.floor((x+bounds)/64);i++)for(let j=Math.floor((z-bounds)/64);j<=Math.floor((z+bounds)/64);j++)
       for(const b of bins[bucket(i,j)])if(Math.floor(b.x/64)===i&&Math.floor(b.z/64)===j&&Math.abs(x-b.x)<bounds&&Math.abs(z-b.z)<bounds)out[count++]=b;
     return count;
   }
-  const points=new Float64Array(8),at=new Float64Array(3);
+  const points=new Float64Array(8),at=new Float64Array(3),prior=new Float64Array(3);
   const nearCourt=(x:number,z:number,r:number)=>COURTS.some(site=>
     (x-site.x)**2+(z-site.z-6)**2<r*r);
   function cornerAt(loop:Loop,t:number,offset:number){
-    const a=streetZ(loop.j),b=streetZ(loop.j+1);
-    const x=streetX(loop.i,a),xx=streetX(loop.i,b);
-    points[0]=x+offset;points[1]=a+offset;points[2]=x+BLOCK-offset;points[3]=a+offset;
-    points[4]=xx+BLOCK-offset;points[5]=b-offset;points[6]=xx+offset;points[7]=b-offset;
-    const k=Math.floor(t)%4,u=t-Math.floor(t),j=k*2,next=((k+1)%4)*2;
-    const radius=.072,fx=points[next]-points[j],fz=points[next+1]-points[j+1];
-    if(u>1-radius){
-      const v=(u-1+radius)/radius,n=((k+2)%4)*2,sx=points[next]+(points[j]-points[next])*radius,sz=points[next+1]+(points[j+1]-points[next+1])*radius;
-      const ex=points[next]+(points[n]-points[next])*radius,ez=points[next+1]+(points[n+1]-points[next+1])*radius;
-      at[0]=(1-v)**2*sx+2*v*(1-v)*points[next]+v*v*ex;at[1]=(1-v)**2*sz+2*v*(1-v)*points[next+1]+v*v*ez;
-      at[2]=Math.atan2(-((1-v)*(points[next+1]-sz)+v*(ez-points[next+1])),(1-v)*(points[next]-sx)+v*(ex-points[next]));
-    }else{
-      const p=radius+(u/(1-radius))*(1-2*radius);
-      at[0]=points[j]+fx*p;at[1]=points[j+1]+fz*p;at[2]=Math.atan2(-fz,fx);
-    }
+    localTrafficPoints(loop.i,loop.j,offset,points);
+    localTrafficAt(points,t,at);
   }
   function update(f:EarthFrame){
     const p=f.camera.position;
-    if(!group.visible&&p.y>3200)return;group.visible=p.y<3200;if(!group.visible){cars.count=0;for(const bin of bins)bin.length=0;return;}
+    if(!group.visible&&p.y>3200)return;group.visible=p.y<3200;if(!group.visible){carCount=cars.count=0;for(const bin of bins)bin.length=0;return;}
+    signalArt.update(f.time,p);
     if(prev.distanceToSquared(p)>35**2){
       prev.copy(p);
       local=loops.filter(l=>(l.cx-p.x)**2+(l.cz-p.z)**2<1100**2).sort((a,b)=>(a.cx-p.x)**2+(a.cz-p.z)**2-((b.cx-p.x)**2+(b.cz-p.z)**2));
@@ -188,7 +192,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       for(const mesh of [closePalm,farPalm,lights]){mesh.instanceMatrix.needsUpdate=true;mesh.visible=mesh.count>0;}
       for(const s of shades)s.follow();
     }
-    cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
+    carCount=cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
     locals.open();
     for(const a of neighbours.actors){
       if(!a.visible)continue;
@@ -214,30 +218,54 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     locals.flush();
     visitors.open(f);
     visitors.aroundShops(f,contact);
+    // Locals use the protected walking interval. Their whole crossing fits before vehicles receive green.
+    if(p.y<70)for(const site of signals.sites){
+      if(Math.hypot(p.x-site.x,p.z-site.z)>110)continue;
+      const leg=site.approaches[0],u=signalTime(site,f.time),w=leg.road.wide+1.55;
+      for(const side of [-1,1]){
+        const start=WALK_START+(side===1?1.72:.64),end=start+2*w/1.46;
+        if(u<start-8||u>end+4)continue;
+        const land=Math.max(0,4-(u-(start-8))*1.46),exit=Math.max(0,u-end)*1.46;
+        const progress=Math.max(0,Math.min(1,(u-start)/(end-start)));
+        const q=along(leg,leg.zebra+side*.59+land+exit,side*w*(1-2*progress));
+        const across=u>=start&&u<end, moving=across||land>0||exit>0;
+        const dx=across?leg.dz*side:leg.dx*(exit>0?1:-1),dz=across?-leg.dx*side:leg.dz*(exit>0?1:-1);
+        const a=pedestrians.next();if(a<0)break;
+        const data=pedestrians.data, yaw=Math.atan2(-dz,dx),seed=site.offset/70+(side+1)*.13;
+        data[a]=q.x;data[a+1]=Math.abs(w*(1-2*progress))<leg.road.wide?ROAD+.02:6.15;data[a+2]=q.z;
+        data[a+3]=yaw;data[a+4]=f.time*5.4;data[a+5]=moving?.83:0;data[a+6]=seed;data[a+7]=side<0?1:0;
+        contact(q.x,q.z,yaw,.78,.52);
+      }
+    }
     for(const loop of local){
       const dd=(loop.cx-p.x)**2+(loop.cz-p.z)**2;
       if(f.time-loop.last>2||f.time<loop.last){
-        for(let k=0;k<3;k++){loop.phase[k]=(loop.seed*4+k*1.32+f.time*.052)%4;loop.speed[k]=.052;}
+        for(let k=0;k<3;k++){
+          const phase=((loop.seed*4+k*1.32+f.time*.052)%4+4)%4;
+          loop.cars[k]=placeLocalCar(loop.path,phase,f.time);
+        }
       }
       loop.last=f.time;
+      for(let k=0;k<3;k++)prior[k]=loop.cars[k].phase;
       for(let k=0;k<3;k++){
-        const seed=noise(loop.i,loop.j,90+k),t=loop.phase[k],segment=Math.floor(t),u=t-segment;
-        cornerAt(loop,t,2.9);
-        const front=(loop.phase[(k+1)%3]-t+4)%4;
-        const nodeI=loop.i+(segment===0||segment===1?1:0),nodeJ=loop.j+(segment===1||segment===2?1:0);
-        const cycle=(f.time+nodeI*4+nodeJ*7+18000)%34;
-        const red=segment%2===0?cycle>=14.7:cycle<17||cycle>=31.7;
-        let pace=.046+seed*.017;
-        if(red&&u>.74&&u<.87)pace*=Math.max(0,Math.min(1,(.849-u)*12));
-        if(front<.16)pace*=Math.max(0,(front-.047)/.113);
+        const seed=noise(loop.i,loop.j,90+k),car=loop.cars[k];
+        localTrafficAt(loop.path.points,car.phase,at);
+        const front=(prior[(k+1)%3]-prior[k]+4)%4;
         const dx=f.focus.x-at[0],dz=f.focus.z-at[1],c=Math.cos(at[2]),s=Math.sin(at[2]),forward=dx*c-dz*s;
-        if(f.focus.y<10&&forward>-.65&&forward<22&&Math.abs(dx*s+dz*c)<2.2)pace*=Math.max(0,(forward-4.8)/17.2);
-        const dt=Math.min(.15,Math.max(0,f.dt)),dv=pace-loop.speed[k];
-        loop.speed[k]+=Math.sign(dv)*Math.min(Math.abs(dv),dt*(dv<0?.037:.020));loop.phase[k]=(t+dt*loop.speed[k])%4;
-        if(cars.count<cars.instanceMatrix.count){
-          const box=carBounds[cars.count];box.x=at[0];box.z=at[1];box.angle=at[2];bins[bucket(Math.floor(box.x/64),Math.floor(box.z/64))].push(box);
+        const focusFactor=f.focus.y<10&&forward>-.65&&forward<22&&Math.abs(dx*s+dz*c)<2.2?Math.max(0,(forward-4.8)/17.2):1;
+        const oldX=at[0],oldZ=at[1],previousSpeed=car.speed;
+        advanceLocalCar(loop.path,car,.046+seed*.017,front,focusFactor,Math.min(.15,Math.max(0,f.dt)),f.time);
+        localTrafficAt(loop.path.points,car.phase,at);
+        car.metres=(car.metres??0)+Math.hypot(at[0]-oldX,at[1]-oldZ);
+        if(carCount<carBounds.length){
+          const key=Math.floor(seed*128),taxi=key<25,model=!taxi&&key%5<2?1:0;
+          const box=carBounds[carCount++];
+          box.hx=model?2.38:2.44;box.hz=model?.94:.92;box.y1=ROAD+(model?1.72:1.46);
+          box.x=at[0];box.z=at[1];box.angle=at[2];bins[bucket(Math.floor(box.x/64),Math.floor(box.z/64))].push(box);
           if(dd<420**2)contact(at[0],at[1],at[2],4.9,2.13);
-          cars.setColorAt(cars.count,fleetColors[Math.floor(seed*8)]);add(cars,at[0],ROAD+.01,at[1],at[2],.95+seed*.12);
+          const near=(p.x-box.x)**2+(p.z-box.z)**2+(p.y-ROAD)**2<(low?30:51)**2;
+          if(near&&detailed?.push(model,box.x,ROAD+.01,box.z,box.angle,car.metres,key/128,taxi,car.speed<previousSpeed||car.speed<.002))continue;
+          cars.setColorAt(cars.count,palette[key]);add(cars,box.x,ROAD+.01,box.z,box.angle,model?1.08:1.025);
         }
       }
       if(dd>255**2||p.y>115)continue;
@@ -272,9 +300,10 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       data[o]=x;data[o+1]=6.16;data[o+2]=z;data[o+3]=yaw;data[o+4]=f.time*(4.7+seed*.8);data[o+5]=.92;data[o+6]=seed;data[o+7]=i%7===0?1:0;
       contact(x+.10,z+.08,yaw,.82,.51);
     }
+    detailed?.flush();
     visitors.flush();
     contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
     cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
   }
-  return {group,update,query,dispose(){for(const s of shades)s.dispose();}};
+  return {group,update,query,dispose(){detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
 }

@@ -8,11 +8,18 @@ import { dubaiTimeLabel } from "../dubai/routines";
 import {routePanel} from "../dubai/metroMap";
 import {BUGGY_BAY,DESERT_CAMP,DESERT_TRAIL} from "../dubai/desertPlan";
 import {DXB_A380_GATE,DXB_GATE_PLAN,DXB_GATE_HALL as H} from "../dubai/gatePlan";
+import {quayX,START,END,TURN,marinaVisit} from "../dubai/marinaLayout";
 import { COURTS, STORES, DUBAI_SITES, GULF_VISITS } from "../dubai/sites";
 import { drawAreaMap, type AreaMap } from "./areaMap";
 import { CITIES, ROUTE_LABEL, WorldMap, type City } from "./worldMap";
 
-const gulfStops = [...DUBAI_SITES, ...COURTS, ...GULF_VISITS];
+const quayStops = [
+  {name:"Marina Mall terrace",mark:"S",x:quayX(7110)+14,z:7110},
+  {name:"Pier 7",mark:"7",x:quayX(7178)+17,z:7178},
+  {name:"Mina 07 jetty",mark:"⚓",x:quayX(7010)+1.5,z:7010},
+];
+// The waterfront visit sits next to the places reachable on foot with U.
+const gulfStops = [...DUBAI_SITES, ...COURTS, ...GULF_VISITS.flatMap(v=>v===marinaVisit?[v,...quayStops]:[v])];
 const size = 176;
 const destinations = ["Café Meridian", "Parked car", "Lazarus", "Idlewild landing pad"] as const;
 const letters = ["C", "P", "L", "F"];
@@ -395,6 +402,16 @@ export class PlayerMap {
         this.coast.paintHighways(g,p.x,p.z,span*.6);
         g.restore();
       }
+      if(!overview && span<=1050 && Math.abs(p.x+555)<620 && p.z>START-530&&p.z<END+530){
+        g.save();g.translate(mid-p.x*k,mid-p.z*k);g.scale(k,k);
+        g.strokeStyle="#a79479";g.lineWidth=21;g.beginPath();
+        for(const z of [START,TURN,END])g.lineTo(quayX(z)+10,z);
+        g.stroke();
+        g.strokeStyle="#e0d2b6";g.lineWidth=3;g.beginPath();
+        for(const z of [START,TURN,END])g.lineTo(quayX(z)+3,z);
+        g.moveTo(-591,7010);g.lineTo(quayX(7010)+73,7010);g.stroke();
+        g.restore();
+      }
       if(metro){
         const cx=overview?0:p.x,cz=overview?900:p.z;
         g.save();g.translate(mid-cx*k,mid-cz*k);g.scale(k,k);
@@ -443,6 +460,7 @@ export class PlayerMap {
     for (let i = 1; i <= places.length; i++) {
       const site = places[(this.target + i) % places.length];
       if (site !== goal && (site === COURTS[area] || (overview && COURTS.includes(site)))) continue;
+      if(site!==goal && span>500 && quayStops.some(s=>s===site))continue;
       const dx = x(site) - mid, dy = y(site) - mid;
       const rim = Math.min(1, (mid - 8) / Math.max(1, Math.abs(dx), Math.abs(dy)));
       if (rim < 1 && site !== goal && site !== abroad) continue;

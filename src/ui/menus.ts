@@ -62,6 +62,7 @@ export class Menus {
       intercity: () => h.launch("intercity"),
       dubai: () => h.launch("dubai"),
       burj: () => h.launch("burj"),
+      waterfront: () => h.launch("waterfront"),
       marina: () => h.launch("marina"),
       mall: () => h.launch("mall"),
       fountain: () => h.launch("fountain"),

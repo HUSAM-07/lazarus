@@ -2,12 +2,14 @@ import type { Shape, V3 } from "../street/mesh";
 
 /** Skull sections from the underside of the jaw to the crown, facing +x. */
 const skull = [
-  [1.396, -.018, .050, .055],
-  [1.471, -.024, .045, .047],
-  [1.486, -.020, .046, .043],
-  [1.498, -.012, .048, .043],
-  [1.511, .005, .051, .047],
-  [1.529, .004, .071, .057],
+  [1.396, -.014, .050, .060],
+  [1.432, -.020, .049, .052],
+  [1.461, -.023, .045, .047],
+  [1.478, -.022, .045, .046],
+  [1.493, -.017, .047, .047],
+  [1.503, -.007, .051, .050],
+  [1.516, .002, .059, .053],
+  [1.532, .004, .075, .060],
   [1.550, -.003, .089, .066],
   [1.573, -.006, .096, .072],
   [1.600, -.005, .100, .076],
@@ -48,16 +50,21 @@ function skullPoint(y: number, angle: number): V3 {
   if (facing > 0) {
     const side = Math.abs(z), front = facing ** 1.4;
     x += front * (
-      .020 * feature(y, z, 1.622, 0, .029, .011) + // bridge
+      .019 * feature(y, z, 1.624, 0, .031, .011) + // bridge
       .027 * feature(y, z, 1.601, 0, .011, .012) + // nose tip
-      .008 * feature(y, side, 1.595, .013, .008, .006) - // nostril
-      .003 * feature(y, side, 1.593, .009, .004, .005) -
+      .009 * feature(y, side, 1.595, .013, .008, .006) -
+      .004 * feature(y, side, 1.593, .009, .004, .004) - // nostril
       .009 * feature(y, side, 1.637, .033, .017, .016) + // orbit
       .004 * feature(y, side, 1.638, .033, .005, .010) + // cornea
+      .002 * feature(y, side, 1.644, .033, .002, .014) + // upper lid
+      .002 * feature(y, side, 1.632, .034, .0025, .016) +
       .005 * feature(y, side, 1.656, .035, .009, .024) +
-      .005 * feature(y, side, 1.610, .047, .023, .024) + // cheekbone
-      .008 * feature(y, z, 1.565, 0, .014, .032) + // lip volume
-      .005 * feature(y, z, 1.530, 0, .014, .031)
+      .007 * feature(y, side, 1.610, .047, .023, .023) + // cheekbone
+      .005 * feature(y, z, 1.570, 0, .0085, .029) +
+      .007 * feature(y, z, 1.555, 0, .008, .026) -
+      .002 * feature(y, z, 1.562, 0, .0035, .025) + // lip seam
+      .002 * feature(y, side, 1.582, .006, .012, .003) + // philtral columns
+      .004 * feature(y, z, 1.524, 0, .015, .031)
     );
   }
   return [x, y, z];
@@ -65,11 +72,14 @@ function skullPoint(y: number, angle: number): V3 {
 
 /** Denser rings at the eyes, jaw and lips keep silhouettes and mouth motion smooth. */
 export function residentSkull(s: Shape, low: boolean): void {
-  const sides = low ? 30 : 48;
+  const sides = low ? 30 : 54;
   const heights = low
     ? [1.396, 1.471, 1.486, 1.498, 1.511, 1.528, 1.539, 1.551, 1.559, 1.567, 1.575, 1.586, 1.594, 1.601, 1.611, 1.623, 1.633, 1.641, 1.653, 1.667, 1.690, 1.713, 1.742, 1.770]
-    : [1.396, 1.471, 1.486, 1.498, 1.506, 1.515, 1.524, 1.533, 1.542, 1.551, 1.556, 1.561, 1.566, 1.571, 1.576, 1.584, 1.590, 1.595, 1.601, 1.608, 1.616, 1.624, 1.630, 1.636, 1.642, 1.650, 1.658, 1.668, 1.679, 1.692, 1.707, 1.724, 1.739, 1.755, 1.770];
-  s.skin(heights.map(y => Array.from({ length: sides }, (_, i) => skullPoint(y, i * 2 * Math.PI / sides))));
+    : [1.396, 1.427, 1.453, 1.471, 1.483, 1.493, 1.503, 1.513, 1.523, 1.533, 1.542, 1.550, 1.555, 1.560, 1.565, 1.570, 1.576, 1.584, 1.590, 1.595, 1.601, 1.608, 1.616, 1.624, 1.630, 1.634, 1.638, 1.642, 1.646, 1.654, 1.664, 1.677, 1.692, 1.707, 1.724, 1.739, 1.755, 1.770];
+  s.skin(heights.map(y => Array.from({ length: sides }, (_, i) => {
+    const a=i*2*Math.PI/sides;
+    return skullPoint(y,low?a:a-.27*Math.sin(a));
+  })));
 
   // The helix folds around the antihelix and the concha. A small separate
   // tragus shields the opening from the front, leaving the lobe rounded.
@@ -92,6 +102,36 @@ export function residentSkull(s: Shape, low: boolean): void {
     });
     s.skin([tragus(1.611, .001), tragus(1.618, .0042), tragus(1.624, .0038), tragus(1.628, .001)]);
   }
+}
+
+/** Recessed palate, curved upper incisors and tongue for the close LOD. */
+export function residentMouth(s:Shape){
+  const part=(slot:number)=>s.as(11,[(slot/255)**2,0,0]);
+  const shape=(x:number,y:number,z:number,dx:number,dz:number,n:number):V3[]=>
+    Array.from({length:n},(_,i)=>{
+      const t=i*2*Math.PI/n;
+      return [x+dx*Math.cos(t),y,z-dz*Math.sin(t)];
+    });
+  part(11);
+  s.skin([
+    shape(.055,1.524,0,.003,.006,14),shape(.064,1.536,0,.015,.030,14),
+    shape(.061,1.555,0,.018,.040,14),shape(.063,1.576,0,.016,.038,14),
+    shape(.057,1.587,0,.004,.017,14),shape(.054,1.590,0,.002,.003,14),
+  ]);
+  part(12);
+  for(const side of [-1,1])for(let i=0;i<4;i++){
+    const z=side*(.00328+i*.00604),x=.0828-.0051*(i/3)**1.58;
+    const y=1.5582+i*.00057,dz=.00385-i*.00015;
+    s.skin([
+      shape(x,y,z,.0024,dz*.82,7),shape(x,y+.0014,z,.0035,dz,7),
+      shape(x-.0017,y+.0092,z,.0038,dz*.92,7),shape(x-.003,y+.012,z,.0021,dz*.62,7),
+    ]);
+  }
+  part(13);
+  s.skin([
+    shape(.061,1.532,0,.004,.011,10),shape(.065,1.540,0,.016,.024,10),
+    shape(.064,1.549,0,.013,.021,10),shape(.060,1.554,0,.004,.013,10),
+  ]);
 }
 
 function scalp(a: number, f: number): V3 {

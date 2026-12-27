@@ -1,6 +1,7 @@
 import type {SolidGrid} from "../city/solids";
 import {crescentPoint,DUBAI_PALM_ATLANTIS,dubaiIslandHeight,ROYAL_THETA,type Point} from "./landmarkIslands";
 import {Batch,bright,silver,skin} from "./landmarkKit";
+import {QUAY,quayX} from "./marinaLayout";
 import {mainlandHeight} from "./layout";
 
 type DockPoint = {x:number;y:number;z:number};
@@ -18,17 +19,21 @@ export interface LaunchDock {
 }
 
 const level=1.16,pierHalf=1.93;
+export const MARINA_EXIT:[number,number]=[-638,6930];
 function dock(id:DockId,name:string,land:DockPoint,x:number,z:number,reversed=false):LaunchDock {
   const length=Math.hypot(x-land.x,z-land.z),nx=(x-land.x)/length,nz=(z-land.z)/length;
   const pier={x,y:level,z};
   const berth={x:x+5.7*nx,y:0,z:z+5.7*nz};
   const s=reversed?-1:1;
-  return {id,name,land,pier,berth,nx,nz,yaw:Math.atan2(s*nz,s*nx)};
+  // Face the first channel marker at the Marina. The new finger pontoons
+  // occupy what used to be open water straight along the shoreline.
+  const yaw=id==="marina"?Math.atan2(MARINA_EXIT[0]-berth.x,berth.z-MARINA_EXIT[1]):Math.atan2(s*nz,s*nx);
+  return {id,name,land,pier,berth,nx,nz,yaw};
 }
 const royalLand=crescentPoint(ROYAL_THETA,30.4),royalPier=crescentPoint(ROYAL_THETA,73.5);
 const palm=DUBAI_PALM_ATLANTIS;
 export const LAUNCH_DOCKS:readonly LaunchDock[]=[
-  dock("marina","Dubai Marina",{x:-485,y:6.12,z:7010},-591,7010,true),
+  dock("marina","Dubai Marina",{x:quayX(7010)+.32,y:QUAY+.012,z:7010},-591,7010,true),
   dock("palm","Atlantis, The Palm",{x:palm.x-28,y:4.82,z:palm.z},palm.x-75,palm.z,true),
   dock("royal","Atlantis The Royal",{x:royalLand.x,y:4.82,z:royalLand.z},royalPier.x,royalPier.z,true),
   dock("creek","Dubai Creek • Souk",{x:-286,y:6.12,z:-7185},-286,-7272),

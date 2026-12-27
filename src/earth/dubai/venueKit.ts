@@ -12,6 +12,7 @@ export const grout = skin(0xb8a58b);
 export const foliage = skin(0x75814d, 7);
 
 export interface VenueAction {
+  y?: number;
   x: number;
   z: number;
   reach?: number;

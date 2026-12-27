@@ -45,6 +45,23 @@ export function landmarkMaterial(){
           diffuseColor.rgb*=1.-seam*.28;
         } else if(dSurface>4.5 && dSurface<5.5){
           diffuseColor.rgb*=.95+.04*sin(dTile.y*1.1+sin(dTile.x*.62));
+        } else if(dSurface>9.5&&dSurface<10.5){
+          vec2 p=vEarthWp.xz;
+          float u=p.x+528.-(p.y-7210.)*(p.y<7210.?83./470.:-45./370.);
+          vec2 tile=vec2(u/.51,p.y/.276);
+          tile.x+=.5*mod(floor(tile.y),2.);
+          float aa=length(fwidth(p));
+          float stripe=1.-smoothstep(.28,.29+aa,min(abs(u-1.2),abs(u-5.89)));
+          float inlay=1.-smoothstep(.024,.035+aa,abs(abs(u-5.89)-.41));
+          float cut=max(dubaiLine(tile.x,.009),dubaiLine(tile.y,.013));
+          float fine=(dSpeck(floor(p*99.))-.5)*(1.-smoothstep(.012,.046,aa));
+          float variation=(dSpeck(floor(tile))-.5)*(1.-smoothstep(.16,.49,aa));
+          vec3 pale=vec3(.628,.501,.402);
+          diffuseColor.rgb=mix(pale,vec3(.30,.192,.147),max(stripe,inlay));
+          float wear=sin(p.x*.5+sin(p.y*.8))*sin(p.y*.24);
+          diffuseColor.rgb*=(1.+.041*wear+.119*variation+.24*fine)*(1.-.19*cut);
+          // Soft contact of the retaining wall with the paving.
+          diffuseColor.rgb*=.72+.28*smoothstep(.11,.81,u);
         } else if(dSurface>7.5&&dSurface<9.5){
           vec2 p=vEarthWp.xz;
           float samples=length(fwidth(p));
@@ -63,10 +80,12 @@ export function landmarkMaterial(){
         }`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
         if(dSurface>.5 && dSurface<3.5)roughnessFactor=mix(.22,.39,step(1.5,dSurface));
-        if(dSurface>4.5 && dSurface<5.5)roughnessFactor=.16;`)
+        if(dSurface>4.5 && dSurface<5.5)roughnessFactor=.16;
+        if(dSurface>10.5)roughnessFactor=dSurface<11.5?.21:.15;`)
       .replace("#include <metalnessmap_fragment>",`#include <metalnessmap_fragment>
         if(dSurface>.5 && dSurface<3.5)metalnessFactor=mix(.43,.58,step(1.5,dSurface));
-        if(dSurface>4.5 && dSurface<5.5)metalnessFactor=.34;`)
+        if(dSurface>4.5 && dSurface<5.5)metalnessFactor=.34;
+        if(dSurface>10.5)metalnessFactor=dSurface<11.5?.69:.28;`)
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         if(dSurface>5.5 && dSurface<6.5) totalEmissiveRadiance+=diffuseColor.rgb*1.4;`);
   };
@@ -77,13 +96,14 @@ export function landmarkMaterial(){
     lit.call(m,s,r);
     // In the shade of the towers, their sunlit walls send some light back.
     s.fragmentShader=s.fragmentShader.replace("#include <opaque_fragment>", `
-      if((dSurface>.5&&dSurface<1.5)||(dSurface>4.5&&dSurface<5.5)){
+      if((dSurface>.5&&dSurface<1.5)||(dSurface>4.5&&dSurface<5.5)||dSurface>10.5){
         vec3 dir=normalize(vEarthWp-cameraPosition);
         vec3 worldNormal=inverseTransformDirection(normal,viewMatrix);
         vec3 ray=reflect(dir,worldNormal);
         float grazing=pow(1.-min(1.,abs(dot(worldNormal,dir))),3.);
         vec3 glint=cityReflection(vEarthWp,ray,outgoingLight);
-        outgoingLight=mix(outgoingLight,glint,(.35+.45*grazing)*dWeight);
+        outgoingLight=mix(outgoingLight,glint,((dSurface>10.5?.49:.35)+.42*grazing)*dWeight);
+        if(dSurface>10.5)outgoingLight+=vec3(1.,.87,.58)*pow(max(dot(ray,eSunDir),0.),147.)*.93*eLit;
       }
       #include <opaque_fragment>`).replace(INDIRECT_DONE,`iblIrradiance+=eSunAt(vEarthWp.y)*.055*(1.-eLit);\n${INDIRECT_DONE}`);
   };

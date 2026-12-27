@@ -1,4 +1,4 @@
-import { BufferAttribute, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector4, type DataTexture } from "three";
+import { BufferAttribute, CanvasTexture, Group, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector4, type DataTexture } from "three";
 import { faceAtlas, FACE_GLSL } from "../../person/faceAtlas";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
@@ -175,6 +175,55 @@ export class Fleet {
   }
 }
 
+/** A small close range fleet for Dubai. Share the occupied coachwork, wheel
+ * animation and glass shaders, with local plates and taxi liveries. */
+export function gulfVehicles(group: Group, low: boolean) {
+  const atlas=document.createElement("canvas");
+  atlas.width=1024;atlas.height=64;
+  const ctx=atlas.getContext("2d")!;
+  ctx.fillStyle="black";ctx.fillRect(0,0,1024,64);
+  ctx.fillStyle="white";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font="bold 46px Arial";
+  for(let i=0;i<ABC.length;i++)ctx.fillText(ABC[i],(i+.5)*23,32,21);
+  ctx.font="bold 35px Arial";ctx.fillText("TAXI",941,31,122);
+  ctx.font="bold 18px Arial";ctx.fillText("دبي",830,21,64);ctx.fillText("DUBAI",830,42,64);
+  const sheet=new CanvasTexture(atlas);
+  const cells=Array.from({length:9},()=>new Vector4(0,0,0,0));
+  cells[0].set(875/1024,0,1007/1024,1);
+  cells[6].set(0,0,ABC.length*23/1024,1);cells[7].set(796/1024,0,865/1024,1);
+  const uniforms={...earthUniforms,...faceAtlas(),uPrint:{value:sheet},uCell:{value:cells},
+    uM:{value:MARKS.flatMap(m=>[0,4,8,12].map(o=>new Vector4(m[o],m[o+1],m[o+2],m[o+3])))}};
+  const defines={CLOSE:"",GULF:"",...(low?{LOW:""}:{})};
+  const body=new ShaderMaterial({uniforms,defines,vertexShader:VERTEX,fragmentShader:FRAGMENT,side:DoubleSide});
+  const glass=new ShaderMaterial({uniforms,defines:{...defines,PANE:""},vertexShader:VERTEX,fragmentShader:FRAGMENT,
+    transparent:true,depthWrite:false,blending:CustomBlending,blendSrc:OneFactor,blendDst:OneMinusSrcAlphaFactor});
+  const cap=low?4:8;
+  const models=[Model.Sedan,Model.Suv].map(m=>{
+    const s=new Shape();
+    for(const piece of CLOSE[m])piece(s);
+    const g=s.geometry().setAttribute("aOf",new BufferAttribute(new Float32Array(s.size).fill(m),1));
+    const cars=new Crowd(g,body,cap,LAYOUT,m?"Dubai occupied SUVs":"Dubai occupied saloons");
+    const windows=new Crowd(g.setIndex(s.idx.filter(i=>s.kind[i]===Skin.Cabin)),glass,cap,LAYOUT,"Dubai windshields",3.5);
+    group.add(cars.mesh,windows.mesh);
+    return {cars,windows};
+  });
+  let count=0;
+  return {
+    push(model:number,x:number,y:number,z:number,yaw:number,odo:number,seed:number,cab:boolean,brake:boolean) {
+      if(count>=cap)return false;
+      const {cars,windows}=models[model],data=cars.data,i=cars.next();
+      data[i]=x;data[i+1]=y;data[i+2]=z;data[i+3]=yaw;
+      data[i+4]=0;data[i+5]=odo;data[i+6]=model+seed*.996+.002;
+      data[i+7]=(brake?1:0)+(cab?16:0)+32*15;
+      windows.copy(data,i/8,1);
+      count++;
+      return true;
+    },
+    flush(){for(const {cars,windows} of models){cars.flush();windows.flush();}count=0;},
+    dispose(){sheet.dispose();body.dispose();glass.dispose();for(const {cars,windows} of models){cars.dispose();windows.dispose();group.remove(cars.mesh,windows.mesh);}},
+  };
+}
+
 // The same stable seats appear in the detailed cabin and the cheaper window silhouettes.
 const OCCUPANCY = /* glsl */ `
 bool occupied(float model, float seed, float cab, float seat) {
@@ -288,6 +337,10 @@ void main() {
 #ifdef FAR
   if (model > 3.5 && model < 4.5) vBody = vec3(0.32, 0.35, 0.42);
 #endif
+#ifdef GULF
+  if(cab > 0.5 && (kind < 1.5 || kind == 10.0))
+    vBody = p.y>1.36 ? vec3(.54,.023,.017) : vec3(.85,.69,.46);
+#endif
   vBody *= 1.0 - damage * 0.25 - 0.47 * fold;
   air(vWp);
   gl_Position = cityClip(vWp);
@@ -333,6 +386,16 @@ vec2 shut(float d, float w) { return vec2(line(d, 0.0, 0.0035, w), sign(d) * smo
 vec3 lamp(vec2 q) { float d = length(q), w = max(fwidth(d), 0.02); return vec3(smoothstep(0.86 + w, 0.86 - w, d), smoothstep(1.0 + w, 1.0 - w, d) - smoothstep(0.86 + w, 0.86 - w, d), exp(-3.0 * d * d)); }
 // Letters and figures of a number plate; q: 0..1 over it.
 vec3 plate(vec2 q, float s) {
+  #ifdef GULF
+  float i=floor(q.x*7.4-.17);
+  float r=fract(s*91.7+h11(i*17.3+s*531.0));
+  vec4 cell=uCell[6];
+  float cw=(cell.z-cell.x)/34.;
+  float at=i<1.?floor(r*24.):24.+floor(r*10.);
+  float ink=stamp(uCell[7],(q-vec2(.17,.11))/vec2(.155,.8));
+  if(i==0.|| (i>=2. && i<=6.))ink=max(ink,stamp(vec4(cell.x+at*cw,cell.y,cell.x+(at+1.)*cw,cell.w),vec2(q.x*7.4-.17-i,(q.y-.105)/.79)));
+  return mix(vec3(.83,.84,.81),vec3(.01),ink);
+  #else
   // Three letters, a gap, four figures.
   float x = q.x * 7.6 - 0.15, pause = x > 3.0 && x < 3.3 ? 0.0 : 1.0;
   x -= step(3.3, x) * 0.3;
@@ -346,6 +409,7 @@ vec3 plate(vec2 q, float s) {
   ink = max(ink, max(stamp(uCell[7], (q - vec2(0.27, 0.77)) / vec2(0.46, 0.17)), stamp(uCell[8], (q - vec2(0.3, 0.04)) / vec2(0.4, 0.13))));
   float bolt = smoothstep(0.03, 0.02, length((vec2(abs(q.x - 0.5), q.y) - vec2(0.36, 0.86)) * vec2(2.0, 1.0)));
   return mix(mix(vec3(0.66, 0.66, 0.62), vec3(0.62, 0.36, 0.03), step(q.y, 0.2) * 0.75), vec3(0.008, 0.016, 0.07), ink) * (1.0 - 0.7 * bolt);
+  #endif
 }
 #endif
 void main() {

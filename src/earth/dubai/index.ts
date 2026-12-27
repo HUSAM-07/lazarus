@@ -1,3 +1,5 @@
+import {createQuay} from "./marinaQuay";
+import {marinaWalks} from "./marinaLayout";
 import {createCityProbe} from "./reflections";
 import {createParks,loadParks} from "./parks";
 import {Workday} from "./workday";
@@ -31,6 +33,7 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
   const neighbours=new Neighbours(),motors=new Motors();
+  let quay:Awaited<ReturnType<typeof createQuay>>|undefined;
   let parks:Awaited<ReturnType<typeof createParks>>|undefined,probe:ReturnType<typeof createCityProbe>|undefined;
   let workday:Workday|undefined,metro:Metro|undefined,patrol:Rover|undefined,buggy:Rover|undefined,express:Awaited<ReturnType<typeof motorways>>|undefined;
   let launch:Launch|undefined,airliner:Airliner|undefined,venues:ReturnType<typeof createVenues>|undefined;
@@ -67,6 +70,10 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
       const district=await buildDistrict(ctx,cityMaterial(),buildings,survey);object.add(district.group);casters.push(...district.casters);districtUpdate=district.update;level=(x,z)=>district.streets.level(x,z);await ctx.breathe();
       if(survey){await survey.paint(canvas,ctx);plan.needsUpdate=true;await ctx.breathe();}
       venues=createVenues(ctx,buildings);object.add(venues.group);casters.push(...venues.casters);
+      quay=await createQuay(ctx,buildings);
+      venues.addMarinaPeople({...marinaWalks(),staff:quay.staff,counterHeight:quay.floor});venues.addActions(quay.actions);
+      object.add(quay.group);casters.push(...quay.casters);
+      for(const source of quay.casters)district.reflection.add(source.clone(false));
       express=await motorways(ctx);object.add(express.group);casters.push(...express.casters);
       await ctx.breathe();metro=await Metro.create(ctx,buildings,district.roads,survey);
       object.add(metro.group);casters.push(...metro.casters);await ctx.breathe();
@@ -76,7 +83,7 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
       venues.addParkWalks(parks.routes);
       object.add(parks.group);casters.push(...parks.casters);await ctx.breathe();
       district.reflection.add(parks.reflection);
-      probe=createCityProbe(ctx,district.casters,[parks.group,parks.reflection,...workday.casters,...venues.casters,...metro.reflectionSources]);
+      probe=createCityProbe(ctx,district.casters,[parks.group,parks.reflection,...quay.casters,...workday.casters,...venues.casters,...metro.reflectionSources]);
       patrol=new Rover(ctx,"patrol");buggy=new Rover(ctx,"buggy");
       object.add(patrol.group,buggy.group);await ctx.breathe();
       airliner=new Airliner(ctx);launch=new Launch(ctx);object.add(airliner.group,launch.group);await ctx.breathe();
@@ -87,9 +94,9 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
       planting=new Planting(ctx.renderer,propsMat(),buildings,ctx.quality==="low");object.add(planting.group);await ctx.breathe();await planting.plant(district.streets.blocks,ctx.breathe);
     },
     shadowCasters:()=>casters,
-    update(f:EarthFrame){if(!object.visible)return;metro?.update(f,workday?.minute??neighbours.minuteOfDay);parks?.update(f);workday?.update(f);venues?.update(f);express?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);probe?.update(f);water?.update(f);},
+    update(f:EarthFrame){if(!object.visible)return;metro?.update(f,workday?.minute??neighbours.minuteOfDay);parks?.update(f);quay?.update(f);workday?.update(f);venues?.update(f);express?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);probe?.update(f);water?.update(f);},
     dispose(){
-      motors.stop();probe?.dispose();parks?.dispose();metro?.dispose();workday?.dispose();express?.dispose();patrol?.dispose();buggy?.dispose();venues?.dispose();launch?.dispose();airliner?.dispose();survey?.dispose();plan?.dispose();
+      motors.stop();probe?.dispose();quay?.dispose();parks?.dispose();metro?.dispose();workday?.dispose();express?.dispose();patrol?.dispose();buggy?.dispose();venues?.dispose();launch?.dispose();airliner?.dispose();survey?.dispose();plan?.dispose();
       water?.dispose();streets?.dispose();planting?.dispose();stores?.dispose();arcade?.dispose();
       const mats=new Set<Material>();
       object.traverse(n=>{if(n instanceof Mesh){n.geometry.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material])mats.add(m);}});

@@ -37,7 +37,7 @@ void main(){
   vec3 p=position,n=normal.xyz;
   int id=int(aExpression.x);
   float bone=aPaint.a, slot=aPaint.r, side=sign(position.z);
-  bool head=bone==5. || bone==6. || bone==10.;
+  bool head=bone==5. || bone==6. || bone==10. || bone==11.;
   bool leg=bone==1. || bone==2., arm=bone==3. || bone==4.;
   #ifdef DUBAI_VISITOR
   bool apron=false;
@@ -71,6 +71,10 @@ void main(){
   }else{
     if(head){
       poseResidentHead(p,bone,id);
+      if(bone==11.){
+        if(slot==13.)p.y-=.0058*pow(clamp(aExpression.y,0.,1.),1.35);
+        p.z*=1.-.12*aExpression.z;
+      }
       // The neck flares towards the trapezius, under the shirt collar.
       float neck=1.-smoothstep(1.456,1.526,position.y);
       p.z*=1.+neck*(.195+.69*(wide-1.));
@@ -248,7 +252,14 @@ void main(){
   vec3 a=vBase;
   bool skin=slot==2.||slot==7.;
   if(bone==7. && p.x<-.005)discard;
-  if(slot==0. || slot==5. || slot==6. || slot==1.){
+  if(bone==11.){
+    a=slot==11.?vec3(.037,.0088,.010):slot==12.?vec3(.43,.384,.32):vec3(.134,.035,.041);
+    // Light crosses the thin enamel edge. Keep the creases between incisors
+    // soft at conversation distance instead of winking in and out at one pixel.
+    if(slot==12.)n=normalize(n-.23*v);
+    ao=slot==12.?.60:.32;
+    sheen=slot==12.?.055:.080;roughness=slot==12.?.39:.43;
+  }else if(slot==0. || slot==5. || slot==6. || slot==1.){
     if(slot==1.){
       a=(id==1||id==4)?vec3(.30,.215,.145):id==3||id==6?vec3(.036,.063,.098):vec3(.029,.034,.041);
       #ifdef DUBAI_VISITOR
@@ -278,7 +289,7 @@ void main(){
       float shadow=throat*smoothstep(-.019,.026,p.x);
       a*=mix(vec3(1.),vec3(.84,.92,1.),throat);
       a*=1.-shadow*(.23+.25*smoothstep(1.455,1.508,p.y));
-      ao*=.69+.31*smoothstep(1.47,1.55,p.y);
+      ao*=.78+.22*smoothstep(1.47,1.56,p.y);
     }else{
       float knuckle=1.-smoothstep(.0,.019,abs(p.y-.773));
       float tip=1.-smoothstep(.69,.76,p.y);
@@ -291,7 +302,7 @@ void main(){
       n=normalize(n+vec3(.034*fold*crease,.042*detail*(grain-.5),0.));
       if(slot==7.)a=mix(a,vec3(.61,.36,.282),.42);
     }
-    sheen=.135;
+    sheen=bone==5.?.092:.119;
   }else if(slot==4.){
     // Feather the first few millimetres of the hair line into the skin.
     // Use the actual strand coordinate so the irregular edge follows the head.
@@ -315,6 +326,7 @@ void main(){
   }
   float sun=sunAt(vWp),nl=dot(n,eSunDir);
   vec3 col=a*(lit(n,vWp,ao,sun)+eAmbient(vec3(0.,1.,0.))*.084*ao);
+  if(bone==11.&&slot==12.)col=mix(col,a*(eAmbient(vec3(0.,1.,0.))*.50+.28),.68);
   if(skin)col+=a*vec3(1.,.62,.43)*eSunAt(vWp.y)*sun*.031*smoothstep(-.41,.05,nl)*(1.-smoothstep(.03,.51,nl));
   col+=sheen*(pow(1.-clamp(-dot(n,v),0.,1.),4.)*eAmbient(n)*.17+sunSpec(n,v,roughness,.04,sun));
   gl_FragColor=vec4(hazed(max(col,0.),vWp),1.);

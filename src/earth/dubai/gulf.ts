@@ -1,9 +1,10 @@
-import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide, Group, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material} from "three";
+import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide, Group,InstancedMesh, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material} from "three";
 import type {EarthCtx,EarthFrame} from "../types";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
 import {EARTH} from "../layout";
 import {clamp,coastX,mainlandHeight,shoreDistance} from "./layout";
 import {DESERT_ROAD_END,DUNE_COARSE_STEP,DUNE_EAST,DUNE_FINE_EAST,DUNE_NORTH,DUNE_SOUTH,DUNE_STEP,DUNE_WEST,sculptedSand} from "./desertHeight";
+import {quayX,START,END} from "./marinaLayout";
 import {desertScenery} from "./desertScenery";
 
 function axis(lo:number,hi:number,step:number,far:number){
@@ -23,6 +24,8 @@ export async function groundMesh(ctx:EarthCtx,mat:Material){
   const zs=axis(-12700,15500,34,128000).filter(z=>z<DUNE_NORTH||z>DUNE_SOUTH);
   for(let z=DUNE_NORTH;z<=DUNE_SOUTH;z+=DUNE_STEP)zs.push(z);
   for(let x=-18;x<207;x+=3)if(!xs.includes(x))xs.push(x);
+  for(let x=-630;x< -440;x+=5)if(!xs.includes(x))xs.push(x);
+  for(let z=START-5;z<=END+5;z+=5)if(!zs.includes(z))zs.push(z);
   xs.sort((a,b)=>a-b);
   for(let z=6360;z<7510;z+=3)if((z<6670||z>7060)&&!zs.includes(z))zs.push(z);
   zs.sort((a,b)=>a-b);
@@ -33,7 +36,10 @@ export async function groundMesh(ctx:EarthCtx,mat:Material){
     const z=zs[j],coast=coastX(z),eastGrid=z>=DUNE_NORTH&&z<=DUNE_SOUTH;
     for(let i=0;i<xs.length;i++){
       const x=xs[i],n=j*nx+i,y=eastGrid&&x>=DUNE_WEST&&x<=DUNE_EAST?sculptedSand(x,z):mainlandHeight(x,z);
-      pos[n*3]=x;pos[n*3+1]=y;pos[n*3+2]=z;
+      // Hide the sloping beach under the masonry quay. The promenade mesh
+      // supplies the finished surface and uses the same grade as collision.
+      const bank=z>=START&&z<=END?x-quayX(z):Infinity;
+      pos[n*3]=x;pos[n*3+1]=bank>=-7&&bank<62?bank<6?Math.min(y,-.45):y-.25:y;pos[n*3+2]=z;
       land[n*2]=x>=5310?x-coast:shoreDistance(x,z);
       land[n*2+1]=clamp(Math.max((x-DESERT_ROAD_END)/2080,(Math.abs(z)-15300)/5300));
     }
@@ -135,12 +141,18 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
       float coast=-1540.+91.*sin((wp.z-4300.)/1350.)+51.*sin((wp.z-4400.)/560.)+16.*sin(wp.z/242.);
       float depth=smoothstep(10.,1400.,coast-wp.x);
       vec3 sea=mix(vec3(.071,.38,.34),vec3(.018,.185,.228),depth);
+      float marina=(1.-smoothstep(930.,1470.,abs(wp.z-7040.)))*(1.-smoothstep(538.,845.,abs(wp.x+807.)));
+      float wave=sin(wp.x*3.18+wp.z*.66+eTime*1.4+1.23*fine)*cos(wp.z*1.27-eTime*1.64);
+      float ripple=wave*detail*(1.-smoothstep(.18,1.46,fwidth(wp.z*1.33+wp.x*3.18)));
+      sea=mix(sea,mix(vec3(.016,.134,.115),vec3(.021,.243,.207),.51+.21*fine+.20*ripple),marina);
       vec3 sky=eSky(r);vec2 uv=mirrorUV.xy/max(.005,mirrorUV.w)*.5+.5;
       uv+=n.xz*mix(.025,.011,detail)*max(.25,1.-v.y);
+      uv+=marina*vec2((fine+ripple)*.0017,(.8*fine+ripple)*.0047);
       vec4 towers=texture2D(mirrored,clamp(uv,.001,.999));
       float valid=step(0.,uv.x)*step(0.,uv.y)*step(uv.x,1.)*step(uv.y,1.)*step(.01,mirrorUV.w)*hasMirror;
       sky=mix(sky,towers.rgb*.80+sea*.11,clamp(towers.a*valid,0.,1.));
       float fresnel=.15+.79*pow(1.-abs(dot(n,v)),3.);
+      fresnel=mix(fresnel,.33+.62*pow(1.-abs(dot(n,v)),2.),marina);
       vec3 c=mix(sea*(.79+.11*fine*detail),sky,fresnel);
       c+=vec3(1.6,1.28,.84)*pow(max(0.,dot(r,eSunDir)),260.)*(.27+.54*detail);
       float foam=(1.-smoothstep(0.,18.,abs(coast-wp.x+2.5*sin(wp.z*.13+eTime))))*(.3+.7*smoothstep(.1,1.,sin(phase*.7+eTime)));
@@ -158,9 +170,14 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
     if(p.y<.15||p.y>1850||shoreDistance(p.x,p.z)>1150||Math.abs(p.z)>14500){enabled.value=0;return;}
     if(!landmarksLoaded){
       const source=ctx.scene.getObjectByName("Dubai landmarks");
-      if(source?.children.length){for(const child of source.children){if(["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort","Atlantis The Royal","Jumeirah Lakes Towers","Marina yacht berths"].includes(child.name)){const clone=child.clone(false);clone.visible=true;mirror.add(clone);}}landmarksLoaded=true;}
+      if(source?.children.length){for(const child of source.children){if(["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort","Atlantis The Royal","Jumeirah Lakes Towers","Marina yacht berths","Marina skyline","Marina service tenders"].includes(child.name)){
+          const clone=child.clone(false);
+          if(clone instanceof InstancedMesh&&child instanceof InstancedMesh)clone.instanceMatrix=child.instanceMatrix;
+          clone.visible=true;mirror.add(clone);
+        }}landmarksLoaded=true;}
     }
-    const t=f.time;if(t>=last&&t-last<(low?.24:.13))return;
+    const t=f.time,inside=p.z>6060&&p.z<8210&&p.x< -285&&p.x> -1760&&p.y<60;
+    if(enabled.value&&prevPos.distanceToSquared(p)<16&&t>=last&&t-last<(inside?(low?.105:.055):(low?.24:.13)))return;
     f.camera.getWorldDirection(forward);
     if(enabled.value&&prevPos.distanceToSquared(p)<.032&&prevDir.dot(forward)>.99997)return;
     last=t;prevPos.copy(p);prevDir.copy(forward);

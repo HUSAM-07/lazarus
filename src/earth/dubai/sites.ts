@@ -1,3 +1,5 @@
+import {marinaVisit} from "./marinaLayout";
+
 /** Local metres. North follows the coast towards the airport, the Gulf lies to the west. */
 export const DXB = { x: 2300, z: -4590, y: 6.16 };
 export const DXB_CAR = { x: 2355, z: -4590, y: 6.16, angle: -Math.PI / 2 };
@@ -28,6 +30,7 @@ export const GULF_CARS = COURTS.flatMap((c,i)=>[-1,1].map(side=>({
 })));
 
 export const GULF_VISITS = [
+  marinaVisit,
   {id:"mall",name:"Dubai Mall",mark:"S",x:142,z:-90,lookX:142,lookZ:-126},
   {id:"fountain",name:"Dubai Fountain",mark:"W",x:171,z:-88,lookX:170,lookZ:2},
   {id:"souk",name:"Creek Souk",mark:"C",x:-286,z:-7051,lookX:-286,lookZ:-7105},

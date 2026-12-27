@@ -1,3 +1,4 @@
+import {quayHeight} from "./marinaLayout";
 import {lakeEdge} from "./lakes";
 import {DESERT_ROAD_END,easternHeight} from "./desertHeight";
 // The game's coastal corridor. Coordinates are metres in the city's local landing frame.
@@ -47,6 +48,8 @@ function originalShore(x:number,z:number) {
 }
 export function shoreDistance(x:number,z:number){return Math.min(originalShore(x,z),canalEdge(x,z));}
 export function mainlandHeight(x:number,z:number) {
+  const quay=quayHeight(x,z);
+  if(quay>-Infinity)return quay;
   const lake=lakeEdge(x,z);
   if(lake<3)return Math.max(-5,lake*2);
   const d=shoreDistance(x,z);

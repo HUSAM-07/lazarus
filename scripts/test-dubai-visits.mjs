@@ -225,7 +225,7 @@ try{
       await p.until(flight+".hidden",9);
       await sleep(700);await shot(id+"-outside");
       await key("G");await p.until("!"+flight+".hidden",6);
-      await key(jet?"T":"W",jet?150:2200);
+      await key(jet?"T":"W",jet?150:5100);
       await sleep(1500);
       console.log(await telemetry());
       assert.match(await telemetry(),/[1-9]\d* kt/);
@@ -235,6 +235,21 @@ try{
       await sleep(3900);
     }
     await shot(id);
+    if(id==="waterfront"){
+      await key("U");await sleep(400);
+      assert.match(await p.ev('document.querySelector(".player-map").innerText'),/Marina Mall terrace/);
+      await shot("marina-map");
+      await key("C");await sleep(650);
+      assert.ok(await p.ev('!!document.querySelector("#hud.walkthrough") && !document.querySelector(".hud-keys").getClientRects().length'));
+      await shot("marina-cinema");
+      const w={code:"KeyW",key:"w",windowsVirtualKeyCode:87};
+      await p.send("Input.dispatchKeyEvent",{type:"keyDown",...w});
+      const walk=await p.ev('new Promise(resolve=>{let last=0,start=0;const times=[];requestAnimationFrame(function frame(now){if(!last)start=now;else times.push(now-last);last=now;if(now-start<4800)return requestAnimationFrame(frame);times.sort((a,b)=>a-b);resolve({fps:Math.round(times.length*1000/(now-start)),p95:times[Math.floor(times.length*.95)],over34:times.filter(x=>x>34).length})})})');
+      await p.send("Input.dispatchKeyEvent",{type:"keyUp",...w});
+      console.log("Promenade moving",walk);
+      await shot("marina-stroll");await key("C");
+      assert.ok(await p.ev('!document.querySelector("#hud.walkthrough")'));
+    }
     if(id==="safa"){
       await key("C");await sleep(600);
       assert.ok(await p.ev('!!document.querySelector("#hud.walkthrough") && !document.querySelector(".hud-keys").getClientRects().length'));
@@ -242,7 +257,10 @@ try{
       await key("C");assert.ok(await p.ev('!document.querySelector("#hud.walkthrough")'));
     }
     if(id==="mall"||id==="souk"){await key("W",3000);await shot(id+"-inside");}
-    if(jet||boat){await key("V");await sleep(850);await shot(id+"-view");}
+    if(jet||boat){
+      await key("V");await sleep(850);await shot(id+"-view");
+      if(boat)assert.doesNotMatch(await telemetry(),/obstruction/);
+    }
     if(jet && process.env.FLY){
       await p.until(flight+'.innerText.includes("GEAR UP")',70);
       await sleep(2100);console.log("Airborne",await telemetry());await shot("airborne");
