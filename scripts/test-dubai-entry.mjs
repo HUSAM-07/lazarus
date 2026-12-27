@@ -102,6 +102,9 @@ try{
   if(process.env.PROFILE)console.log(report.marks,report.entries.filter(e=>e[3]>80000||e[2]-e[1]>500));
   console.log(report.heavy.slice(0,16),report.stats);
   const fetched=name=>report.entries.some(([file])=>file===name);
+  const required=report.entries.filter(([file])=>/^(session|dubai|landmarks)-[^.]+\.js$/.test(file));
+  const detail=report.entries.filter(([file])=>file.startsWith("dubai-survey-")||file==="dubai-parks.json"||file==="dubai-land.bin");
+  if(required.length&&detail.length)assert.ok(Math.min(...detail.map(e=>e[1]))>=Math.max(...required.map(e=>e[2]))-1,"Survey competing with game code");
   if(process.env.DELAY_PILOT){
     const scan=report.entries.find(([file])=>file==="8.bin");
     assert.ok(scan&&scan[1]>report.drawn+1300&&scan[3]>0,"Expected full pilot after arrival");

@@ -73,7 +73,7 @@ import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
 import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
-import {loadAtlas,loadParks,startGrid} from "./earth/dubai/stream";
+import {startGrid} from "./earth/dubai/stream";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -749,16 +749,17 @@ function boot() {
   function preloadDubai() {
     if (requestedDubai || earthSide?.world.dubaiMap) return;
     requestedDubai = true;
-    void loadAtlas();
-    void loadParks();
-    void startGrid();
+    // The session and district modules are on the critical path. On a slow
+    // connection, starting the survey first can starve the session module.
+    // District.init starts the large data transfers once the code is ready.
+    loadEarth(true);
     void Promise.all([import("./earth/dubai"), import("./earth/dubai/landmarks")]).catch(() => {});
+    void startGrid();
   }
   function primeDubai() {
     if (mode !== "menu" || document.hidden || requestedDubai) return;
     preloadDubai();
     if (earthSide) void earthSide.prepareDubai().catch(() => {});
-    else loadEarth(true);
   }
   const menu = document.getElementById("menu")!;
   const dubaiButtons = '.dubai-walks button, [data-action="dubai"]';
