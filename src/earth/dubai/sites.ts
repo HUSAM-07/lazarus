@@ -34,4 +34,5 @@ export const GULF_VISITS = [
   {id:"jlt",name:"Jumeirah Lakes Towers",mark:"J",x:118,z:7223,lookX:67,lookZ:7136},
   {id:"palm",name:"Atlantis, The Palm",mark:"A",x:-3411,z:4693,lookX:-3395,lookZ:4640},
   {id:"royal",name:"Atlantis The Royal",mark:"R",x:-2896,z:3903,lookX:-2990,lookZ:3988},
+  {id:"safa",name:"Safa Park",mark:"P",x:-662,z:1018.5,lookX:-625,lookZ:1008},
 ];

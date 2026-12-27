@@ -6,7 +6,7 @@ const out=process.env.SHOTS;
 if(out)mkdirSync(out,{recursive:true});
 const url=process.env.GAME_URL||"http://127.0.0.1:5198";
 const ids=process.argv.length>2?process.argv.slice(2):["airliner","launch","fountain","mall","souk","jlt","royal","palm","dubai"];
-const p=await open(url+"/play/",{width:1366,height:820,maxSeconds:process.env.WALK_ALL?600:300});
+const p=await open(url+"/play/",{width:1366,height:820,maxSeconds:ids.includes("workday")?600:300});
 const shot=async id=>{if(out)assert.ok(await p.shot(out+"/"+id+".png")>3,"blank "+id);};
 const click=async sel=>{
   const [x,y]=await p.ev(`(()=>{const b=document.querySelector('${sel}');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width*.5,r.y+r.height*.5];})()`);
@@ -132,6 +132,9 @@ try{
       }
       await key("V");await sleep(380);await shot("metro-cab");
       await key("V");await sleep(340);await shot("metro-seats");
+      await key("C");await sleep(340);
+      assert.ok(await p.ev('!!document.querySelector("#hud.walkthrough") && !document.querySelector(".gulf-instruments").getClientRects().length'));
+      await shot("metro-window");await key("C");
       const rolling=await p.ev(`new Promise(resolve=>{const t=performance.now(),frames=[];let prev=t;
         requestAnimationFrame(function sample(now){
           frames.push(now-prev);prev=now;
@@ -232,6 +235,12 @@ try{
       await sleep(3900);
     }
     await shot(id);
+    if(id==="safa"){
+      await key("C");await sleep(600);
+      assert.ok(await p.ev('!!document.querySelector("#hud.walkthrough") && !document.querySelector(".hud-keys").getClientRects().length'));
+      await shot("safa-cinema");await key("W",3850);await shot("safa-path");
+      await key("C");assert.ok(await p.ev('!document.querySelector("#hud.walkthrough")'));
+    }
     if(id==="mall"||id==="souk"){await key("W",3000);await shot(id+"-inside");}
     if(jet||boat){await key("V");await sleep(850);await shot(id+"-view");}
     if(jet && process.env.FLY){

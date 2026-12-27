@@ -30,7 +30,42 @@ try{
     console.log("Full city cruise",result);
     assert(result.remaining<10);
   }
+  // Read back only in the lab. A valid shader alone cannot catch a blank
+  // mirror, a partial cube swap or a stale district after fast travel.
+  const mirror=await p.ev('('+function(){
+    const L=__lab,gl=L.renderer.getContext();
+    let u;
+    L.world.dubaiDistrict.object.traverse(m=>{if(m.material?.uniforms?.dMirror)u=m.material.uniforms});
+    const step=n=>{for(let i=0;i<n;i++)L.frame(1/60)};
+    L.view("-662,7.7,1018.5","-625,7,1008");step(8);
+    const first=u.dMirror.value;
+    L.view("-637,7.8,7210","-554,32,6740");step(3);
+    const held=u.dMirror.value===first&&u.dWeight.value===0;
+    step(4);
+    const tex=u.dMirror.value;
+    const active=tex!==first&&u.dWeight.value===1;
+    const w=tex.image[0].width,px=new Uint8Array(w*w*4);
+    const old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),fb=gl.createFramebuffer();
+    let hits=0,faces=0;
+    try{
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fb);
+      for(let face=0;face<6;face++){
+        const count=hits;
+        gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,L.renderer.properties.get(tex).__webglTexture,0);
+        gl.readPixels(0,0,w,w,gl.RGBA,gl.UNSIGNED_BYTE,px);
+        for(let i=3;i<px.length;i+=4)if(px[i]&&px[i-2])hits++;
+        if(hits>count)faces++;
+      }
+    }finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);gl.deleteFramebuffer(fb)}
+    L.view("5100,2520,1250","1670,0,-3280");step(1);
+    return {held,active,hits,faces,w,highOff:u.dWeight.value===0};
+  }.toString()+')()');
+  console.log("Glass reflection",mirror);
+  assert.ok(mirror.held&&mirror.active&&mirror.highOff&&mirror.hits>100&&mirror.faces>=2);
+  assert.equal(mirror.w,low?64:128);
   for(const [name,cam,look] of [
+    ["safa","-662,7.7,1018.5","-625,7,1008"],["waterfront","-637,7.8,7210","-554,32,6740"],
+    ["street","-568,7.7,1413","-539,12,1405"],
     ["patrol-front","2391,7.65,-4572","2394,7.35,-4579"],["buggy-front","12663,7.5,1605","12656,7,1600"],
     ["interchange","6840,149,-360","6480,0,-255"],["e11-bridge","-498,63,743","-181,10,900"],
     ["dunes","14444,126,2424","13000,25,1651"],["camp","13268,54,2812","13247,46,2806"],

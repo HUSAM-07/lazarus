@@ -18,7 +18,7 @@ import {footprints,outlines} from "./groundShade";
 import {ROAD} from "./streets";
 import {BLOCK,noise,roadHalf,rowHalf,streetX,streetZ} from "./layout";
 
-function palm(short:boolean){
+export function palm(short:boolean){
   const s=new Shape(),low=short,top:V3=[.51,7.0,.23];
   s.as(0,[.274,.174,.093]);
   s.bar([0,0,0],[.14,3.15,.07],.28,.228,low?5:8);s.bar([.14,3.15,.07],top,.228,.17,low?5:8);

@@ -9,7 +9,9 @@ import {Batch,bright,landmarkMaterial,rectangle,silver,skin} from "./landmarkKit
 const SIDES=[-1,1] as const;
 const CENTERS=Array.from({length:5},(_,i)=>(i-2)*17.5).flatMap(z=>[z-4.5,z+4.5]);
 const PLATFORM_Z=52,EDGE=4,DOOR=.9,SCREEN_TOP=2.76;
-const cream=skin(0xe5ded2,8),stone=skin(0xbab8b0,8),warm=skin(0xcfb68e,8);
+const cream=skin(0xe7decf,8),stone=skin(0xb6b7b0,8),warm=skin(0xcaad7e,8);
+const quartz=skin(0xefeadc,8),charcoalTile=skin(0x656d68,8),wayfinding=skin(0xc8a15a,11);
+const maple=[skin(0xc9a77d,10),skin(0xd4b48b,10),skin(0xc29e75,10)] as const;
 const led=skin(0xffebc7,6),whiteLed=skin(0xe3f5fb,6),tactile=skin(0xf3c247,9);
 const frame=skin(0x435963,2),steel=skin(0xb8c1c3,2),pewter=skin(0x667981,2);
 const navy=skin(0x233748),ink=skin(0x263b42),railDark=skin(0x41474a,4),glassTint=skin(0xa4c1ca,1);
@@ -22,7 +24,7 @@ const tile=(batch:Batch,x:number,z:number,w:number,d:number,y:number,t:ReturnTyp
 
 function stationLight(){
   const material=landmarkMaterial(),compile=material.onBeforeCompile,key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+"|metro-station";
+  material.customProgramCacheKey=()=>key+"|metro-station-v2";
   material.onBeforeCompile=(shader,renderer)=>{
     compile.call(material,shader,renderer);
     shader.fragmentShader=shader.fragmentShader
@@ -31,17 +33,29 @@ function stationLight(){
           vec2 tile = dTile / vec2(.76, .76);
           float seam = max(dubaiLine(tile.x,.009),dubaiLine(tile.y,.009));
           float tone = .95 + .09 * fract(sin(dot(floor(tile),vec2(147.1,193.7)))*14378.3453);
-          diffuseColor.rgb *= tone * (1. - .34 * seam);
+          float mica = fract(sin(dot(floor(dTile*42.),vec2(73.1,39.7)))*21365.738);
+          float detail = 1.-smoothstep(.004,.018,length(fwidth(dTile)));
+          diffuseColor.rgb *= tone * (1. - .40 * seam) * (1. + (mica-.5)*detail*.13);
         } else if (dSurface > 8.5 && dSurface < 9.5) {
           vec2 t = fract(dTile/.117) - .5;
           float dotShade = 1. - smoothstep(.19,.27,length(t));
           float f = 1.-smoothstep(.012,.10,length(fwidth(dTile)));
           diffuseColor.rgb *= .88 + .23 * dotShade * f;
+        } else if (dSurface > 9.5 && dSurface < 10.5) {
+          float grain = sin(dTile.x*89.+sin(dTile.y*2.5)*1.16);
+          float scale = 1.-smoothstep(.012,.065,abs(fwidth(dTile.x)));
+          float seam = dubaiLine(dTile.x/.37,.012);
+          diffuseColor.rgb *= .97 + .048*grain*scale - .10*seam;
+        } else if (dSurface > 10.5) {
+          float rib = cos(6.2831853*dTile.x/.062);
+          float detail = 1.-smoothstep(.004,.028,abs(fwidth(dTile.x)));
+          diffuseColor.rgb *= 1. + .13*max(0.,rib)*detail;
         }`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        if (dSurface > 7.5 && dSurface < 8.5) roughnessFactor = .31;`)
+        if (dSurface > 7.5 && dSurface < 8.5) roughnessFactor = .26;
+        if (dSurface > 9.5 && dSurface < 10.5) roughnessFactor = .54;`)
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * .073;`);
+        totalEmissiveRadiance += diffuseColor.rgb * (dSurface>9.5 && dSurface<10.5?.105:.076);`);
   };
   return material;
 }
@@ -50,9 +64,9 @@ const glazingMaterial=(opacity:number)=>withEarthLight(new MeshStandardMaterial(
   color:0x9bb9c5,roughness:.24,metalness:.1,transparent:true,depthWrite:false,side:DoubleSide,opacity,
 }));
 
-type SignTile="station"|"one"|"two"|"exit"|"entry"|"edge";
+type SignTile="station"|"one"|"two"|"exit"|"entry"|"edge"|"lift";
 interface Sign {x:number;y:number;z:number;w:number;h:number;tile:SignTile;facing?:number}
-const signRows:SignTile[]=["station","one","two","exit","entry","edge"];
+const signRows:SignTile[]=["station","one","two","exit","entry","edge","lift"];
 
 function signs(places:Sign[]){
   if(typeof document==="undefined")return;
@@ -79,7 +93,10 @@ function signs(places:Sign[]){
     c.fillStyle="#bf2939";c.fillRect(16,16,172,220);
     write(String(i),59,186,159,"#ffffff",113);
     write(i===1?"الرصيف ١":"الرصيف ٢",741,78,56,"#eef3ef",514,true);
-    write(`Platform ${i}`,219,175,77,"#eef3ef",507);
+    write(`Platform ${i}`,221,151,70,"#eef3ef",502);
+    c!.fillStyle="#406079";c!.fillRect(222,169,513,2);
+    write(i===1?"Towards DMCC":"Towards Airport Terminal 3",223,220,34,"#b2d2e4",512);
+    c!.fillStyle="#ff6472";c!.fillRect(692,192,45,39);
   }
   paint(3,"#24504e");
   c.strokeStyle="#f0f8ee";c.lineWidth=9;c.strokeRect(27,49,137,155);
@@ -90,6 +107,12 @@ function signs(places:Sign[]){
   c.fillStyle="#e2b443";c.fillRect(15,16,14,220);
   write("يرجى الوقوف خلف الخط الأصفر",741,87,46,"#edf5f3",678,true);
   write("Stand behind the yellow line",56,175,49,"#eef5f0",681);
+  paint(6,"#275253");
+  c!.lineWidth=13;c!.strokeStyle="#edf7f1";c!.lineCap="round";c!.lineJoin="round";
+  c!.beginPath();c!.moveTo(49,120);c!.lineTo(99,69);c!.lineTo(150,120);
+  c!.moveTo(99,77);c!.lineTo(99,184);c!.stroke();
+  write("مخرج المصعد",740,89,57,"#eff9f5",528,true);
+  write("Street lift",201,180,71,"#eff9f5",518);
 
   const vertices:number[]=[],uv:number[]=[],indices:number[]=[];
   for(const {x,y,z,w,h,facing=0,tile} of places){
@@ -152,6 +175,11 @@ function stationShell(body:Batch,glass:Batch,places:Sign[]){
       (skylight?glass:body).face([roof(a,l),roof(b,l),roof(b,r),roof(a,r)],skylight?glassTint:color,normal(m));
       if(i%2===0||skylight){
         body.face([roof(a,l,.026),roof(a+.061,l,.026),roof(a+.061,r,.026),roof(a,r,.026)],skylight?steel:brass,normal(m));
+      }
+      if(i>2&&i<rings-3&&((j>=5&&j<=11)||(j>=18&&j<=24))){
+        // Warm acoustic ceiling lining sits behind the box arches and leaves the skylight clear.
+        body.face([roof(a+.037,l,-.108),roof(b-.037,l,-.108),
+          roof(b-.037,r,-.108),roof(a+.037,r,-.108)],maple[(j+i%3)%maple.length],normal(m));
       }
       if(i%2===0){
         const start=roof(a,l,-.21),end=roof(a,r,-.21);
@@ -243,11 +271,25 @@ function lift(body:Batch,glass:Batch,places:Sign[],z:number,facing:1|-1,street:b
 
 function platform(body:Batch,glass:Batch,places:Sign[]){
   body.box(0,0,2*EDGE,2*PLATFORM_Z,-1.28,0,frame,0,cream);
-  tile(body,0,0,3.93,2*PLATFORM_Z,.006,stone);
+  tile(body,0,0,3.93,2*PLATFORM_Z,.006,quartz);
+  tile(body,0,0,.196,84.8,.011,wayfinding);
+  for(const z of [-39.25,39.25]){
+    tile(body,0,z,.48,.56,.013,tactile);
+  }
+  // A deep two-sided hanging station board anchors each end of the platform view.
+  for(const side of SIDES){
+    const z=side*19.67, facing=side===1?Math.PI:0;
+    board(body,places,{x:0,y:3.27,z,w:4.98,h:1.27,tile:"station",facing});
+    places.push({x:0,y:3.27,z:z+side*.068,w:4.98,h:1.27,tile:"lift",facing:facing+Math.PI});
+    for(const x of [-2.19,2.19])body.beam([x,4.53,z],[x,7.74,z],.035,steel,6);
+    body.box(0,z,4.91,.071,3.222,3.250,whiteLed);
+  }
   for(const side of SIDES){
     tile(body,side*(EDGE-.54),0,.28,2*PLATFORM_Z,.014,tactile);
     tile(body,side*(EDGE-.235),0,.028,2*PLATFORM_Z,.014,ink);
-    tile(body,side*1.99,0,.06,2*PLATFORM_Z,.012,warm);
+    tile(body,side*1.99,0,.072,2*PLATFORM_Z,.012,warm);
+    tile(body,side*2.17,0,.210,2*PLATFORM_Z,.008,stone);
+    tile(body,side*3.927,0,.118,2*PLATFORM_Z,.009,charcoalTile);
     const x=side*EDGE;
     body.box(x,0,.15,104,SCREEN_TOP-.18,SCREEN_TOP+.075,navy);
     body.box(x-side*.09,0,.025,104,SCREEN_TOP-.09,SCREEN_TOP-.055,whiteLed);
@@ -262,6 +304,8 @@ function platform(body:Batch,glass:Batch,places:Sign[]){
         glass.face([[x1,.136,z0],[x1,.136,z1],[x1,2.58,z1],[x1,2.58,z0]],glassTint,[side,0,0]);
         body.box(x,l,.115,.085,.03,2.61,pewter,0,steel);
         body.box(x,(l+r)*.5,.124,.13,.93,.98,steel);
+        body.box(x+side*.04,(l+r)*.5,.022,r-l-.07,.644,.667,pewter);
+        body.box(x+side*.041,(l+r)*.5,.019,r-l-.075,1.107,1.136,frame);
       }
       body.box(x,b,.118,.082,0,2.61,pewter,0,steel);
     };
@@ -270,8 +314,10 @@ function platform(body:Batch,glass:Batch,places:Sign[]){
       start=z+DOOR+.038;
       body.box(x,z,.10,2*DOOR,-.021,.022,pewter,0,steel);
       body.box(x-side*.088,z,.018,.18,2.594,2.628,redLed);
+      const marker=x-side*1.18;
       for(const dir of SIDES){
         const dz=z+DOOR*dir;
+        body.strip([marker,dz+dir*.43],[marker+side*.264,dz+dir*.43],.026,.020,warm);
         const f=(a:number,b:number)=>body.strip([x-side*a,dz+dir*b],[x-side*(a-.39),dz+dir*(b-.41)],.035,.022,cream);
         f(.87,.45);f(.87,.76);
       }
@@ -284,11 +330,17 @@ function platform(body:Batch,glass:Batch,places:Sign[]){
     }
     for(const z of [-26,0,26]){
       board(body,places,{x:x-side*.014,y:1.21,z,w:2.15,h:.45,tile:"edge",facing:-side*Math.PI/2});
+      const point=x-side*.116;
+      body.box(point,z+1.48,.098,.25,1.14,1.61,frame,0,steel);
+      body.box(point-side*.056,z+1.48,.019,.174,1.463,1.548,greenLed);
+      body.box(point-side*.056,z+1.48,.019,.112,1.203,1.301,redLed);
     }
     for(const z of [-36,-19,0,19,36]){
-      body.box(side*2.93,z,.18,4.85,6.14,6.27,frame);
-      body.box(side*2.93,z,.117,4.64,6.09,6.151,led);
-      for(const d of [-1.91,1.91])body.beam([side*2.93,6.23,z+d],[side*2.93,9.05,z+d],.035,steel,5);
+      const rail=side*2.93;
+      body.box(rail,z,.269,6.48,6.143,6.279,frame,0,steel);
+      body.box(rail,z,.171,6.14,6.094,6.152,led);
+      for(const s of SIDES)body.box(rail+s*.086,z,.038,6.26,6.105,6.143,paleRib);
+      for(const d of [-2.48,2.48])body.beam([rail,6.23,z+d],[rail,8.87,z+d],.035,steel,5);
     }
   }
   lift(body,glass,places,-45,1,false);

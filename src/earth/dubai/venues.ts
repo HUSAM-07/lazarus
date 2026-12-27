@@ -8,6 +8,7 @@ import { buildFountain } from "./venuesFountain";
 import { buildMall } from "./venuesMall";
 import { venuePeople } from "./venuesPeople";
 import { buildSouk, CREEK_SOUK } from "./venuesSouk";
+import type {ParkWalk} from "./parkWalks";
 
 export function createVenues(ctx:EarthCtx,solids:CitySolids) {
   const group=new Group(),material=landmarkMaterial(),casters:Mesh[]=[];
@@ -54,6 +55,7 @@ export function createVenues(ctx:EarthCtx,solids:CitySolids) {
   }
   return {
     group,casters,
+    addParkWalks(routes:readonly ParkWalk[]){people?.addParkWalks(routes);},
     prompt(p:Vector3){return actionAt(p)?.label??"";},
     use(p:Vector3){return actionAt(p)?.use()??"";},
     update(frame:EarthFrame){

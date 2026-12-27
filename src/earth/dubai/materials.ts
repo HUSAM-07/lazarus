@@ -1,11 +1,13 @@
+import {cityProbe,localGlass} from "./reflections";
 import {DoubleSide, ShaderMaterial} from "three";
 import {EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms} from "../light";
 import {DESERT_SAND_GLSL} from "./desertShade";
 const vertex=`
   ${EARTH_LIGHT_GLSL}
   attribute vec3 dStyle;
-  varying vec3 vP,vN,vAir,vThin; varying vec2 vUv; flat varying vec3 style;
+  varying vec3 vP,vN,vAir,vThin; varying vec2 vUv; flat varying vec3 style; flat varying vec2 facade;
   void main(){
+    facade=vec2(0.);
     #ifdef USE_INSTANCING
       vP=(instanceMatrix*vec4(position,1.)).xyz;
       vN=normalize(mat3(instanceMatrix)*normal);
@@ -13,7 +15,7 @@ const vertex=`
       style=instanceColor;
       if(style.x==7.)vUv=uv*dims.xz;
       else if(normal.y>.5){style.x=6.;vUv=uv*dims.xz;}
-      else vUv=uv*vec2(abs(normal.x)>.5?dims.z:dims.x,dims.y);
+      else {facade=vec2(abs(normal.x)>.5?dims.z:dims.x,dims.y);vUv=uv*facade;}
     #else
       vP=(modelMatrix*vec4(position,1.)).xyz;vN=mat3(modelMatrix)*normal;vUv=uv;style=dStyle;
     #endif
@@ -39,15 +41,22 @@ const tools=`
   vec3 stone(float t){return mix(vec3(.43,.306,.198),vec3(.77,.695,.536),t);}
 `;
 export function cityMaterial(){
-  return new ShaderMaterial({uniforms:{...earthUniforms},vertexShader:vertex,fragmentShader:`
+  return new ShaderMaterial({uniforms:{...earthUniforms,...cityProbe},vertexShader:vertex,fragmentShader:`
     ${EARTH_LIGHT_GLSL}
     ${tools}
-    varying vec3 vP,vN,vAir,vThin;varying vec2 vUv;flat varying vec3 style;
+    ${localGlass}
+    varying vec3 vP,vN,vAir,vThin;varying vec2 vUv;flat varying vec3 style;flat varying vec2 facade;
     void main(){
       vec3 n=normalize(vN),eye=normalize(cameraPosition-vP),refl=reflect(-eye,n);
       float k=style.x,t=style.y,seed=style.z,d=length(cameraPosition-vP);
       float floorH=mix(3.15,3.9,seed), floorNo=floor((vP.y-6.)/floorH);
-      vec2 cell=vec2(vUv.x/mix(1.22,2.3,t),(vP.y-6.)/floorH);
+      // Fit complete bays into each mapped wall, including narrow end walls.
+      float span=k<2.5?mix(1.22,2.3,t):mix(2.05,3.9,t);
+      vec2 cell=vec2(vUv.x/span,(vP.y-6.)/floorH);
+      if(facade.x>0.){
+        vec2 count=max(vec2(1.),floor(facade/vec2(span,floorH)+.5));
+        cell=vUv/facade*count;
+      }
       float floorLine=grid(cell.y,.043),mullion=grid(cell.x,.047);
       float detail=1.-smoothstep(450.,3200.,d);
       float room=hash(floor(cell)+vec2(floorNo,seed*45.));
@@ -61,11 +70,24 @@ export function cityMaterial(){
         // Heat-reflective curtain walls: vertical sky gradients, spandrels and fins measured in metres.
         float horizon=smoothstep(-.29,.47,refl.y);
         vec3 reflected=mix(vec3(.095,.14,.16),mix(vec3(.38,.51,.615),vec3(.19,.34,.53),max(refl.y,0.)),horizon);
-        float neighbor=sin((refl.x+refl.z*.42)*47.+seed*57.)*.07+sin(refl.x*17.)*.12;
-        reflected*=mix(.63,1.,smoothstep(neighbor-.03,neighbor+.065,refl.y));
+        // Adjacent panes have slightly different tilt and glazing depth.
+        vec2 bevel=fract(cell)-.5;
+        vec3 tangent=vec3(n.z,0.,-n.x);
+        vec3 optical=normalize(n+(tangent*bevel.x+vec3(0.,bevel.y,0.))*.018*detail);
+        vec3 ray=reflect(-eye,optical);
+        reflected=cityReflection(vP,ray,reflected);
+        float facadeAO=mix(.64,1.,smoothstep(5.8,23.,vP.y));
+        reflected*=facadeAO;
+        // The far plane of a recessed room shifts behind its frame at an angle.
+        vec2 roomUV=fract(cell)-vec2(dot(eye,tangent),eye.y)*.19/max(.24,dot(n,eye));
+        float wall=step(1.,max(abs(roomUV.x-.5),abs(roomUV.y-.5))*2.);
+        float ceiling=step(.87,roomUV.y)*step(roomUV.y,.98);
+        vec3 interior=mix(vec3(.024,.036,.041),vec3(.185,.145,.096),wall*.65+ceiling*.25);
+        interior+=vec3(.39,.245,.112)*ceiling*step(.59,room)*step(.18,roomUV.x)*step(roomUV.x,.82);
+        reflected=mix(reflected,interior,(1.-smoothstep(50.,155.,d))*(.11+.21*room)*max(dot(n,eye),0.));
         vec3 tint=seed<.19?vec3(.38,.292,.20):seed>.73?vec3(.074,.262,.25):glass(t);
         if(seed<.19)reflected*=vec3(1.13,.91,.70);else if(seed>.73)reflected*=vec3(.81,1.08,.99);
-        col=mix(tint*sky,reflected,.49+.26*pow(1.-abs(dot(n,eye)),3.));
+        col=mix(tint*sky,reflected,.56+.28*pow(1.-min(1.,abs(dot(n,eye))),3.));
         col*=1.+(room-.44)*.27*detail;
         float blind=step(.76,room)*(1.-smoothstep(.04,.33,fract(cell.y)))*detail;
         col=mix(col,vec3(.45,.44,.39)*sky,blind*.57);
@@ -74,7 +96,7 @@ export function cityMaterial(){
         if(k>1.5)col=mix(col,vec3(.52,.52,.45)*sky,grid(cell.x*.25,.075)*.88);
         col+=vec3(1.,.88,.63)*pow(max(dot(refl,eSunDir),0.),105.)*.9*lit;
       }else if(k<5.5){
-        vec2 bay=vec2(vUv.x/mix(2.05,3.9,t),(vP.y-6.)/floorH);
+        vec2 bay=cell;
         vec2 local=abs(fract(bay)-.5);
         float edge=max(local.x-.30,local.y-(k<3.5?.32:.275));
         if(k>3.5&&k<4.5&&fract(bay.y)>.55)edge=max(edge,length(vec2((fract(bay.x)-.5),max(0.,fract(bay.y)-.55)))-.32);
@@ -82,6 +104,32 @@ export function cityMaterial(){
         float opening=(1.-smoothstep(-aa,aa,edge))*(1.-smoothstep(.36,.85,aa));
         col=stone(t)*sky;
         vec3 pane=glass(t)*(.46+.41*room)+vec3(.1,.14,.16)*max(refl.y,0.);
+        if(d<330.){
+          // Metal perimeter, recessed reveals and half-drawn fabric blinds.
+          float near=1.-smoothstep(65.,320.,d);
+          float frame=1.-smoothstep(.013,.029+aa,abs(edge));
+          float blind=step(.62,room)*smoothstep(.59,.62,fract(bay.y)+.42*(room-.6));
+          float reveal=smoothstep(-.075,-.02,edge)*opening;
+          vec3 tint=mix(vec3(.024,.053,.068),vec3(.44,.389,.29)*sky,blind);
+          float frost=grid(bay.x-.5,.009)*step(.29,seed);
+          float slat=grid(bay.y*27.,.109);
+          tint*=1.-blind*.18*slat;
+          float fres=.42+.39*pow(1.-clamp(dot(n,eye),0.,1.),3.);
+          vec3 environment=cityReflection(vP,refl,mix(vec3(.105,.112,.105),vec3(.36,.51,.61),smoothstep(-.3,.39,refl.y)));
+          vec3 window=mix(tint,environment,fres)*(1.-reveal*.59);
+          window=mix(window,vec3(.115,.099,.083)*sky,.87*frost);
+          pane=mix(pane,window,near);
+          vec2 metres=vec2(vUv.x,vP.y);
+          float stucco=grain(metres*27.);
+          vec2 slab=metres/vec2(1.32,.54);
+          float seam=max(grid(slab.x,.006),grid(slab.y,.013));
+          col*=1.+near*((stucco-.5)*.13-.16*seam+.062*(hash(floor(slab))-.5));
+          float sill=(1.-smoothstep(.30,.33+aa,local.x))*band(fract(bay.y),.185,.218);
+          col*=1.-near*.34*sill;
+          col=mix(col,vec3(.134,.125,.119)*sky,near*frame);
+          col*=1.-near*(.19*grid(bay.y-.045,.005)+.07*grid(bay.x*2.,.006));
+          col*=mix(.68,1.,smoothstep(5.98,7.,vP.y));
+        }
         col=mix(col,pane,opening*.9);col*=1.-.22*grid(bay.y-.17,.034);
         if(k<3.5)col=mix(col,stone(t+.07)*sky*.64,grid(bay.y-.30,.095)*.86);
       }else if(k<6.5){
@@ -220,6 +268,7 @@ export function desertMaterial(plan:import("three").Texture){
     fragmentShader:`
     ${EARTH_LIGHT_GLSL}
     ${DESERT_SAND_GLSL}
+    ${tools}
     uniform sampler2D dubaiPlan;
     varying vec3 vP,vN;varying vec2 vLand;
     void main(){
@@ -244,6 +293,15 @@ export function desertMaterial(plan:import("three").Texture){
         vec4 plan=texture2D(dubaiPlan,uv);
         float city=smoothstep(50.,75.,shore)*plan.a;
         bright=mix(bright,plan.rgb,city);
+        // Staggered paving and sand scattered over the joints of urban yards.
+        float nearLot=(1.-smoothstep(26.,106.,length(cameraPosition-vP)))*city;
+        if(nearLot>.001&&vP.x<10450.){
+          vec2 tile=vP.xz/vec2(.62,.31);
+          tile.x+=.5*mod(floor(tile.y),2.);
+          float seam=max(grid(tile.x,.006),grid(tile.y,.011));
+          float variation=.105*(hash(floor(tile))-.5)+.18*(grain(vP.xz*33.)-.5);
+          bright*=1.+nearLot*(variation-.25*seam);
+        }
       }
       vec3 col=bright*eDiffuse(n,vP,.99);
       gl_FragColor=vec4(eAerial(col,vP),1.);

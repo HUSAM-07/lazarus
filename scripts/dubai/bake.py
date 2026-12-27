@@ -57,6 +57,14 @@ for row in open(sys.argv[1]):
         if not h:
             h=(4+seed%3*3 if v in ('villa','house','residential','detached') else 6+seed%4*3)
             if v in ('apartments','hotel','office','commercial') and area>180:h=15+seed%8*4
+            # A small pavilion or maintenance hut gets one storey. Keep
+            # explicit heights and surveyed level counts wherever available.
+            if area<32 and v not in ('apartments','hotel','office','commercial'):
+                # Classify by the uncompressed surveyed area in square metres.
+                ll=[((u-lon)*100780,(w-lat)*110780) for u,w in p]
+                actual=abs(sum(a[0]*b[1]-a[1]*b[0] for a,b in zip(ll,ll[1:])))*.5
+                if actual<70: h=3.5
+                elif actual<115: h=min(7,h)
             if 6450<z/2<7560 and -610<x/2<460 and area>350:h=max(h,53+seed%111)
         blocks.append((x,z,max(1,round(width*factor*4)),max(1,round(depth*factor*4)),min(500,round(h)),angle,seed))
 labels=json.dumps(list(names),ensure_ascii=False,separators=(',',':')).encode()

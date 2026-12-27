@@ -2112,6 +2112,7 @@ function boot() {
       el.classList.toggle("on", name === goal);
     }
   }
+  KEYS.dubaiWalk = [...KEYS.walk, ["C", "Cinematic view"]];
   const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };
   function contextState(altitude: number): ContextState {
     if (earthSide) (earthSide.map.mayCross = runner.isFreeFlight), (earthSide.map.leaving = earthSide.connection.phase === "climb");
@@ -2122,7 +2123,7 @@ function boot() {
     else if (onEarth()) {
       const walk = earthSide!.walk;
       const climbing = walk.state === "ladderUp" || walk.state === "ladderDown";
-      const onFootKeys = climbing ? KEYS.none : walk.astro.swimming ? KEYS.swim : KEYS.walk;
+      const onFootKeys = climbing ? KEYS.none : walk.astro.swimming ? KEYS.swim : earthSide!.world.inDubai ? KEYS.dubaiWalk : KEYS.walk;
       ctxState.keys = walk.active ? (walk.onFoot ? onFootKeys : KEYS.none) : earthStatus.landed ? KEYS.airLanded : KEYS.air;
       if (walk.active) ctxState.prompt = walk.prompt;
       else if (earthSide!.connection.phase === "climb") ctxState.prompt = { key: "I", text: "Cancel climb to " + earthSide!.connection.destination };

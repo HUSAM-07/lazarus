@@ -8,6 +8,7 @@ import {commuteClearance} from "./commuteSites";
 import {railClearance} from "./metroLine";
 import {highwayClearance} from "./corridors";
 import {airportSite,protectedSite,shoreDistance} from "./layout";
+import {mappedArchitecture} from "./mappedArchitecture";
 import type {Address} from "./shops";
 
 const TILE=1250;
@@ -56,6 +57,7 @@ export class Survey {
   readonly reflection=new Group();
   private tiles=new Map<number,Tile>();
   private byCell=new Map<number,number[]>();
+  private architecture?:ReturnType<typeof mappedArchitecture>;
   private words:Int16Array;
   private bytes:Uint8Array;
   private labels:string[];
@@ -230,8 +232,9 @@ export class Survey {
         if(h>=42)tile.far++;
       }
       mesh.computeBoundingSphere();this.group.add(mesh);this.casters.push(mesh);
-      // The mirror sees the same sorted transforms and a reduced skyline only.
-      if(tile.x<5400&&tile.far>0){
+      // The mirror shares the sorted instance buffer. Near the water, the
+      // villa rows and podiums join the distant skyline without copying it.
+      if(tile.x<5400){
         const mirror=tile.mirror=new InstancedMesh(box,mat,0);
         mirror.instanceMatrix=mesh.instanceMatrix;mirror.instanceColor=mesh.instanceColor;
         mirror.count=tile.far;mirror.boundingSphere=mesh.boundingSphere;
@@ -239,9 +242,17 @@ export class Survey {
       }
     }
     this.group.userData={roads,houses,tiles:this.tiles.size};
+    this.architecture=mappedArchitecture(this.group,a,bytes,(x,z,r,visit)=>{
+      for(let i=Math.floor((x-r)/TILE);i<=Math.floor((x+r)/TILE);i++)
+        for(let j=Math.floor((z-r)/TILE);j<=Math.floor((z+r)/TILE);j++){
+          const tile=this.tiles.get(i*4096+j);
+          if(tile)for(const lot of tile.lots)visit(lot);
+        }
+    },(x,z,pad)=>this.onRoad(x,z,pad));
   }
 
   update(p:Vector3,low:boolean){
+    this.architecture?.update(p,low);
     for(const t of this.tiles.values()){
       const dx=Math.max(0,Math.abs(p.x-t.x)-TILE*.5),dz=Math.max(0,Math.abs(p.z-t.z)-TILE*.5);
       const d=dx*dx+dz*dz;
@@ -249,9 +260,12 @@ export class Survey {
         t.houses.count=d<(low?2000:3250)**2?t.lots.length:d<5800**2?t.medium:t.far;
         t.houses.visible=t.houses.count>0&&d<22500**2;
       }
-      if(t.mirror)t.mirror.visible=d<5700**2;
+      if(t.mirror){
+        t.mirror.count=d<550**2?t.lots.length:d<1600**2?t.medium:t.far;
+        t.mirror.visible=t.mirror.count>0&&d<5700**2;
+      }
       if(t.streets)t.streets.visible=d<(low?2250:3450)**2;
     }
   }
-  dispose(){for(const t of this.tiles.values()){t.streets?.dispose();t.houses?.dispose();t.mirror?.dispose();}}
+  dispose(){this.architecture?.dispose();for(const t of this.tiles.values()){t.streets?.dispose();t.houses?.dispose();t.mirror?.dispose();}}
 }

@@ -9,22 +9,26 @@ import { noise } from "./layout";
 import { bodyMotion, motionLayout } from "./motion";
 import {crescentPoint,ROYAL_THETA} from "./landmarkIslands";
 import type { Stop } from "./venueKit";
+import type {ParkWalk} from "./parkWalks";
 
 const tau=2*Math.PI;
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const turn=(a:number,b:number)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 
+type RouteStop=Stop&{y?:number};
+const parkCell=128,parkLimit=13;
+
 interface Leg {
-  a:Stop;
-  b:Stop;
+  a:RouteStop;
+  b:RouteStop;
   walk:number;
   distance:number;
   along:number;
   heading:number;
   wait:number;
 }
-function makeRoute(route:Stop[],pace:number) {
-  const vertices:Stop[]=route.length<2?route:[...route,...route.slice(1,-1).reverse().map(({x,z})=>({x,z}))];
+function makeRoute(route:RouteStop[],pace:number) {
+  const vertices:RouteStop[]=route.length<2?route:[...route,...route.slice(1,-1).reverse().map(({x,z,y})=>({x,z,y}))];
   let duration=0,length=0;
   const legs:Leg[]=vertices.map((a,i)=>{
     const b=vertices[(i+1)%vertices.length];
@@ -66,17 +70,59 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
     routes.push([{x:83,z:7222+j,wait:2},{x:113,z:7222+j},{x:126,z:7218+j,wait:9,pose:1}]);
     heights.push(6.05);
   }
-  const motion=bodyMotion(visitorScale,routes.length);
+  const motion=bodyMotion(visitorScale,routes.length+parkLimit);
   if(near)group.add(near.mesh);
   group.add(mid.mesh);
-  const people=routes.map((route,slot)=>{
-    const seed=noise(slot,49200);
-    const pace=.85+.39*seed,id=(slot*5+3)%8;
+  function visitor(route:RouteStop[],slot:number,height:number,seed=noise(slot,49200)) {
+    const pace=.85+.39*seed,id=slot<routes.length?(slot*5+3)%8:Math.floor(seed*8);
     const path=makeRoute(route,pace);
-    return {slot,id,seed,pace,path,floor:heights[slot],stride:STRIDE*visitorScale[id],x:route[0].x,z:route[0].z,
+    return {slot,id,seed,pace,path,floor:height,stride:STRIDE*visitorScale[id],x:route[0].x,z:route[0].z,
       yaw:route[0].face??0,clock:seed*path.duration,travel:0,phase:0,walk:0,pose:0,distance:0};
-  });
+  }
+  const people=routes.map((route,slot)=>visitor(route,slot,heights[slot]));
   const visible:typeof people=[];
+  const parkTiles=new Map<number,ParkWalk[]>();
+  const parkPeople=new Map<ParkWalk,ReturnType<typeof visitor>>();
+  const parkCandidates:{route:ParkWalk;d:number}[]=[];
+  let lastX=Infinity,lastZ=Infinity;
+
+  function addParkWalks(walks:readonly ParkWalk[]) {
+    parkPeople.clear();parkTiles.clear();
+    for(const walk of walks){
+      const k=Math.floor(walk.x/parkCell)*4096+Math.floor(walk.z/parkCell);
+      const tile=parkTiles.get(k);
+      if(tile)tile.push(walk);else parkTiles.set(k,[walk]);
+    }
+    lastX=lastZ=Infinity;
+  }
+
+  function parkNear(x:number,y:number,z:number) {
+    if(y>87||!parkTiles.size)return false;
+    if((x-lastX)**2+(z-lastZ)**2<26**2)return true;
+    lastX=x;lastZ=z;parkCandidates.length=0;
+    const range=167;
+    for(let i=Math.floor((x-range)/parkCell);i<=Math.floor((x+range)/parkCell);i++)
+      for(let j=Math.floor((z-range)/parkCell);j<=Math.floor((z+range)/parkCell);j++){
+        const tile=parkTiles.get(i*4096+j);
+        if(!tile)continue;
+        for(const a of tile){
+          const d=(a.x-x)**2+(a.z-z)**2;
+          if(d<range**2)parkCandidates.push({route:a,d});
+        }
+      }
+    parkCandidates.sort((a,b)=>a.d-b.d);
+    parkCandidates.length=Math.min(parkCandidates.length,low?8:parkLimit);
+    const selected=new Set(parkCandidates.map(a=>a.route));
+    for(const route of parkPeople.keys())if(!selected.has(route))parkPeople.delete(route);
+    const taken=new Set(Array.from(parkPeople.values(),person=>person.slot));
+    let slot=people.length;
+    for(const {route} of parkCandidates){
+      if(parkPeople.has(route))continue;
+      while(taken.has(slot))slot++;
+      parkPeople.set(route,visitor(route.stops,slot++,route.stops[0].y,route.seed));
+    }
+    return true;
+  }
 
   function update(frame:EarthFrame) {
     near?.open();
@@ -85,20 +131,23 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
     const camera=frame.camera, p=camera.position, m=camera.matrixWorld.elements;
     const projection=camera.projectionMatrix.elements;
     const screenCos=1/Math.hypot(1,1/projection[0],1/projection[5]);
-    for (const person of people) {
+    const dt=Math.min(frame.dt,.14),hasPark=parkNear(p.x,p.y,p.z);
+    const headingBlend=1-Math.exp(-dt*7.3),gaitBlend=1-Math.exp(-dt*7);
+    function advance(person:ReturnType<typeof visitor>) {
       const {path,pace,seed,floor}=person;
       const previousX=person.x,previousZ=person.z;
       const isNear=(previousX-p.x)**2+(previousZ-p.z)**2<147**2&&Math.abs(p.y-floor)<83;
       if(!isNear){
         const first=path.legs[0].a;
-        if((first.x-p.x)**2+(first.z-p.z)**2>157**2||Math.abs(p.y-floor)>83)continue;
+        if((first.x-p.x)**2+(first.z-p.z)**2>157**2||Math.abs(p.y-floor)>83)return;
       }
       const dx=frame.focus.x-previousX,dz=frame.focus.z-previousZ;
-      const ahead=dx*Math.cos(person.yaw)-dz*Math.sin(person.yaw);
-      const side=dx*Math.sin(person.yaw)+dz*Math.cos(person.yaw);
-      const passing=Math.abs(frame.focus.y-floor)<.85&&ahead>-.26&&ahead<1.4&&Math.abs(side)<.64;
-      const dt=Math.min(frame.dt,.14);
-      const step=passing?dt*clamp((ahead-.37)/.81):dt;
+      let step=dt;
+      if(dx*dx+dz*dz<2.45&&Math.abs(frame.focus.y-floor)<.85){
+        const c=Math.cos(person.yaw),s=Math.sin(person.yaw);
+        const ahead=dx*c-dz*s,side=dx*s+dz*c;
+        if(ahead>-.26&&ahead<1.4&&Math.abs(side)<.64)step*=clamp((ahead-.37)/.81);
+      }
       person.clock=(person.clock+step)%path.duration;
       let t=person.clock,leg=path.legs[0];
       for (const l of path.legs) {
@@ -110,22 +159,25 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
       const still=t<leg.wait;
       person.x=leg.a.x+(leg.b.x-leg.a.x)*u;
       person.z=leg.a.z+(leg.b.z-leg.a.z)*u;
+      if(leg.a.y!==undefined&&leg.b.y!==undefined)person.floor=leg.a.y+(leg.b.y-leg.a.y)*u;
       const target=still?(leg.a.face??leg.heading):leg.heading;
-      person.yaw+=turn(person.yaw,target)*(1-Math.exp(-dt*7.3));
+      person.yaw+=turn(person.yaw,target)*headingBlend;
       const dist=leg.along+leg.distance*u;
       const moved=path.length>0?((dist-person.travel)%path.length+path.length)%path.length:0;
       if(moved<1)person.phase=(person.phase+moved*tau/person.stride)%tau;
       person.travel=dist;
       const walk=still?0:clamp(pace*step/Math.max(.001,dt)/.92);
-      person.walk+=(walk-person.walk)*(1-Math.exp(-dt*7));
+      person.walk+=(walk-person.walk)*gaitBlend;
       person.pose=still?(leg.a.pose??0):0;
 
-      const vx=person.x-p.x,vy=floor+.87-p.y,vz=person.z-p.z;
+      const vx=person.x-p.x,vy=person.floor+.87-p.y,vz=person.z-p.z;
       const ds=vx*vx+vy*vy+vz*vz;
-      if(ds>102**2||(-vx*m[8]-vy*m[9]-vz*m[10]<Math.sqrt(ds)*screenCos-3.0))continue;
+      if(ds>102**2||(-vx*m[8]-vy*m[9]-vz*m[10]<Math.sqrt(ds)*screenCos-3.0))return;
       person.distance=ds+seed*.07;
       visible.push(person);
     }
+    for(const person of people)advance(person);
+    if(hasPark)for(const person of parkPeople.values())advance(person);
     visible.sort((a,b)=>a.distance-b.distance);
     for (const a of visible) {
       const batch=near&&a.distance<12**2&&near.count<near.most?near:mid;
@@ -144,7 +196,8 @@ export function venuePeople(group:Group,routes:Stop[][],floor:number,low:boolean
     near?.flush();
     mid.flush();
   }
-  return {update,dispose(){
+  return {update,addParkWalks,dispose(){
+    parkPeople.clear();parkTiles.clear();
     nearMaterial?.dispose();
     midMaterial.dispose();
     near?.dispose();mid.dispose();

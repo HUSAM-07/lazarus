@@ -1,3 +1,4 @@
+import {cityProbe,localGlass} from "./reflections";
 import {CanvasTexture,DoubleSide,ShaderMaterial,SRGBColorSpace} from "three";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
 import {noise} from "./layout";
@@ -44,20 +45,20 @@ export function displayWindows(){
     g.fillStyle="#302822";g.fillRect(0,222,1024,34);g.fillStyle="#8c6d4b";g.fillRect(0,224,1024,3);g.restore();
   }
   const tex=new CanvasTexture(c);tex.colorSpace=SRGBColorSpace;tex.anisotropy=4;
-  const mat=new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms,display:{value:tex}},vertexShader:`
+  const mat=new ShaderMaterial({side:DoubleSide,uniforms:{...earthUniforms,...cityProbe,display:{value:tex}},vertexShader:`
     ${EARTH_LIGHT_GLSL}
     varying vec2 faceUV;varying vec3 wp,toward,along;flat varying float store;
     void main(){faceUV=uv;wp=(instanceMatrix*vec4(position,1.)).xyz;along=normalize(instanceMatrix[0].xyz);toward=normalize(instanceMatrix[2].xyz);
       store=floor(instanceColor.r*8.);gl_Position=projectionMatrix*viewMatrix*vec4(eBend(wp),1.);}`,
     fragmentShader:`
     ${EARTH_LIGHT_GLSL}
+    ${localGlass}
     uniform sampler2D display;varying vec2 faceUV;varying vec3 wp,toward,along;flat varying float store;
     void main(){vec3 eye=normalize(cameraPosition-wp);float facing=clamp(dot(eye,toward),0.,1.);
       vec2 inside=clamp(faceUV-vec2(dot(eye,along)*.050,eye.y*.060),.002,.998);
       vec3 goods=texture2D(display,vec2(inside.x,(inside.y+7.-store)/8.)).rgb*.87;
       vec3 r=reflect(-eye,toward);vec3 reflected=mix(vec3(.24,.22,.184),vec3(.27,.43,.50),smoothstep(-.1,.36,r.y));
-      float skyline=sin(r.x*37.+r.z*23.)*.11+sin(r.z*13.)*.045;
-      reflected*=mix(.52,1.,smoothstep(skyline-.02,skyline+.03,r.y));
+      reflected=cityReflection(wp,r,reflected);
       vec3 col=mix(goods,reflected,.17+.48*pow(1.-facing,3.));gl_FragColor=vec4(eAerial(col,wp),1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

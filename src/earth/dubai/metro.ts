@@ -34,6 +34,7 @@ export class Metro implements Excursion {
     const entry=createMetroEntrance(a.name,a.arabic,a.code);await ctx.breathe();
     return new Metro(guide,trains,station,entry,createMetroPeople());
   }
+  get reflectionSources(){return [this.station.group,this.entry.group];}
   get casters(){return this.guide.group.children;}
   private detailed=-1;
   private street=-1;
@@ -225,7 +226,7 @@ export class Metro implements Excursion {
     const travel=stop>=0?name(stop)+"    ·    "+exit:Math.round(speed*3.6)+" km/h    ·    Next  "+name(next);
     if(stop===terminal)return line+travel+"\nLast stop   ·   Transfer to the platform";
     const keys=(dwell>0&&this.service.direction===1&&stop===0)?"\n2  Union / Souk    ·    3  Dubai Mall    ·    4  DMCC / Marina":this.service.direction===-1&&dwell>0?"\n1  DXB Terminal 3":"";
-    return line+travel+"\n"+(stop>=0?"Space  Depart   ·   ":"")+"U  Choose stop   ·   T  Skip to "+STOPS[this.destination].code+"   ·   V  View"+keys;
+    return line+travel+"\n"+(stop>=0?"Space  Depart   ·   ":"")+"U  Choose stop   ·   T  Skip to "+STOPS[this.destination].code+"   ·   V  View   ·   C  Cinematic"+keys;
   }
   update(f:EarthFrame,minute:number){
     const p=f.camera.position;

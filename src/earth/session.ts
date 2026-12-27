@@ -525,7 +525,7 @@ export class EarthSession {
     chase.follow = 0;
     chase.farNear = 1;
     camera.near = 1;
-    hudRoot.classList.remove("on-earth", "away");
+    hudRoot.classList.remove("on-earth", "away", "walkthrough");
     this.hud.show(false);
     this.streetAudio?.stop();
     this.streetAudio = undefined;
@@ -574,6 +574,16 @@ export class EarthSession {
     if (!dubai) this.helicopter.passengers.tick(live ? dt : 0,this.walk.state==="walking" ? this.walk.position : undefined);
     const district = dubai ? this.world.dubaiDistrict : undefined;
     const wasRiding = !!this.walk.excursion;
+    const canExplore = dubai && (this.walk.state === "walking" || !!district?.metro && this.walk.excursion === district.metro);
+    if (canExplore && live && input.justPressed("KeyC")) {
+      const cinematic = host.hudRoot.classList.toggle("walkthrough");
+      if (cinematic && this.walk.state === "walking") {
+        this.walk.astro.firstPerson = true;
+        this.walk.astro.camPitch = .04;
+      }
+    } else if (!canExplore && host.hudRoot.classList.contains("walkthrough")) {
+      host.hudRoot.classList.remove("walkthrough");
+    }
     if(live)district?.metro?.run(dt,this.walk.active?this.walk.position:air.position);
     district?.workday?.before(dt,this.walk,input,live);
     if (this.walk.active) {

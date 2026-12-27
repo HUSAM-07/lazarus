@@ -10,12 +10,13 @@ import {STOPS} from "./metroLine";
 
 const FLOOR=0,DOOR=4.5,HALF_DOOR=.90,BODY_END=8.44,CAB_EDGE=7.12;
 const sides=[-1,1] as const;
-const shell=skin(0xd8e1e2,1),steel=skin(0xa2b4b8,1),polished=skin(0xc2d0cd,1),
-  windowEdge=skin(0x24383d),under=skin(0x343d41,8),azure=skin(0x3d9cca,1),skyBlue=skin(0x73c6dd,1),
+const shell=skin(0xe3eaec,1),steel=skin(0xa6b8bf,1),polished=skin(0xc7d3d5,1),
+  windowEdge=skin(0x21313c),under=skin(0x343d41,8),azure=skin(0x2f91c4,1),skyBlue=skin(0x6fc4e0,1),
   navy=skin(0x246a9a,1),bandDark=skin(0x2e505f,1),softBlack=skin(0x28383d,8),butyl=skin(0x465053,8),
   ivory=skin(0xf1ebe0,2),lining=skin(0xc6d3d1,2),
-  carpet=skin(0x647c7d,4),aisle=skin(0x85979a,4),rib=skin(0x93a6a3,4),amber=skin(0xf0bc62,2),
-  chair=skin(0x448993,3),piping=skin(0x78b5b9,3),chairGold=skin(0x497b80,3),goldPiping=skin(0x99917b,3),
+  carpet=skin(0x6b8190,4),aisle=skin(0x99a5a4,4),rib=skin(0x576f7c,4),amber=skin(0xf0bc62,2),
+  chair=skin(0x397f9c,3),piping=skin(0x589eae,3),chairGold=skin(0x497f89,10),goldPiping=skin(0x89afb2,10),
+  seatShell=skin(0xc1d2d5,2),goldShell=skin(0xefdfbf,2),dayLamp=skin(0xe5f5ff,5),duct=skin(0x6e838b,11),
   steelInner=skin(0xb5bebe,7),bronzeInner=skin(0xbaa77e,7),lamp=skin(0xfff3d8,5),
   head=skin(0xe6f5fc,6),tail=skin(0xe95246,6),status=skin(0xffbb66,9),windowGlass=skin(0x7da5a8),cabGlass=skin(0x466f83);
 
@@ -31,20 +32,21 @@ function metroMaterial(door:DoorUniform,isGlass=false){
     s.uniforms.uMetroDoor=door;
     s.vertexShader=s.vertexShader.replace("#include <common>",`#include <common>
       uniform float uMetroDoor; attribute float aSlide; attribute float aFinish; attribute vec2 aTile;
-      varying float tFinish; varying vec2 tTile;`)
+      varying float tFinish; varying vec2 tTile; varying vec3 tLocal;`)
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         tFinish=aFinish; tTile=aTile;
         transformed.x+=abs(aSlide)*.112*smoothstep(0.,.22,uMetroDoor);
-        transformed.z+=aSlide*.923*uMetroDoor;`);
+        transformed.z+=aSlide*.923*uMetroDoor;
+        tLocal=transformed;`);
     if(isGlass){
       s.fragmentShader=s.fragmentShader.replace("#include <opaque_fragment>",`
         float tEdge=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
-        diffuseColor.a=(gl_FrontFacing?.26:.115)+.31*tEdge;
+        diffuseColor.a=(gl_FrontFacing?.22:.09)+.34*tEdge;
         #include <opaque_fragment>`);
       return;
     }
     s.fragmentShader=s.fragmentShader.replace("#include <common>",`#include <common>
-      uniform float uMetroDoor; varying float tFinish; varying vec2 tTile;
+      uniform float uMetroDoor; varying float tFinish; varying vec2 tTile; varying vec3 tLocal;
       float tMat(float id){return 1.-step(.40,abs(tFinish-id));}
       float tNoise(vec2 p) {
         vec3 q=fract(vec3(p.xyx)*.1031);
@@ -52,26 +54,41 @@ function metroMaterial(door:DoorUniform,isGlass=false){
         return fract((q.x+q.y)*q.z);
       }`)
       .replace("#include <color_fragment>",`#include <color_fragment>
-        float tNear=1.-smoothstep(.0015,.009,max(fwidth(tTile.x),fwidth(tTile.y)));
+        float tPixel=max(fwidth(tTile.x),fwidth(tTile.y));
+        float tNear=1.-smoothstep(.0015,.009,tPixel);
         float tFabric=sin(tTile.x*1290.)*sin(tTile.y*1530.);
+        vec2 tLoop=fract(mat2(.91,.42,-.42,.91)*tTile*41.)-.5;
+        float tMoquette=(1.-smoothstep(.17,.25,abs(tLoop.x)+abs(tLoop.y)))*(1.-smoothstep(.006,.025,tPixel));
         float tVinyl=tNoise(floor(tTile*208.))-.5;
         float tBrushed=tNoise(floor(tTile*vec2(73.,550.)))-.5;
-        diffuseColor.rgb*=1.+tNear*(tFabric*tMat(3.)*.062+tVinyl*(tMat(4.)*.28+tMat(8.)*.21)+tBrushed*tMat(1.)*.038);`)
+        float tSlots=(1.-smoothstep(.15,.30,abs(fract(tTile.x*76.)-.5)))*(1.-smoothstep(.004,.014,tPixel));
+        diffuseColor.rgb*=1.+tNear*(tFabric*tMat(3.)*.062+tVinyl*(tMat(4.)*.24+tMat(8.)*.21)+tBrushed*(tMat(1.)+tMat(7.))*.055);
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.16,1.28,1.25),tMoquette*tMat(3.));
+        diffuseColor.rgb*=1.-.38*tSlots*tMat(11.);
+        float tFloorSide=smoothstep(.65,1.43,abs(tLocal.x));
+        float tSeatBay=smoothstep(.10,1.6,abs(abs(tLocal.z)-1.7));
+        float tContact=tMat(4.)*(.12*tFloorSide+.16*(1.-tSeatBay)*tFloorSide);
+        tContact+=.095*tMat(2.)*(1.-smoothstep(.02,.62,tLocal.y));
+        diffuseColor.rgb*=1.-tContact;`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
         roughnessFactor=mix(roughnessFactor,.29,max(tMat(1.),tMat(7.)));
-        roughnessFactor=mix(roughnessFactor,.19,tMat(6.));`)
+        roughnessFactor=mix(roughnessFactor,.19,tMat(6.));
+        roughnessFactor=mix(roughnessFactor,.52,tMat(10.));
+        roughnessFactor=mix(roughnessFactor,.46,tMat(4.));`)
       .replace("#include <metalnessmap_fragment>",`#include <metalnessmap_fragment>
         metalnessFactor=mix(metalnessFactor,.44,max(tMat(1.),tMat(7.))); `)
       .replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
-        float tGlow=tMat(2.)*.34+tMat(3.)*.25+tMat(4.)*.18+tMat(7.)*.23+tMat(5.)*1.23+tMat(6.)*1.8;
+        float tPool=.93+.11*cos(tLocal.z*1.44)*cos(tLocal.z*1.44)+.12*(1.-smoothstep(.2,1.30,abs(tLocal.x)));
+        float tGlow=tPool*(tMat(2.)*.33+tMat(3.)*.21+tMat(4.)*.16+tMat(7.)*.18+tMat(10.)*.24+tMat(11.)*.19);
+        tGlow+=tMat(5.)*1.43+tMat(6.)*1.8;
         tGlow+=tMat(9.)*mix(1.64,.55,step(.07,uMetroDoor));
         totalEmissiveRadiance+=diffuseColor.rgb*tGlow;`);
   };
-  m.customProgramCacheKey=()=>isGlass?"dubai-metro-glass":"dubai-metro-opaque";
+  m.customProgramCacheKey=()=>isGlass?"dubai-metro-glass-v2":"dubai-metro-opaque-v2";
   return withEarthLight(m);
 }
 
-type Card="route"|"logo"|"caution"|"priority"|"gold"|"expo"|"airport";
+type Card="route"|"logo"|"caution"|"priority"|"gold"|"expo"|"airport"|"access";
 const ATLAS_SIZE=2048;
 const cards:Record<Card,readonly [number,number,number,number]>={
   route:[0,0,2048,385],
@@ -81,6 +98,7 @@ const cards:Record<Card,readonly [number,number,number,number]>={
   priority:[1024,640,1024,227],
   expo:[0,898,1024,252],
   airport:[1024,898,1024,252],
+  access:[0,1176,1024,252],
 };
 class Cards {
   private position:number[]=[];
@@ -155,6 +173,14 @@ function artwork(){
     text(stop.name.toUpperCase(),x+178,1062,"700 75px sans-serif","#f2d7a1",817);
     text(stop.arabic,x+989,968,"650 48px sans-serif","#f2d7a1",815,true);
   }
+  c.fillStyle="#dfe9e6";c.fillRect(0,1176,1024,252);
+  c.fillStyle="#155886";c.fillRect(20,1196,208,210);
+  c.strokeStyle=white;c.lineWidth=14;
+  c.beginPath();c.arc(112,1330,48,.24,Math.PI*1.64);c.stroke();
+  c.beginPath();c.moveTo(133,1274);c.lineTo(127,1325);c.lineTo(162,1325);c.lineTo(182,1360);c.stroke();
+  c.fillStyle=white;c.beginPath();c.arc(140,1250,14,0,Math.PI*2);c.fill();
+  text("Accessible boarding",261,1370,"800 62px sans-serif",ink,729);
+  text("الصعود الميسّر",986,1269,"700 60px sans-serif",ink,706,true);
   const texture=new CanvasTexture(canvas);
   texture.colorSpace=SRGBColorSpace;
   texture.anisotropy=4;
@@ -336,6 +362,8 @@ function roofAndUnderbody(b:Batch,lo:number,hi:number){
 function bench(b:Batch,side:number,z:number,gold:boolean){
   const cloth=gold?chairGold:chair,trim=gold?goldPiping:piping,rail=gold?bronzeInner:steelInner;
   b.box(side*1.241,z,.247,1.955,.162,.364,lining);
+  b.box(side*1.145,z,.028,1.952,.180,.342,gold?goldShell:seatShell);
+  b.box(side*1.129,z,.014,1.950,.164,.187,butyl);
   b.box(side*1.140,z,.145,1.955,.357,.402,rail);
   for(let i=0;i<4;i++){
     const mid=z+(i-1.5)*.495;
@@ -346,26 +374,35 @@ function bench(b:Batch,side:number,z:number,gold:boolean){
     ] as [number,number][];
     b.loft(plan(1.404,.981,.244),plan(1.394,.968,.232),.398,.456,cloth);
     b.loft(plan(1.394,.968,.232),plan(1.382,.984,.213),.456,.486,cloth,trim);
-    b.loft(plan(1.414,1.280,.232),plan(1.424,1.328,.205),.455,.947,cloth,trim);
+    b.loft(plan(1.409,1.273,.226),plan(1.418,1.287,.219),.455,.665,cloth,trim);
+    b.loft(plan(1.418,1.287,.219),plan(1.424,1.328,.199),.665,.947,cloth,trim);
+    b.loft(plan(1.424,1.328,.199),plan(1.419,1.337,.178),.947,.970,gold?goldShell:seatShell,trim);
+    if(gold)b.box(side*1.323,mid,.014,.32,.841,.928,goldPiping);
     b.beam([side*1.256,.48,mid-.198],[side*1.310,.912,mid-.179],.008,trim,5);
   }
   for(const end of sides){
     const at=z+end*1.003;
     b.beam([side*1.015,.198,at],[side*1.015,.687,at],.024,rail,8);
     b.beam([side*1.015,.687,at],[side*1.383,.685,at],.028,rail,8);
+    b.box(side*1.194,at,.327,.072,.671,.720,gold?goldShell:seatShell);
   }
 }
 
 function interior(b:Batch,signs:Cards,kind:CarKind,lo:number,hi:number){
   const gold=kind==="front",rail=gold?bronzeInner:steelInner,wall=gold?skin(0xf2e8d3,2):ivory;
   const center=(lo+hi)*.5,len=hi-lo;
+  const mainLight=gold?lamp:dayLamp;
   b.face([[-1.012,2.414,lo],[1.012,2.414,lo],[1.012,2.414,hi],[-1.012,2.414,hi]],wall,[0,-1,0]);
   for(const side of sides){
     b.face([[side*1.396,2.157,lo],[side*1.396,2.157,hi],[side*1.007,2.413,hi],[side*1.007,2.413,lo]],wall,[0,-1,0]);
+    // Recessed trim follows the curved ceiling around the HVAC slots and LEDs.
+    b.face([[side*.812,2.409,lo+.05],[side*.812,2.409,hi-.05],[side*1.008,2.375,hi-.05],[side*1.008,2.375,lo+.05]],lining,[0,-1,0]);
+    b.face([[side*.986,2.374,lo+.10],[side*.986,2.374,hi-.10],[side*1.035,2.342,hi-.10],[side*1.035,2.342,lo+.10]],duct,[0,-1,0]);
+    b.beam([side*1.042,2.339,lo+.11],[side*1.042,2.339,hi-.11],.009,gold?bronzeInner:steelInner,5);
     for(const x of [.603,.753]){
       b.box(side*x,center,.031,len-.25,2.386,2.407,lining);
       b.face([[side*(x-.057),2.386,lo+.13],[side*(x+.057),2.386,lo+.13],
-        [side*(x+.057),2.386,hi-.13],[side*(x-.057),2.386,hi-.13]],lamp,[0,-1,0]);
+        [side*(x+.057),2.386,hi-.13],[side*(x-.057),2.386,hi-.13]],mainLight,[0,-1,0]);
     }
     b.beam([side*1.026,2.034,lo+.24],[side*1.026,2.034,hi-.24],.024,rail,8);
     for(let z=-6.52;z<hi-.35;z+=.86){
@@ -383,6 +420,12 @@ function interior(b:Batch,signs:Cards,kind:CarKind,lo:number,hi:number){
     }
     for(const z of [-1.7,1.7])bench(b,side,z,gold);
     for(const z of [-DOOR,DOOR]){
+      const post=z-1.12;
+      b.box(side*1.382,post,.018,.36,1.12,1.45,lining);
+      b.box(side*1.366,post-.05,.025,.17,1.158,1.355,slate);
+      b.box(side*1.351,post-.05,.014,.067,1.286,1.333,status);
+      b.box(side*1.366,post+.089,.024,.047,1.195,1.344,duct);
+      b.box(side*1.351,post-.114,.010,.023,1.185,1.205,head);
       b.box(side*1.361,z,.117,1.912,2.074,2.219,lining,0,wall);
       signs.add("route",sideCard(side*1.297,-side,2.151,z,1.57,.132));
       signs.add("caution",sideCard(side*1.401,-side,1.601,z-1.286,.603,.155));
@@ -394,6 +437,12 @@ function interior(b:Batch,signs:Cards,kind:CarKind,lo:number,hi:number){
       b.beam([side*1.401,1.977,a],[side*1.401,1.977,d],.012,lining,6);
     }
     signs.add(gold?"gold":"priority",sideCard(side*1.402,-side,.779,-.014,.817,.174));
+    signs.add("access",sideCard(side*1.388,-side,1.812,side*5.86,.568,.175));
+    for(const z of [-3.41,3.41]){
+      b.box(side*1.22,z,.098,.053,.03,.32,lining);
+      b.beam([side*1.410,.557,z],[side*1.408,.782,z],.028,rail,8);
+      b.beam([side*1.408,.782,z],[side*1.337,.846,z],.024,rail,8);
+    }
     signs.add("logo",sideCard(0,side,2.133,-.055,.78,.121).map(([,y,z])=>[side*(widthAt(y)+.008),y,z]));
   }
   // Symmetric overhead displays and ceiling vents, placed outside the standing aisle.
@@ -565,7 +614,7 @@ export function createMetroTrain(direction:1|-1=1){
       if(flip){
         ends.push(panel);
         const uv=panel.getAttribute("uv");
-        for(let j=0;j<uv.count;j++)if(uv.getY(j)<1-898/ATLAS_SIZE)
+        for(let j=0;j<uv.count;j++)if(uv.getY(j)<1-898/ATLAS_SIZE&&uv.getY(j)>1-1150/ATLAS_SIZE)
           uv.setX(j,uv.getX(j)+(direction===1?-.5:.5));
       }
       const signs=new Mesh(panel,cache.signs.material);

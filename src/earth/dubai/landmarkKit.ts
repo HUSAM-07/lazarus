@@ -1,3 +1,4 @@
+import {cityProbe,localGlass} from "./reflections";
 import {BufferGeometry,Color,DoubleSide,Float32BufferAttribute,Mesh,MeshStandardMaterial} from "three";
 import {INDIRECT_DONE,withEarthLight} from "../light";
 import type {Point} from "./landmarkIslands";
@@ -13,11 +14,18 @@ export const bright=skin(0xfef5db,6),pool=skin(0x2ca3a5,5),grass=skin(0x71854b);
 export function landmarkMaterial(){
   const m=new MeshStandardMaterial({vertexColors:true,side:DoubleSide,roughness:.8,metalness:.06});
   m.onBeforeCompile=s=>{
+    Object.assign(s.uniforms,cityProbe);
     s.vertexShader=s.vertexShader.replace("#include <common>",`#include <common>
       attribute float aFinish; attribute vec2 aTile; varying float dSurface; varying vec2 dTile;`)
       .replace("#include <begin_vertex>","#include <begin_vertex>\n dSurface=aFinish;dTile=aTile;");
     s.fragmentShader=s.fragmentShader.replace("#include <common>",`#include <common>
+      ${localGlass}
       varying float dSurface;varying vec2 dTile;
+      float dSpeck(vec2 p){
+        vec3 q=fract(vec3(p.xyx)*.1031);
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
       float dubaiLine(float val,float width){
         float dx=max(fwidth(val),0.0001),d=abs(fract(val+.5)-.5);
         return (1.-smoothstep(width,width+dx,d))*max(0.,1.-dx*1.8);
@@ -37,6 +45,21 @@ export function landmarkMaterial(){
           diffuseColor.rgb*=1.-seam*.28;
         } else if(dSurface>4.5 && dSurface<5.5){
           diffuseColor.rgb*=.95+.04*sin(dTile.y*1.1+sin(dTile.x*.62));
+        } else if(dSurface>7.5&&dSurface<9.5){
+          vec2 p=vEarthWp.xz;
+          float samples=length(fwidth(p));
+          float fine=(dSpeck(floor(p*58.))-.5)*(1.-smoothstep(.009,.036,samples));
+          if(dSurface<8.5){
+            float turf=(dSpeck(floor(p*vec2(21.,34.)))-.5)*(1.-smoothstep(.018,.072,samples));
+            float cut=smoothstep(-.1,.1,sin(dot(p,vec2(.747,.389))));
+            float dPatch=sin(p.x*.8+sin(p.y*2.))*sin(p.y*.54);
+            diffuseColor.rgb*=.91+cut*.076+.083*dPatch+.43*turf+.51*fine;
+          }else{
+            vec2 block=p/vec2(.52,.26);
+            block.x+=.5*mod(floor(block.y),2.);
+            float joint=max(dubaiLine(block.x,.005),dubaiLine(block.y,.009));
+            diffuseColor.rgb*=(.95+.11*dSpeck(floor(block))+.34*fine)*(1.-.36*joint);
+          }
         }`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
         if(dSurface>.5 && dSurface<3.5)roughnessFactor=mix(.22,.39,step(1.5,dSurface));
@@ -53,7 +76,16 @@ export function landmarkMaterial(){
   m.onBeforeCompile=(s,r)=>{
     lit.call(m,s,r);
     // In the shade of the towers, their sunlit walls send some light back.
-    s.fragmentShader=s.fragmentShader.replace(INDIRECT_DONE,`iblIrradiance+=eSunAt(vEarthWp.y)*.055*(1.-eLit);\n${INDIRECT_DONE}`);
+    s.fragmentShader=s.fragmentShader.replace("#include <opaque_fragment>", `
+      if((dSurface>.5&&dSurface<1.5)||(dSurface>4.5&&dSurface<5.5)){
+        vec3 dir=normalize(vEarthWp-cameraPosition);
+        vec3 worldNormal=inverseTransformDirection(normal,viewMatrix);
+        vec3 ray=reflect(dir,worldNormal);
+        float grazing=pow(1.-min(1.,abs(dot(worldNormal,dir))),3.);
+        vec3 glint=cityReflection(vEarthWp,ray,outgoingLight);
+        outgoingLight=mix(outgoingLight,glint,(.35+.45*grazing)*dWeight);
+      }
+      #include <opaque_fragment>`).replace(INDIRECT_DONE,`iblIrradiance+=eSunAt(vEarthWp.y)*.055*(1.-eLit);\n${INDIRECT_DONE}`);
   };
   return m;
 }

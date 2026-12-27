@@ -65,6 +65,7 @@ export class Menus {
       marina: () => h.launch("marina"),
       mall: () => h.launch("mall"),
       fountain: () => h.launch("fountain"),
+      safa: () => h.launch("safa"),
       souk: () => h.launch("souk"),
       jlt: () => h.launch("jlt"),
       palm: () => h.launch("palm"),

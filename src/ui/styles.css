@@ -232,6 +232,7 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .hud-weapons.armed #pips i.on { background: var(--signal); }
 
 /* Objective block, top-left */
+#hud.walkthrough :is(.hud-objective, .hud-keys, .hud-prompt, .player-map, .gulf-instruments, .workday, .workday-marker) { display: none !important; }
 .hud-objective { position: absolute; top: 24px; left: 26px; max-width: 360px; }
 .hud-code { color: var(--ice); }
 .hud-objtext { font-family: var(--display); font-weight: 900; font-size: 24px; line-height: 1.05; letter-spacing: -0.01em; margin-top: 6px; }

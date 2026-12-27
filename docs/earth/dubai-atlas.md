@@ -10,6 +10,9 @@ Use **Explore Dubai** for the spaceship approach, or **New York to Dubai** for t
 | Dune buggy | Use the same manual driving controls as the Patrol. Follow the ruts and flags toward the camp. Leave the vehicle with G at a stop. |
 | Fly A380 | T starts takeoff assistance on 12L. Use W and S for throttle, down arrow to pull up, up arrow for nose down, left and right arrows to bank, Q and E for rudder, K for gear and B for brakes. L toggles return and approach assistance while airborne. V cycles views. Stop before using G to leave. R resets to the runway. |
 | Marina boat | W powers ahead, S reverses, A and D steer and Space brakes. V changes between helm and chase. U changes the highlighted dock. Follow the amber channel to the Palm, Royal or Creek. Use G in calm water at the dock under 6 knots. Walk to the end of the pontoon and press G to reboard. |
+| Safa Park | Follow the paved path past the park sign. C opens a first-person walk with the map and prompts hidden. Press C again for controls. V still changes the camera. |
+| Metro | Board at Airport Terminal 3 with G. Use V for carriage, exterior and cab views. C toggles a clear view. |
+| Workday | Follow one of eight commuters on both legs of their journey. Use the bracket keys to switch commuters, Y to take over walking, H to advance the day and T for a train skip. |
 | Fountain | The 48-second cycle repeats. F at the railing restarts the water show. |
 | Dubai Mall | Walk into the atrium and across the gallery to six counters. Use F when an action appears. |
 | Souk | Eight stalls flank the main lane. Walk through the north gate to the Creek pontoon. |
@@ -23,6 +26,14 @@ The data comes from [OpenStreetMap contributors](https://www.openstreetmap.org/c
 The city's landing frame predates this data. Its north follows the coast. The transform in `scripts/dubai/projection.py` rotates the features around Downtown and compresses travel between anchor districts. The street data covers a clipped metropolitan window, including some bordering areas. The database excludes tunnels, restricted lanes, many paths, parking aisles and outlying roads. Long roads consist of many segments. Building records are oriented envelopes with inferred heights where map attributes are unavailable. Complex podiums, setbacks, interiors, and multi-level interchanges need individual work.
 
 The airport and the existing walkable districts use custom geometry and take precedence over the extract. The airport has parallel runways, scheduled traffic, terminal groups, freight stands and a custom landing circle and crew pickup. Its apron and concourses have been adjusted for clearance around the game's existing gate and taxi paths. The main shoreline, Marina, Palm, Creek and Water Canal use simplified game geometry. Three JLT lakes and 180 of The World's island outlines use simplified mapped rings. Only the dedicated play areas have scripted interactions. The shops and encounters are fictional. Driving directions use the through routes and local streets maintained by the game. Additional mapped roads can be driven freely, with nearest street names in the car. There is no turn-by-turn coverage of all new lanes. The boat guide follows one marked channel. It cannot plan a path around every obstacle if you leave it.
+
+## Street views and parks
+
+The park layer adds mapped lawns and paths. It clips paths around active roads, buildings and reserved approaches. Trees, benches, lamps and the park visitors are generated. A small pool of nearby pedestrians uses the same animated figures as other Dubai visits. The renderer skips benches, individual leaves, balconies, storefronts and roof details beyond their viewing range. Tiny buildings without recorded heights get lower estimates based on the original footprint area.
+
+Glass uses a shared view of nearby structures and park canopies. The renderer captures a single 128-pixel cube face per update (64 on low), switches after all six faces are ready, slows while stationary and disables the effect high above the city. Moving people, tiny details and interiors are omitted. Water has its own reduced skyline pass and shares local tree and palm silhouettes with the windows. Station finishes and the train interior are artistic reconstructions.
+
+Run `node scripts/test-dubai-parks.mjs` for survey, pedestrian and collision checks. With the development server on port 5198, `node scripts/test-dubai-atlas.mjs` samples the rendered cube and measures city views. Use `TEST_QUALITY=low` for the lower tier. The browser route test is `node scripts/test-dubai-visits.mjs safa metro workday`.
 
 ## Expressways and desert
 
@@ -39,6 +50,7 @@ Run `node scripts/test-dubai-drive.mjs`, `node scripts/test-dubai-gates.mjs` and
 From the repository root, use a Python environment with osmium and shapely. The original extract snapshot was dated December 25, 2026. A later extract will change counts.
 
 ```sh
+python3 scripts/dubai/parks.py /path/to/gcc-states-latest.osm.pbf public/earth/dubai-parks.json
 python3 scripts/dubai/collect.py /path/to/gcc-states-latest.osm.pbf /tmp/dubai.jsonl
 python3 scripts/dubai/bake.py /tmp/dubai.jsonl public/earth/dubai-atlas.bin
 python3 scripts/dubai/coast.py /tmp/dubai.jsonl src/earth/dubai/islets.json public/earth/dubai-land.bin
@@ -50,6 +62,7 @@ All integers are little endian. The atlas starts with four unsigned 32-bit value
 
 * The four signed 16-bit segment coordinates are endpoints in half metres. Two bytes give half width in decimetres and the arterial flag, followed by a 16-bit name index.
 * A building starts with signed 16-bit centre coordinates in half metres. Three unsigned 16-bit fields give width and depth in quarter metres and height in metres. The two final bytes encode yaw in 1/256 turns and a facade seed.
+* The park file stores versioned JSON with names, polygons, holes and mapped pedestrian paths. Coordinates are in half metres. The engine builds paths and planting once when the player visits Dubai.
 * The land file is a series of unsigned 16-bit category and vertex count pairs followed by that many signed 16-bit X and Z pairs in metres. Lake and island rings are JSON arrays in metres. The build emits standalone copies of these JSON files.
 
 ## Rendering and verification
