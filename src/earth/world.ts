@@ -206,7 +206,7 @@ export class EarthWorld {
       chart.width = chart.height = 2048;
       const pen = chart.getContext("2d")!;
       pen.setTransform(2048/32000, 0, 0, 2048/32000, 1024, 1024);
-      paintDubai(pen,district.survey);
+      await paintDubai(pen,district.survey);
       await ctx.breathe();
       await Promise.all(programs);
       this.neighbours = district.neighbours;
@@ -224,6 +224,30 @@ export class EarthWorld {
     }
     this.gulfHeight = height;
     this.gulf = modules;
+    if (district.finishDetail) {
+      performance.mark("dubai:skyline");
+      let start = performance.now();
+      const background: EarthCtx = {...ctx, breathe: async () => {
+        if (performance.now() - start < 3) return;
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        start = performance.now();
+      }};
+      void district.finishDetail(background, casters => this.light.bakeRegion(background,
+        [...casters, ...(landmarks.shadowCasters?.() ?? [])], DUBAI_SHADOWS)).then(async () => {
+        if (district.finishDetail || !this.dubaiMap) return;
+        this.dubaiRoads!.survey = district.survey;
+        // Paint into a spare surface so U and the dashboard never see half a map.
+        const full = document.createElement("canvas");
+        full.width = full.height = this.dubaiMap.width;
+        const pen = full.getContext("2d")!;
+        pen.setTransform(full.width/32000, 0, 0, full.height/32000, full.width/2, full.height/2);
+        await paintDubai(pen, district.survey, background.breathe);
+        const target = this.dubaiMap.getContext("2d")!;
+        target.resetTransform();
+        target.drawImage(full, 0, 0);
+        performance.mark("dubai:detail");
+      }).catch(error => console.warn("Dubai detail unavailable", error));
+    } else performance.mark("dubai:detail");
   }
 
   /** The planet between the cities, for the first flight over it. */

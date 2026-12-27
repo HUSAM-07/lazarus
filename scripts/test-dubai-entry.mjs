@@ -14,6 +14,13 @@ try{
     window.longTasks=[];
     new PerformanceObserver(list=>list.getEntries().forEach(e=>longTasks.push([Math.round(e.startTime),Math.round(e.duration)]))).observe({type:'longtask'});
   `});
+  if(process.env.DELAY_MAP)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const fast=window.fetch;
+    window.fetch=async (resource,options)=>{
+      if(String(resource).includes("dubai-survey-"))await new Promise(r=>setTimeout(r,${Number(process.env.DELAY_MAP)}));
+      return fast(resource,options);
+    };
+  `});
   if(process.env.FALLBACK)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const nativeFetch=window.fetch;
     window.fetch=(resource,options)=>String(resource).includes("dubai-survey-")
@@ -59,17 +66,25 @@ try{
   await shot("arrival");
   if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
   await sleep(900);await shot("one-second");
-  await sleep(5200);await shot("street");
+  await sleep(5200);
+  if(process.env.DELAY_MAP||process.env.CHECK_DETAIL)await p.until('performance.getEntriesByName("dubai:detail").length>0',95);
+  await shot("street");
   const report=await p.ev(`(()=>{
     const entries=performance.getEntriesByType('resource').map(e=>[e.name.split('/').at(-1),Math.round(e.startTime-start),Math.round(e.responseEnd-start),e.encodedBodySize,e.decodedBodySize]);
     const times=frames.map((t,i)=>t-(frames[i-1]||0)).filter((_,i)=>frames[i]>drawn+1100).sort((a,b)=>a-b);
     return {entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
       stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
   if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));
+  console.log(report.marks.filter(([key])=>key.startsWith("dubai:")));
+  if(process.env.DELAY_MAP){
+    assert.ok(report.marks.some(([key])=>key==="dubai:skyline"));
+    assert.ok(report.drawn<report.entries.find(([file])=>file.startsWith("dubai-survey-"))[2],"Waited for late map");
+  }
   if(process.env.PROFILE)console.log(report.marks,report.entries.filter(e=>e[3]>80000||e[2]-e[1]>500));
   console.log(report.heavy.slice(0,16),report.stats);
   const fetched=name=>report.entries.some(([file])=>file===name);
   if(process.env.FALLBACK)assert.ok(fetched("dubai-atlas.bin"),"Missing map fallback");
+  if(process.env.CHECK_DETAIL)assert.ok(report.entries.some(([file,,,size])=>file.startsWith("dubai-survey-")&&size>2000000),"Full survey missing");
   if(id==="burj"){
     assert.ok(!fetched("marina-stone.jpg")&&!fetched("marina-relief.jpg"));
     for(let i=4;i<8;i++)assert.ok(!fetched(i+".bin"),"Unnecessary Marina scan");

@@ -12,7 +12,7 @@ import {createVenues} from "./venues";
 import {Motors} from "./motors";
 import {Launch} from "./launch";
 import {Airliner} from "./airliner";
-import {loadAtlas,loadParks} from "./stream";
+import {decodeSurvey,loadAtlas,loadParks} from "./stream";
 import {Survey} from "./atlas";
 import {CanvasTexture,Group,Mesh,type Material,type Object3D} from "three";
 import type {EarthCtx,EarthFrame,EarthModule,SolidBox,Solids} from "../types";
@@ -30,7 +30,13 @@ export {paintDubai} from "./map";
 export {DubaiNavigation} from "./navigation";
 export {DUBAI_SHADOWS} from "./shadows";
 
-export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
+// The local layer ships with the district. If transport is slow it holds
+// the skyline and arterial roads while the full index is staged separately.
+function skyline(encoded:string){
+  return new Survey(decodeSurvey(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)).buffer));
+}
+type FinishDetail=(ctx:EarthCtx,bake:(casters:Object3D[])=>Promise<void>)=>Promise<void>;
+export function createDubai():EarthModule&{finishDetail?:FinishDetail;releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
   const neighbours=new Neighbours(),motors=new Motors();
@@ -39,6 +45,7 @@ export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:nu
   let workday:Workday|undefined,metro:Metro|undefined,patrol:Rover|undefined,buggy:Rover|undefined,express:Awaited<ReturnType<typeof motorways>>|undefined;
   let launch:Launch|undefined,airliner:Airliner|undefined,venues:ReturnType<typeof createVenues>|undefined;
   let survey:Survey|undefined,plan:CanvasTexture|undefined;
+  let finishDetail:FinishDetail|undefined,activeGrid=buildings,disposed=false;
   let arcade:ReturnType<typeof arcades>|undefined;
   let stores:ReturnType<typeof retail>|undefined;
   let level:((x:number,z:number)=>number)|undefined,planting:Planting|undefined;
@@ -46,7 +53,7 @@ export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:nu
   let districtUpdate:((p:EarthFrame["focus"])=>void)|undefined;
   let water:ReturnType<typeof gulf>|undefined,streets:ReturnType<typeof streetLife>|undefined;
   const solids:Solids={deckAt:expressDeck,query(x,z,r,out){
-    let n=buildings.query(x,z,r,out);
+    let n=activeGrid.query(x,z,r,out);
     const m=streets?.query(x,z,r,cars)??0;
     for(let i=0;i<m;i++)out[n++]=cars[i];
     if(patrol)n=patrol.parked(x,z,r,out,n);
@@ -56,19 +63,28 @@ export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:nu
   return {
     name:"Dubai",object,solids,neighbours,motors,
     get workday(){return workday;},get parks(){return parks;},get metro(){return metro;},get patrol(){return patrol;},get buggy(){return buggy;},gateBoardingPrompt,paintHighways,
+    get finishDetail(){return finishDetail;},
     get launch(){return launch;},get airliner(){return airliner;},get survey(){return survey;},get venues(){return venues;},
     terrainAt,
     heightAt(x,z){return Math.max(terrainAt(x,z),level?.(x,z)??-Infinity);},
     async init(ctx:EarthCtx){
-      const data=loadAtlas(),greens=loadParks();
+      const data=Promise.all([loadAtlas(),loadParks()]);
       const canvas=document.createElement("canvas");
       const scale=ctx.quality==="low"?.064:.128;
       canvas.width=16000*scale;canvas.height=30000*scale;
       plan=new CanvasTexture(canvas);plan.flipY=false;
       const terrain=await groundMesh(ctx,desertMaterial(plan));object.add(terrain.mesh);terrainUpdate=terrain.update;await ctx.breathe();
-      const packed=await data;
-      if(packed)survey=new Survey(packed);
-      const district=await buildDistrict(ctx,cityMaterial(),buildings,survey);object.add(district.group);casters.push(...district.casters);districtUpdate=district.update;level=(x,z)=>district.streets.level(x,z);await ctx.breathe();
+      const local=import.meta.env.VITE_DUBAI_SKYLINE;
+      const ready=local?await Promise.race([data,new Promise<null>(r=>setTimeout(()=>r(null),110))]):await data;
+      const material=cityMaterial();
+      if(ready?.[0])survey=new Survey(ready[0]);
+      else if(local){
+        survey=skyline(local);
+        activeGrid=new CitySolids(buildings);
+      }
+      const district=await buildDistrict(ctx,material,buildings,survey,activeGrid);
+      object.add(district.group);casters.push(...district.casters);
+      districtUpdate=district.update;level=(x,z)=>district.streets.level(x,z);await ctx.breathe();
       if(survey){await survey.paint(canvas,ctx);plan.needsUpdate=true;await ctx.breathe();}
       venues=createVenues(ctx,buildings);object.add(venues.group);casters.push(...venues.casters);
       quay=await createQuay(ctx,buildings);
@@ -80,11 +96,58 @@ export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:nu
       object.add(metro.group);casters.push(...metro.casters);await ctx.breathe();
       workday=await Workday.create(ctx,buildings,metro);
       object.add(workday.group);casters.push(...workday.casters);await ctx.breathe();
-      parks=await createParks(ctx,buildings,survey,await greens);
-      venues.addParkWalks(parks.routes);
-      object.add(parks.group);casters.push(...parks.casters);await ctx.breathe();
-      district.reflection.add(parks.reflection);
-      probe=createCityProbe(ctx,district.casters,[parks.group,parks.reflection,...quay.casters,...workday.casters,...venues.casters,...metro.reflectionSources]);
+      const extras=[...quay.casters,...workday.casters,...venues.casters,...metro.reflectionSources];
+      function attachParks(layer:NonNullable<typeof parks>){
+        parks=layer;
+        venues!.addParkWalks(layer.routes);
+        object.add(layer.group);casters.push(...layer.casters);
+        district.reflection.add(layer.reflection);
+        extras.push(layer.group,layer.reflection);
+      }
+      if(ready){
+        attachParks(await createParks(ctx,activeGrid,survey,ready[1]));
+        await ctx.breathe();
+      }else{
+        const preview=survey!;
+        finishDetail=async(background,bake)=>{
+          const [full,greens]=await data;
+          if(disposed)return;
+          if(!full){
+            if(greens){
+              const grid=new CitySolids(activeGrid);
+              const layer=await createParks(background,grid,preview,greens);
+              if(disposed){layer.dispose();return;}
+              activeGrid=grid;
+              attachParks(layer);
+            }
+            return;
+          }
+          // Keep live draw buffers and collision tests on the same generation.
+          // The network, CPU preparation and shadow pass never gate input.
+          const next=new Survey(full),grid=new CitySolids(buildings);
+          const fronts:typeof district.addresses=[];
+          await next.build(background,material,grid,district.roads,fronts);
+          const ground=document.createElement("canvas");
+          ground.width=canvas.width;ground.height=canvas.height;
+          await next.paint(ground,background);
+          const layer=await createParks(background,grid,next,greens);
+          if(disposed){next.dispose();layer.dispose();return;}
+          const old=new Set<Object3D>(preview.casters);
+          const base=casters.filter(c=>!old.has(c));
+          await bake([...base,...next.casters,...layer.casters]);
+          if(disposed){next.dispose();layer.dispose();return;}
+          district.replaceSurvey(next,fronts);
+          casters.length=0;casters.push(...base,...next.casters);
+          activeGrid=grid;survey=next;
+          plan!.image=ground;plan!.needsUpdate=true;
+          attachParks(layer);
+          stores?.invalidate();
+          probe?.retire(preview.casters);
+          preview.dispose();
+          finishDetail=undefined;
+        };
+      }
+      probe=createCityProbe(ctx,district.casters,extras);
       patrol=new Rover(ctx,"patrol");buggy=new Rover(ctx,"buggy");
       object.add(patrol.group,buggy.group);await ctx.breathe();
       airliner=new Airliner(ctx);launch=new Launch(ctx);object.add(airliner.group,launch.group);await ctx.breathe();
@@ -98,6 +161,7 @@ export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:nu
     shadowCasters:()=>casters,
     update(f:EarthFrame){if(!object.visible)return;metro?.update(f,workday?.minute??neighbours.minuteOfDay);parks?.update(f);quay?.update(f);workday?.update(f);venues?.update(f);express?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);probe?.update(f);water?.update(f);},
     dispose(){
+      disposed=true;
       motors.stop();probe?.dispose();quay?.dispose();parks?.dispose();metro?.dispose();workday?.dispose();express?.dispose();patrol?.dispose();buggy?.dispose();venues?.dispose();launch?.dispose();airliner?.dispose();survey?.dispose();plan?.dispose();
       water?.dispose();streets?.dispose();planting?.dispose();stores?.dispose();arcade?.dispose();
       const mats=new Set<Material>();

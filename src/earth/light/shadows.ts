@@ -221,10 +221,21 @@ export class StaticShadows {
     camera.rotation.x = -Math.PI / 2;
     camera.updateMatrixWorld();
 
+    // A background Gulf bake can overlap normal rendering. Only force
+    // hidden LODs on during the synchronous depth draw, never across a yield.
+    const hidden:Object3D[]=[];
+    const drawCasters=()=>{
+      if(flat)for(const c of scene.children)if(!c.visible){hidden.push(c);c.visible=true;}
+      try { renderer.render(scene,camera); }
+      finally {
+        for(const c of hidden)c.visible=false;
+        hidden.length=0;
+      }
+    };
     // Their first draw uploads them (~20 ms for the whole city): one at a time.
     for (const c of casters) {
       scene.children = [c];
-      offscreen(renderer, () => (renderer.setRenderTarget(tops), renderer.render(scene, camera)));
+      offscreen(renderer, () => (renderer.setRenderTarget(tops), drawCasters()));
       await ctx.breathe();
     }
     scene.children = casters;
@@ -239,7 +250,7 @@ export class StaticShadows {
             caster.uniforms.uLean.value = L.lean;
             renderer.setRenderTarget(tops);
             renderer.clear(true, true, false);
-            renderer.render(scene, camera);
+            drawCasters();
           }
           start.uniforms.uRect.value.set(u0, v0 + row * tv, tu, tv);
           start.uniforms.uKind.value.set(L.lean, withCasters ? 1 : 0, part < 1 ? tu / 2 : 0);

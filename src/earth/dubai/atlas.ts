@@ -41,6 +41,7 @@ export class Survey {
   readonly reflection=new Group();
   private waiting:{tile:Tile;d:number;visible:boolean}[]=[];
   private roadMesh!:(t:Tile)=>InstancedMesh;
+  private box=new BoxGeometry(1,1,1);
   private slab=new PlaneGeometry(1,1).rotateX(-Math.PI/2);
   private tiles=new Map<number,Tile>();
   private byCell=new Map<number,number[]>();
@@ -94,19 +95,28 @@ export class Survey {
     }
     return name;
   }
-  /** Find the closest mapped lane for the small local map. */
-  draw(g:CanvasRenderingContext2D,x=0,z=0,range=Infinity,terrain=false){
-    const a=this.words;
+  /** Only touch the blocks under the player's local chart. */
+  draw(g:CanvasRenderingContext2D,x=0,z=0,range=Infinity){
     for(const tile of this.tiles.values()){
       if(Math.abs(tile.x-x)>range+TILE||Math.abs(tile.z-z)>range+TILE)continue;
-      for(let pass=0;pass<2;pass++){
-        g.strokeStyle=terrain?(pass?"#404144":"#605b55"):pass?"#d9b87d":"#8f9083";g.lineWidth=pass?11:5;g.beginPath();
-        for(const i of tile.roads){
-          if(this.bytes[i*2+9]!==pass)continue;
-          g.moveTo(a[i]*.5,a[i+1]*.5);g.lineTo(a[i+2]*.5,a[i+3]*.5);
-        }
-        g.stroke();
+      this.paintRoads(g,tile,false);
+    }
+  }
+  async drawAll(g:CanvasRenderingContext2D,terrain:boolean,breathe:EarthCtx["breathe"]){
+    for(const tile of this.tiles.values()){
+      this.paintRoads(g,tile,terrain);
+      await breathe();
+    }
+  }
+  private paintRoads(g:CanvasRenderingContext2D,tile:Tile,terrain:boolean){
+    const a=this.words;
+    for(let pass=0;pass<2;pass++){
+      g.strokeStyle=terrain?(pass?"#404144":"#605b55"):pass?"#d9b87d":"#8f9083";g.lineWidth=pass?11:5;g.beginPath();
+      for(const i of tile.roads){
+        if(this.bytes[i*2+9]!==pass)continue;
+        g.moveTo(a[i]*.5,a[i+1]*.5);g.lineTo(a[i+2]*.5,a[i+3]*.5);
       }
+      g.stroke();
     }
   }
   // One mipmapped surface for the whole approach. Rasterise on the ground
@@ -136,7 +146,7 @@ export class Survey {
         g.fillRect((a[i]-w)*.5,(a[i+1]-d)*.5,w,d);
       }
     }
-    this.draw(g,0,0,Infinity,true);
+    await this.drawAll(g,true,ctx.breathe);
   }
   async build(ctx:EarthCtx,mat:Material,solids:CitySolids,service:Road[],addresses:Address[]){
     const {links,plots}=this.data,a=this.words,bytes=this.bytes;
@@ -189,7 +199,7 @@ export class Survey {
         addresses.push({x:x+s*(hz+.24),z:z+c*(hz+.24),width:hx*1.4,angle,store:bytes[i*2+11]%8});
     }
     const matrix=new Matrix4(),ink=new Color(),scale=new Vector3();
-    const box=new BoxGeometry(1,1,1);
+    const box=this.box;
     // The road index is always present for collision, signs and routes. Only
     // allocate the much larger draw buffers for tiles within driving range.
     this.roadMesh=tile=>{
@@ -318,5 +328,5 @@ export class Survey {
     this.group.userData.roadTiles=roadTiles;
     this.group.userData.residentFootprints=footprints;
   }
-  dispose(){this.slab.dispose();this.architecture?.dispose();for(const t of this.tiles.values()){t.streets?.dispose();t.houses?.dispose();t.mirror?.dispose();}}
+  dispose(){this.box.dispose();this.slab.dispose();this.architecture?.dispose();for(const t of this.tiles.values()){t.streets?.dispose();t.houses?.dispose();t.mirror?.dispose();}}
 }

@@ -87,7 +87,7 @@ All integers are little endian. The atlas starts with four unsigned 32-bit value
 
 Direct Dubai starts build the Gulf coast and the shared sky independently of New York. Intercity flights prepare the destination before departure. The menu can start the work after a short hover or keyboard focus on a Dubai option. On a return visit, the last selected region in local storage can trigger this preparation while the menu is open. The automatic return preload respects data saver.
 
-The production build checks a lossless round trip of the survey before compressing it. If the compressed file fails, the browser requests the original atlas. The procedural grid remains available if both requests fail. A worker produces the coastline, normals and dune heights in parallel. The same calculation can run in slices on the main thread.
+The production build checks a lossless round trip of the survey before compressing it. If the compressed file fails, the browser requests the original atlas. A small layer of tall buildings and major roads ships with the production Dubai module. If the full map is still pending after terrain generation and a 110 ms grace period, play starts on that layer with the handcrafted streets. The background job stages the remaining surveyed buildings, collisions, roads, ground plan, parks and shadows together. The navigation chart refreshes offscreen. If both downloads fail the skyline and handcrafted areas remain playable until a reload. A worker produces the coastline, normals and dune heights in parallel. The same calculation can run in slices on the main thread.
 
 The game retains the whole spatial index for collision, navigation and shadows. The renderer sizes each 1,250 m tile's building buffers by distance. The reflection pass shares those buffers. Road strips near the player appear first and a small time budget per frame fills the surrounding ring. Distant details give way to the mipmapped ground plan and skyline. Low mode has a smaller detail budget.
 
@@ -115,4 +115,5 @@ node scripts/test-intercity.mjs --from-dubai
 node scripts/test-dubai-entry.mjs burj /tmp/burj-cold
 HOVER=1 DWELL=6000 node scripts/test-dubai-entry.mjs marina /tmp/marina-prepared
 FALLBACK=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-fallback
+DELAY_MAP=6500 node scripts/test-dubai-entry.mjs burj /tmp/burj-streaming
 ```

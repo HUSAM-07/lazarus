@@ -151,12 +151,14 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
   };
   const routes:ParkWalk[]=[];
   const visitedNames=new Set<string>();
+  let visits=0;
   for(const [id,name,ar,kind,, ,outlines,lines] of baked?.parks??[]){
     const colour=TURF[Math.abs(id)%TURF.length],rings=outlines.map(p=>p.map(unpack)),sections:{a:P2;b:P2;w:number}[]=[];
     for(const [w,line] of lines){
       const before=sections.length,wide=Math.max(w/10,name?2.18:1.52);
       link(unpack(line),wide,w>29?paver:pathTone,sections);
       if(sections.length>before)mappedPaths++;
+      if(++visits%32===0)await ctx.breathe();
     }
     const mask=sections.length>62?new Map<number,typeof sections>():undefined;
     if(mask)for(const seg of sections){
@@ -178,7 +180,10 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
       const [north,south]=[Math.min(...boundary.map(p=>p[1])),Math.max(...boundary.map(p=>p[1]))];
       for(const [a,b,c] of ShapeUtils.triangulateShape(
         boundary.map(p=>new Vector2(...p)),polygon.slice(1).map(r=>r.map(p=>new Vector2(...p))),
-      ))ground(pts[a],pts[b],pts[c],colour);
+      )){
+        ground(pts[a],pts[b],pts[c],colour);
+        if(++visits%64===0)await ctx.breathe();
+      }
       const span=(east-west)*(south-north);
       if(span<88)continue;
       const cx=(west+east)*.5,cz=(north+south)*.5;
@@ -202,10 +207,8 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
     }
     if(turfTriangles>turf||trees>plantCount||sections.length)parks++;
     paths+=sections.length;
-    if(!sections.length){
-      if(id%23===0)await ctx.breathe();
-      continue;
-    }
+    await ctx.breathe();
+    if(!sections.length)continue;
 
     routes.push(...parkWalks(sections));
     let run=name?26:17,count=0;
@@ -282,7 +285,7 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
       }
       if(planted>(safa?500:name?148:22))break;
     }
-    if(id%5<2)await ctx.breathe();
+    await ctx.breathe();
   }
 
   const low=ctx.quality==="low",rendered:{tile:Group;ground:Mesh;details:Mesh;sign:ReturnType<typeof venueSigns>;x:number;z:number}[]=[];

@@ -151,17 +151,13 @@ export function createLight(): EarthLight {
     },
     async bakeRegion(ctx, casters, plan) {
       const maps = { shadows: new StaticShadows(ctx.renderer, size(ctx), plan), rects: blank(), texels: blank() };
-      // What stands casts, whichever level of detail happens to be showing.
-      const hidden = casters.filter((c) => !c.visible);
-      for (const c of hidden) c.visible = true;
       try {
         await maps.shadows.bake(ctx, casters, maps.rects, maps.texels);
       } catch (error) {
         maps.shadows.dispose();
         throw error;
-      } finally {
-        for (const c of hidden) c.visible = false;
       }
+      away?.shadows.dispose();
       away = maps;
       show();
     },

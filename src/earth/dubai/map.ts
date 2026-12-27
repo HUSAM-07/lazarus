@@ -5,7 +5,7 @@ import {forRoads} from "./city";
 import {coastX,waterways} from "./layout";
 import {islets,islandStrips,shorePoint} from "./landmarkIslands";
 /** A map base in world metres, x to the right and z down. The caller adds labels and vehicle markers. */
-export function paintDubai(ctx:CanvasRenderingContext2D,survey?:Survey){
+export async function paintDubai(ctx:CanvasRenderingContext2D,survey?:Survey,breathe?:()=>Promise<void>){
   ctx.save();ctx.fillStyle="#123f4a";ctx.fillRect(-16000,-16000,32000,32000);
   ctx.fillStyle="#625f4e";ctx.beginPath();ctx.moveTo(16000,-16000);
   for(let z=-16000;z<=16000;z+=60)ctx.lineTo(coastX(z),z);
@@ -25,7 +25,8 @@ export function paintDubai(ctx:CanvasRenderingContext2D,survey?:Survey){
   for(const ring of islets){
     ctx.beginPath();for(const [x,z] of ring)ctx.lineTo(x,z);ctx.closePath();ctx.fill();
   }
-  survey?.draw(ctx);
+  if(breathe)await survey?.drawAll(ctx,false,breathe);
+  else survey?.draw(ctx);
   ctx.lineCap="butt";forRoads(r=>{if(survey&&!connector(r))return;ctx.strokeStyle=r.express?"#cca977":"#909182";ctx.lineWidth=r.express?29:10;ctx.beginPath();ctx.moveTo(r.ax,r.az);ctx.lineTo(r.bx,r.bz);ctx.stroke();});
   ctx.fillStyle="#74766b";ctx.fillRect(400,-6080,3800,1780);
   ctx.fillStyle="#b9b6a6";ctx.fillRect(670,-5234,3170,48);ctx.fillRect(510,-5526,3580,62);

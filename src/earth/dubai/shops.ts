@@ -74,5 +74,5 @@ export function retail(addresses:Address[],low:boolean){
     if(labels.instanceColor)labels.instanceColor.needsUpdate=true;
     group.visible=front.count>0;
   }
-  return {group,update,dispose:()=>{tex.dispose();display.tex.dispose();}};
+  return {group,update,invalidate(){previous.x=Infinity;},dispose:()=>{tex.dispose();display.tex.dispose();}};
 }

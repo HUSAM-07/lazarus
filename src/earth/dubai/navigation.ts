@@ -18,7 +18,7 @@ export class DubaiNavigation {
   private goalX = Infinity;
   private goalZ = Infinity;
 
-  constructor(readonly survey?: Survey) {
+  constructor(public survey?: Survey) {
     const index = new Map<number,Junction>();
     const node = (x: number, z: number) => {
       const key = Math.round(x*10)*1000000 + Math.round(z*10);

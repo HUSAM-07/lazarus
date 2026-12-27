@@ -13,17 +13,16 @@ export function startGrid(){
         worker.terminate();
         resolve(result);
       };
-      const timer=setTimeout(()=>finish(null),6000);
+      const timer=setTimeout(()=>finish(null),1600);
       worker.onmessage=e=>finish(e.data);
       worker.onerror=event=>{event.preventDefault();finish(null);};
     }catch{resolve(null);}
   });
 }
-export async function loadGrid(breathe:()=>Promise<void>){
+export async function loadGrid(){
   const result=await startGrid();
   grid=undefined;
-  // Keep the same geometry if workers are disabled or a stale URL fails.
-  return result??(await import("./coastGrid")).coastGrid(breathe);
+  return result;
 }
 
 let greenery:Promise<ParkData|null>|undefined;
@@ -40,13 +39,13 @@ async function surveyBytes(){
   const asset=import.meta.env.VITE_DUBAI_SURVEY;
   if(asset && typeof DecompressionStream!=="undefined"){
     try{
-      const res=await fetch(import.meta.env.BASE_URL+asset,{priority:"high",signal:AbortSignal.timeout(24000)});
+      const res=await fetch(import.meta.env.BASE_URL+asset,{priority:"auto",signal:AbortSignal.timeout(75000)});
       if(!res.ok||!res.body)throw Error(String(res.status));
       const raw=await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       return transformAtlas(raw,true);
     }catch{ /* A stale edge or missing asset can still use the original database. */ }
   }
-  const res=await fetch(import.meta.env.BASE_URL+"earth/dubai-atlas.bin",{signal:AbortSignal.timeout(20000)});
+  const res=await fetch(import.meta.env.BASE_URL+"earth/dubai-atlas.bin",{signal:AbortSignal.timeout(60000)});
   if(!res.ok)throw new Error(String(res.status));
   return res.arrayBuffer();
 }
@@ -54,18 +53,21 @@ async function surveyBytes(){
 async function load(){
   const cover=fetch(import.meta.env.BASE_URL+"earth/dubai-land.bin",{signal:AbortSignal.timeout(15000)})
     .then(r=>r.ok?r.arrayBuffer():undefined).catch(()=>undefined);
-  const buffer=await surveyBytes(),header=new Uint32Array(buffer,0,4);
+  return decodeSurvey(await surveyBytes(),await cover);
+}
+export function decodeSurvey(buffer:ArrayBuffer,cover?:ArrayBuffer){
+  const header=new Uint32Array(buffer,0,4);
   const [magic,links,plots,names]=header;
   const offset=16+12*(links+plots);
   if(magic!==0x31425844||offset+names!==buffer.byteLength)throw new Error("Dubai map format");
-  return {cover:new Int16Array(await cover??new ArrayBuffer(0)),links,plots,words:new Int16Array(buffer,16,6*(links+plots)),bytes:new Uint8Array(buffer,16),
+  return {cover:new Int16Array(cover??new ArrayBuffer(0)),links,plots,words:new Int16Array(buffer,16,6*(links+plots)),bytes:new Uint8Array(buffer,16),
     labels:JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset))) as string[]};
 }
 let pending:Promise<Awaited<ReturnType<typeof load>>|undefined>|undefined;
 export function loadAtlas(){
   return pending??=load().catch(error=>{
     pending=undefined;
-    console.warn("Dubai map unavailable, using built-in streets",error);
+    console.warn("Dubai map unavailable, using the local skyline",error);
     return undefined;
   });
 }

@@ -12,13 +12,14 @@ import {Streets} from "./streets";
 import {BLOCK,ROW,canalEdge,airportSite,bend,highway,mainlandHeight,noise,protectedSite,roadHalf,rowHalf,shoreDistance,streetX,streetZ,urban} from "./layout";
 
 export class CitySolids implements Solids{
+  constructor(private base?:CitySolids){}
   private byCell=new Map<number,SolidBox[]>();private all:SolidBox[]=[];
   add(box:SolidBox){
     const key=(Math.floor(box.x/180)+2048)*4096+Math.floor(box.z/180)+2048;
     let list=this.byCell.get(key);if(!list)this.byCell.set(key,list=[]);list.push(box);this.all.push(box);
   }
-  query(x:number,z:number,r:number,out:SolidBox[]){
-    let count=0;const pad=r+96;
+  query(x:number,z:number,r:number,out:SolidBox[]):number{
+    let count=this.base?.query(x,z,r,out)??0;const pad=r+96;
     if(r>1900){for(const b of this.all){if(Math.abs(b.x-x)<pad&&Math.abs(b.z-z)<pad)out[count++]=b;}return count;}
     for(let i=Math.floor((x-pad)/180);i<=Math.floor((x+pad)/180);i++)for(let j=Math.floor((z-pad)/180);j<=Math.floor((z+pad)/180);j++){
       const list=this.byCell.get((i+2048)*4096+j+2048);if(!list)continue;
@@ -28,7 +29,7 @@ export class CitySolids implements Solids{
   }
 }
 export interface Road {ax:number;az:number;bx:number;bz:number;wide:number;express:boolean;bridge?:boolean;/** Its place in the street grid: from (i, j) along the avenue, or along the row. */at?:{i:number;j:number;row:boolean};}
-export interface District {group:Group;reflection:Group;roads:Road[];addresses:Address[];casters:Mesh[];streets:Streets;update(camera:Vector3):void;}
+export interface District {group:Group;reflection:Group;roads:Road[];addresses:Address[];casters:Mesh[];streets:Streets;replaceSurvey(next:Survey,fronts:Address[]):void;update(camera:Vector3):void;}
 const reservedAccess=(x:number,z:number)=>z>=-4330&&z<=-4120&&Math.abs(x-2355)<47||
   x< -1190&&((x> -1490&&Math.abs(z-2770)<53)||(x> -1380&&Math.abs(z-4700)<53));
 function roadAllowed(x:number,z:number){
@@ -83,7 +84,7 @@ function towerHeight(x:number,z:number,r:number){
   const deira=Math.exp(-((x-10)**2/1020**2+((z+5800)/1500)**2));
   return 8+18*r+(328*downtown+209*marina+95*corridor+62*deira)*(.12+.88*r*r);
 }
-export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,survey?:Survey):Promise<District>{
+export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,survey?:Survey,plots=solids):Promise<District>{
   const group=new Group(),reflection=new Group(),roads:Road[]=[],addresses:Address[]=[],casters:Mesh[]=[];
   group.name="Dubai districts";reflection.name="Dubai skyline facing the Gulf";
   const levels:{close?:Mesh;far?:Mesh;paving?:Mesh;x:number;z:number}[]=[];
@@ -188,8 +189,9 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
     }
   }
   await finishRows(Infinity);
+  const localAddresses=addresses.length,localCasters=casters.length;
   if(survey){
-    await survey.build(ctx,mat,solids,roads,addresses);
+    await survey.build(ctx,mat,plots,roads,addresses);
     group.add(survey.group);reflection.add(survey.reflection);casters.push(...survey.casters);
   }
 
@@ -227,6 +229,22 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
       if(t.paving)t.paving.visible=d<(marina?2100:15500)**2;
     }
   }
-  group.userData.buildings=buildings+(survey?.group.userData.houses??0);group.userData.roadSegments=roads.length+(survey?.group.userData.roads??0);group.userData.shopfronts=addresses.length;
-  return {group,reflection,roads,addresses,casters,streets,update};
+  function counts(){
+    group.userData.buildings=buildings+(survey?.group.userData.houses??0);
+    group.userData.roadSegments=roads.length+(survey?.group.userData.roads??0);
+    group.userData.shopfronts=addresses.length;
+  }
+  function replaceSurvey(next:Survey,fronts:Address[]){
+    survey?.group.removeFromParent();
+    survey?.reflection.removeFromParent();
+    survey=next;
+    group.add(next.group);reflection.add(next.reflection);
+    casters.length=localCasters;casters.push(...next.casters);
+    addresses.length=localAddresses;
+    for(const address of fronts)addresses.push(address);
+    lastX=Infinity;
+    counts();
+  }
+  counts();
+  return {group,reflection,roads,addresses,casters,streets,update,replaceSurvey};
 }

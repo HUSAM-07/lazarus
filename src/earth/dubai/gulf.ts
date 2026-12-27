@@ -4,11 +4,12 @@ import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
 import {EARTH} from "../layout";
 import {shoreDistance} from "./layout";
 import {DUNE_EAST,DUNE_NORTH,DUNE_SOUTH,DUNE_WEST} from "./desertHeight";
+import {coastGrid} from "./coastGrid";
 import {loadGrid} from "./stream";
 import {desertScenery} from "./desertScenery";
 
 export async function groundMesh(ctx:EarthCtx,mat:Material){
-  const {xs,zs,pos,land,normals}=await loadGrid(ctx.breathe);
+  const {xs,zs,pos,land,normals}=await loadGrid()??await coastGrid(ctx.breathe);
   const nx=xs.length,nz=zs.length,tileSize=20;
   const index=new Uint32Array((nx-1)*(nz-1)*6),buf=new BufferAttribute(index,1);
   const g=new BufferGeometry();

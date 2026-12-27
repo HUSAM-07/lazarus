@@ -168,7 +168,16 @@ export function createCityProbe(ctx:EarthCtx,buildings:readonly Mesh[],extras:Ob
       r.setRenderTarget(target,face,level);r.setClearColor(clear,alpha);r.autoClear=auto;
     }
   }
-  return {update,dispose(){
+  function retire(old:readonly Mesh[]){
+    for(const mesh of old){
+      const proxy=proxies.get(mesh);
+      if(proxy instanceof InstancedMesh)proxy.dispose();
+      proxy?.removeFromParent();
+      proxies.delete(mesh);
+    }
+    next=6;started=-Infinity;
+  }
+  return {update,retire,dispose(){
     cityProbe.dMirror.value=null;cityProbe.dWeight.value=0;
     for(const m of proxies.values())if(m instanceof InstancedMesh)m.dispose();
     proxies.clear();mirror.clear();
