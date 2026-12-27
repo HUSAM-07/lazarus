@@ -1,6 +1,26 @@
 LAZARUS  /  CHARACTER CREDITS
 
-Facial geometry and skin
+Individual full-body scans
+
+HSRD-100 by Digital Reality Lab (www.digitalrealitylab.com), licensed under CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+https://huggingface.co/datasets/digitalrealitylab/HSRD-100
+
+Mariam   HSR0015-Body-023
+Omar     HSR0042-Body-011
+Ravi     HSR0161-Body-006
+Noor     HSR0081-Body-020
+Salim    HSR0023-Body-042
+Leila    HSR0027-Body-053
+Asha     HSR0102-Body-042
+Dani     HSR0028-Body-058
+Pilot    HSR0040-Body-037
+
+We reduced the clothed meshes, reprojected the textures, separated
+contacting limbs, fitted the scans to the game skeletons and animated
+the bodies and faces. The characters, voices and actions are fictional.
+
+Fallback facial geometry and skin
 
 “Infinite, 3D Head Scan” by Lee Perry-Smith, Infinite-Realities.
 Based on a work at www.triplegangers.com.

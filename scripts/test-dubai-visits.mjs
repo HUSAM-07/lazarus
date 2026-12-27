@@ -22,6 +22,7 @@ const key=async (c,hold=130)=>{
 const shown=id=>`document.querySelector("#${id}")&&!document.querySelector("#${id}").classList.contains("hidden")`;
 const flight='document.querySelector(".gulf-instruments")';
 try{
+  if(process.env.CHECK_SCANS)await p.ev("performance.setResourceTimingBufferSize(2000)");
   await p.send("Emulation.setFocusEmulationEnabled",{enabled:true});
   await p.send("Page.bringToFront");
   await p.until(shown("menu"),60);await sleep(750);
@@ -236,6 +237,14 @@ try{
     }
     await shot(id);
     if(id==="marina"){
+      if(process.env.CHECK_SCANS){
+        const expected=[4,5,6,7,8].flatMap(i=>[".bin","-cloth.webp","-face.webp"].map(s=>"/earth/cast/"+i+s));
+        const loaded='[...new Set(performance.getEntriesByType("resource").filter(e=>e.decodedBodySize>0 && e.name.includes("/earth/cast/")).map(e=>new URL(e.name).pathname))]';
+        await p.until(loaded+".length>="+expected.length,20);
+        const assets=await p.ev(loaded);
+        assert.deepEqual(assets.sort(),expected.sort());
+        console.log("PASS Marina residents and pilot only",assets.length,"body and texture assets");
+      }
       const closeup=async label=>{
         const portrait={code:"KeyP",key:"p",windowsVirtualKeyCode:80};
         await p.send("Input.dispatchKeyEvent",{...portrait,type:"keyDown"});

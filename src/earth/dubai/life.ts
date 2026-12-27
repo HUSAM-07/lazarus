@@ -12,6 +12,7 @@ import {DUBAI_PERSON,residentExpressions,residentScale} from "./face";
 import {figure} from "./figure";
 import {closeHair} from "./faceMesh";
 import {figureMaterial} from "./figureMaterial";
+import {loadScannedBody,type ScannedBody} from "../../person/fullScan";
 import {bodyMotion,motionLayout} from "./motion";
 import {COURTS} from "./sites";
 import {dubaiVisitors} from "./visitors";
@@ -125,6 +126,35 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const localMaterial=figureMaterial(low);
   const locals=new Crowd(low ? simplerFigure : figure(false),localMaterial,neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
   group.add(locals.mesh);
+  // Keep the original instance until all three assets have decoded. A
+  // resident beyond the far boundary releases textures and pending work.
+  const scans=neighbours.actors.map(()=>({
+    request:undefined as AbortController|undefined, body:undefined as ScannedBody|undefined
+  }));
+  function release(slot:typeof scans[number]){
+    slot.request?.abort();
+    slot.request=undefined;
+    slot.body?.dispose();
+    slot.body=undefined;
+  }
+  function stream(id:number,distanceSq:number){
+    const slot=scans[id];
+    if(slot.body)slot.body.mesh.visible=false;
+    if(distanceSq>145*145){
+      if(slot.request)release(slot);
+    }else if(distanceSq<90*90 && !slot.request && typeof createImageBitmap==="function"){
+      const request=slot.request=new AbortController();
+      loadScannedBody(id,request.signal,low).then(body=>{
+        if(request.signal.aborted){body.dispose();return;}
+        body.mesh.visible=false;
+        slot.body=body;
+        group.add(body.mesh);
+      }).catch(error=>{
+        if(!request.signal.aborted)console.warn("Resident scan unavailable",id,error);
+      });
+    }
+    return slot.body;
+  }
   // At most three close grooms, one draw. Beyond a few metres the existing
   // silhouette and the shaded clumps read the same at screen resolution.
   const strands=low?undefined:new Crowd(closeHair(),localMaterial,3,{...DUBAI_PERSON,...motionLayout},"Dubai hair strands");
@@ -203,8 +233,9 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     locals.open();
     strands?.open();
     for(const a of neighbours.actors){
-      if(!a.visible)continue;
-      if((a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2>120**2)continue;
+      const distanceSq=(a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2;
+      const scan=stream(a.id,distanceSq);
+      if(!a.visible || distanceSq>120**2)continue;
       const o=locals.next(),d=locals.data;
       d[o]=a.x;d[o+1]=a.y;d[o+2]=a.z;d[o+3]=a.yaw;
       d[o+4]=a.phase;d[o+5]=a.walk;d[o+6]=a.seed;d[o+7]=neighbours.pose(a)%8;
@@ -214,7 +245,11 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       const nearby=horizontal<4&&Math.abs(p.y-a.y-a.eyeHeight)<1.4&&Math.abs(yaw)<1.17?(1-horizontal/4)*Math.max(0,1-a.walk):0;
       expressions(d,o+8,a.id,f.time,f.dt,Math.max(-.62,Math.min(.62,yaw)),Math.max(-.32,Math.min(.29,pitch)),speaking,nearby,a.warmth);
       motion(d,o+16,a,d[o+7],f.time,f.dt);
-      if(strands && (speaking || horizontal<5.5 && Math.abs(p.y-a.y-a.eyeHeight)<4)){
+      if(scan && (speaking || distanceSq<(low?36:64)**2)){
+        scan.resident(d,o,f.time,residentScale[a.id]);
+        // Reuse this pose row for the next fallback without drawing it twice.
+        locals.count--;
+      }else if(strands && (speaking || horizontal<5.5 && Math.abs(p.y-a.y-a.eyeHeight)<4)){
         strands.copy(d,o/locals.stride,1);
       }
       contact(a.x+.10,a.z+.08,a.yaw,.87,.57);
@@ -329,5 +364,5 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
     cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
   }
-  return {group,update,query,dispose(){strands?.dispose();detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
+  return {group,update,query,dispose(){scans.forEach(release);strands?.dispose();detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
 }

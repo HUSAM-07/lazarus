@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, LOD, Matrix3, Quaternion, SkinnedMesh, Sphere, Vector3, type Camera, type Material, type MeshStandardMaterial, type Object3D, type Scene, type Texture, type WebGLRenderer } from "three";
 import { EARTH } from "../earth/layout";
 import type { Suit, SuitBones } from "../eva/suit";
+import { loadScannedBody, type ScannedBody } from "./fullScan";
 import { PersonAsset } from "./asset";
 import { Mover, type PersonPose, type Wheel } from "./gait";
 import { BONE_INDEX, DIMS, HEAD_AT } from "./rig";
@@ -9,9 +10,8 @@ import { SelfShadow } from "./shadow";
 import { BodySkeleton, createBones } from "./skeleton";
 
 /**
- * The pilot with his helmet off: a man in his middle thirties in a flight suit.
- * Nobody in particular, and nothing downloaded: sculpted, tailored and combed
- * by scripts/build-person.mjs (docs/earth/person.md).
+ * The Earth pilot streams a fitted full-body scan. The tailored rig remains
+ * available for the station, the control grips and as a loading fallback.
  *
  * Origin between the soles, +y up, facing −z, 1.80 m tall. Has the space suit's
  * bones, so whatever moves a `Suit` moves him; `pose()` moves him properly.
@@ -80,6 +80,24 @@ export function createPerson(opts: PersonOptions = {}): Person {
   const cloth = opts.cloth ?? new Color(0.056, 0.074, 0.102);
   const shadow = new SelfShadow(), mats: MeshStandardMaterial[] = [], geos: BufferGeometry[] = [], heads: Object3D[] = [], hands: Object3D[] = [], bare = { value: 0 };
   const mover = new Mover(root, bones);
+  const scanRequest = new AbortController();
+  let body: ScannedBody|undefined, original: LOD|undefined, clock=0;
+  function selectBody(){
+    if (!body) return;
+    body.mesh.visible=headOn && bones.neck.visible && !bare.value;
+    if(original)original.visible=!body.mesh.visible;
+  }
+  if(earth && typeof window!=="undefined" && typeof createImageBitmap==="function"){
+    loadScannedBody(8,scanRequest.signal).then(scan=>{
+      if(disposed){ scan.dispose(); return; }
+      body=scan;
+      body.pilot(bones,mover.blink,mover.expression.z,clock);
+      root.add(body.mesh);
+      selectBody();
+    }).catch(error=>{
+      if(!disposed)console.warn("Pilot scan unavailable. Using the fitted suit.",error);
+    });
+  }
   const flex = { uExpression: { value: mover.expression }, uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR }, uHairFlex: { value: mover.hairFlex } };
   const uniforms: Uniforms = { ...shadow.uniforms, ...flex, uBare: bare };
   let headOn = true, env: Texture | null = null, disposed = false, blinkTurn = 0.7;
@@ -186,6 +204,8 @@ export function createPerson(opts: PersonOptions = {}): Person {
     person.setHeadVisible(headOn);
     person.setArms(!bare.value);
     root.add(lod);
+    original=lod;
+    selectBody();
   };
 
   const person: Person = {
@@ -206,14 +226,19 @@ export function createPerson(opts: PersonOptions = {}): Person {
         e.u.uBlink.value = Math.max(0, lid);
       }
       for (const h of heads) h.visible = headOn && bones.neck.visible;
-      shade();
+      clock+=dt;
+      selectBody();
+      if(body?.mesh.visible)body.pilot(bones,lid,mover.expression.z,clock);
+      else shade();
     },
     setHeadVisible(on) {
       headOn = on;
+      selectBody();
       for (const h of heads) h.visible = on && bones.neck.visible;
     },
     setArms(on) {
       bare.value = on ? 0 : 0.125;
+      selectBody();
       for (const h of hands) h.visible = on;
     },
     setGround(f) {
@@ -235,6 +260,8 @@ export function createPerson(opts: PersonOptions = {}): Person {
     reset: () => mover.reset(),
     dispose() {
       disposed = true;
+      scanRequest.abort();
+      body?.dispose();
       root.removeFromParent();
       new Set(geos).forEach((g) => g.dispose());
       new Set(mats).forEach((m) => m.dispose());

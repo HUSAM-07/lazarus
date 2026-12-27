@@ -28,30 +28,31 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
   const checkVoice=async(id,name)=>{
     await p.until("e.streetAudio?.voice?.buffer?.duration>20 && e.streetAudio.ctx.state==='running' && !!e.streetAudio.mouth",8);
     const result=await p.ev(`new Promise(resolve=>{
-       const m=e.world.scene.getObjectByName("Dubai regulars");
-       const a=m.geometry.getAttribute("aExpression"), id=e.world.neighbours.speaker.id;
-       const gaze=m.geometry.getAttribute("aFocus");
+       const id=e.world.neighbours.speaker.id;
+       const scans=Array.from({length:8},(_,i)=>e.world.scene.getObjectByName("Scanned body "+i));
+       const speaker=scans[id], m=speaker.material.uniforms;
+       const joints=speaker.geometry.getAttribute("joints");
        const frames=[];let peak=0,min=1,other=0,x0=1,x1=-1;
        requestAnimationFrame(function sample(t){
          frames.push(t);
-         for(let j=0;j<m.geometry.instanceCount;j++){
-           if(a.getX(j)===id){peak=Math.max(peak,a.getY(j));min=Math.min(min,a.getY(j));x0=Math.min(x0,gaze.getX(j));x1=Math.max(x1,gaze.getX(j));}
-           else other=Math.max(other,a.getY(j));
-         }
+         const mouth=m.expression.value.x,gaze=m.gaze.value.x;
+         peak=Math.max(peak,mouth);min=Math.min(min,mouth);
+         x0=Math.min(x0,gaze);x1=Math.max(x1,gaze);
+         for(const body of scans)if(body?.visible && body!==speaker)
+           other=Math.max(other,body.material.uniforms.expression.value.x);
          const elapsed=t-frames[0];
          if(elapsed<1400)requestAnimationFrame(sample);
-         else resolve({id,peak,min,other,fixation:x1-x0,atlas:m.material.uniforms.uDubaiPortraitReady.value,
-           scan:m.material.uniforms.uScanReady.value,
-           strands:e.world.scene.getObjectByName("Dubai hair strands")?.geometry.instanceCount??0,
+         else resolve({id,peak,min,other,fixation:x1-x0,active:speaker.visible,
+           face:m.face.value.image.width,cloth:m.cloth.value.image.width,vertices:joints.count,
            fps:Math.round(1000*(frames.length-1)/elapsed),cache:e.streetAudio.locals.size});
        });
      })`);
     console.log(name,result);
     assert.equal(result.id,id);
-    assert.equal(result.atlas,1);
-    assert.equal(result.scan,1);
-    if(process.env.LOW)assert.equal(result.strands,0);
-    else assert.ok(result.strands>=1 && result.strands<=3);
+    assert.equal(result.active,true);
+    assert.equal(result.face,512);
+    assert.equal(result.cloth,process.env.LOW?768:1536);
+    assert.ok(result.vertices>=15000 && result.vertices<40000);
     assert.ok(result.fixation>0 && result.fixation<=.65,"speaker has a bounded, changing gaze");
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.uniforms.uWardrobeReady.value'),1);
     assert.ok(result.cache<=2 && result.peak-result.min>.16 && result.other<.09);
@@ -74,7 +75,9 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     await sleep(3000);
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.defines.LOW!==undefined'),!!process.env.LOW);
     assert.equal(await p.ev('e.car.fleetCars.length'),5);
-    assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").geometry.instanceCount'),4);
+    await p.until('Array.from({length:4},(_,j)=>e.world.scene.getObjectByName("Scanned body "+(j+'+(area*4)+'))?.visible).every(Boolean)',20);
+    assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").geometry.instanceCount'),0);
+    assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai hair strands")?.geometry.instanceCount??0'),0);
     const crowdReady = `(() => {
       const scene=e.world.scene;
       const near=scene.getObjectByName("Dubai visitors near"), mid=scene.getObjectByName("Dubai visitors");
@@ -93,6 +96,7 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     await p.until(crowdReady,8);
     await snap("start");
     if(await p.ev("w.astro.firstPerson"))await tap("KeyV");
+    await p.until('e.world.scene.getObjectByName("Scanned body 8")?.visible',10);
     await portrait("pilot");
     assert.equal(await p.ev("__saad.camera.fov"),50);
     const z=area?7009:273;

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {Group,Texture} from "three";
 import {createServer} from "vite";
 
 const server=await createServer({
@@ -15,6 +18,67 @@ try{
   const {STRIDE}=await server.ssrLoadModule("/src/earth/street/body.ts");
   const {capture,TRACKS}=await server.ssrLoadModule("/src/person/capture.ts");
   const {closeHair}=await server.ssrLoadModule("/src/earth/dubai/faceMesh.ts");
+  const {makeScannedBody,decodeScan}=await server.ssrLoadModule("/src/person/fullScan.ts");
+  const {createBones}=await server.ssrLoadModule("/src/person/skeleton.ts");
+  const {Mover}=await server.ssrLoadModule("/src/person/gait.ts");
+
+  await test("nine distinct scanned bodies have normalized weights, bounded draws and complete atlases",()=>{
+    const hashes=new Set();
+    for(let i=0;i<9;i++){
+      const base="public/earth/cast/"+i;
+      const bytes=readFileSync(base+".bin");
+      const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+      const {geometry:g,meta}=decodeScan(data);
+      assert.ok(meta.every(Number.isFinite));
+      const {position,joints,influence}=g.attributes;
+      assert.ok(position.count<40000 && g.index.count/3<=37000);
+      assert.ok(g.index.array.every(index=>index<position.count));
+      assert.ok(joints.array.every(b=>b<15));
+      for(let j=0;j<influence.array.length;j+=4){
+        const a=influence.array;
+        assert.equal(a[j]+a[j+1]+a[j+2]+a[j+3],255);
+      }
+      hashes.add(createHash("sha256").update(new Uint8Array(position.array.buffer,position.array.byteOffset,position.array.byteLength)).digest("hex"));
+      for(const suffix of ["-cloth.webp","-face.webp"]){
+        const f=readFileSync(base+suffix);
+        assert.equal(f.toString("ascii",8,12),"WEBP");
+        assert.ok(f.length<1000000);
+        hashes.add(createHash("sha256").update(f).digest("hex"));
+      }
+      assert.throws(()=>decodeScan(data.slice(0,-2)));
+      g.dispose();
+    }
+    assert.equal(hashes.size,27);
+  });
+
+  await test("all nine palettes animate and unload with the original gait and pilot controllers",()=>{
+    const move=bodyMotion(),d=new Float32Array(44);
+    for(let i=0;i<9;i++){
+      const root=new Group(),bones=createBones(root),mover=new Mover(root,bones);
+      const b=readFileSync("public/earth/cast/"+i+".bin");
+      const scan=makeScannedBody(i,b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),new Texture(),new Texture());
+      root.add(scan.mesh);
+      const palette=scan.mesh.material.uniforms.palette.value;
+      let prev;
+      for(let frame=0;frame<64;frame++){
+        const phase=frame*Math.PI/16;
+        if(i<8){
+          d[8]=i;d[4]=phase;d[5]=1;d[9]=.5;
+          move(d,16,{id:i,walk:1,stride:1.42,phase},0,frame/60,1/60);
+          scan.resident(d,0,frame/60,residentScale[i]);
+          assert.equal(scan.expression.x,.5);
+        }else{
+          mover.update({mode:"walk",speed:1.5,phase,turn:0,steer:0,look:{yaw:0,pitch:0}},1/60);
+          scan.pilot(bones,mover.blink,0,frame/60);
+        }
+        assert.ok(palette.every(matrix=>matrix.elements.every(Number.isFinite)));
+        if(frame===16)prev=palette[10].clone();
+        if(frame===29)assert.ok(!prev.equals(palette[10]));
+      }
+      scan.dispose();
+      assert.equal(scan.mesh.parent,null);
+    }
+  });
 
   await test("capture tracks loop in both directions and blend between walking and running",()=>{
     const sample=(phase,brisk=0,run=0)=>{

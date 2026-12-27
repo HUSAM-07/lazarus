@@ -1,6 +1,33 @@
-# The pilot, helmet off
+# People on Earth
 
-`src/person/` (runtime) + `scripts/build-person.mjs` with `scripts/person/` (sculpting) → `public/person.bin`. The pilot has an original body, clothes and rig. His face and the eight named Dubai residents incorporate a common facial scan, fitted separately to each character.
+## Individual full-body scans
+
+The eight named Dubai residents and the Earth pilot each use a different clothed [HSRD-100 scan](https://www.digitalrealitylab.com/blog/hsrd-100/). [Credits and model IDs](../../public/credits.txt) are linked in the game menu. The residents keep their dialogue, voices, story and schedules. Their faces, outfits and hair come from the new cast.
+
+`src/person/fullScan.ts` decodes a packed mesh and a 15-joint palette. Each visible scan takes one draw in the main pass. The pilot follows the existing joint transforms and foot placement. Residents follow the existing stride, gesture and conversation controllers. The rigs share retargeted CMU walking and running cycles. Facial landmarks drive blinking, gaze and mouth movement in `scanMaterial.ts`. The faces animate from a neutral scan. There is no separate performance capture for each actor.
+
+`src/earth/dubai/life.ts` starts loading residents inside 90 m, uses the scans inside 64 m (36 m on low) and releases them past 145 m. On low, resident clothing textures decode at 768² instead of 1536². The 512² face maps stay sharp. The pilot loads independently on Earth. The original models cover loading, failed requests, distant people, station scenes and first-person control grips. Background visitors keep the crowd renderer.
+
+### Rebuilding the scans
+
+Run from the repository root in a Python environment with NumPy, SciPy, Pillow, fast-simplification and xatlas. Tested on macOS with Python 3.14. The normal game build uses the committed files in `public/earth/cast/` and needs no Python or remote data.
+
+```sh
+python3 -m pip install numpy==2.5.5 scipy==1.18.1 pillow==13.0.0 fast-simplification==0.2.0 xatlas==0.0.11
+work=$(mktemp -d)
+python3 scripts/person/cast/fetch.py "$work"
+clang++ -O3 -std=c++17 -dynamiclib scripts/person/cast/transfer.cpp -o "$work/transfer.so"
+python3 scripts/person/cast/atlas.py "$work" "$work"
+python3 scripts/person/cast/rig.py "$work"
+```
+
+On Linux use `c++ -O3 -std=c++17 -fPIC -shared` in place of the macOS compiler flags. The download script verifies the nine source archives against pinned checksums. The atlas pass simplifies the meshes to roughly 32,500 triangles before seam repair, preserves extra detail on the head and samples the original surface into new UVs. The rig pass separates joined limbs, fits the bind poses and packs the weights, geometry and face landmarks. Keep the work folder to iterate on rigging without downloading or reprojecting the textures again.
+
+With the dev server on port 5198, run `node scripts/person/cast-shots.mjs <folder>` for close-ups, group views, gestures and locomotion. Run `node --test scripts/test-dubai-people.mjs` for geometry and pose checks. Set `CHECK_SCANS=1` in the production Marina test below to check that only the Marina residents and pilot stream in.
+
+## Tailored pilot and fallback figures
+
+`src/person/` (runtime) + `scripts/build-person.mjs` with `scripts/person/` (sculpting) → `public/person.bin`. The original pilot and resident models incorporate a common facial scan, fitted separately to each character. The following notes describe these models.
 
 **Head, hands, boots**: signed distance fields in millimetres, surface nets, projected back on to the field, thinned by curvature. Proportions follow Farkas' averages for men, moved a little off them so he is somebody (head 197 × 153, face 139, pupils 63 apart, mouth 53, nose 35 wide; the figures are from memory of the tables, not checked against the book). Slightly asymmetric on purpose. Any helper that stops early must stop further out than the widest blend (27 mm): `tube` once did not, and the skin had 0.6 mm steps that read as thin straight lines.
 **Flight suit**: a cut pattern dropped on the posed body by a small-step XPBD cloth solver, twice: arms down, and sitting. Both drapes are un-posed to the bind pose; at run time the vertex shader blends them (shape and normals) by how far each elbow, knee, hip and shoulder is bent. So folds are real and they change. Zips, pockets, seams, patches are laid on by ray and follow both.
@@ -23,7 +50,7 @@
 - Lit by `withHangarLight(withEarthLight(…))`. `earth: false` for a scene with three.js lights (he uses its first directional light for the self-shadow).
 - `/person-lab.html`: turntable and poses. `node scripts/person/shots.mjs <folder> face,body,walk`: photographs.
 
-## Captured surfaces and motion
+## Fallback facial surfaces and shared motion
 
 [Character credits and sources](../../public/credits.txt) are also linked from the game menu. Both conversions run offline. The compiled assets ship with the game and draw from its own origin. Neither process requires a change to `person.bin`.
 
@@ -36,13 +63,13 @@
 ## Sources
 Scheuermann, *Practical Real-Time Hair Rendering and Shading* (SIGGRAPH 2004); Penner, *Pre-Integrated Skin Shading* (SIGGRAPH 2011); d'Eon & Luebke, *GPU Gems 3* ch. 14; Macklin et al., *Small Steps in Physics Simulation* (SCA 2019); Mikkelsen, surface-gradient bumps; lip heights from [a study of men's lips](https://pubmed.ncbi.nlm.nih.gov/35290428/); Winter, *Biomechanics and Motor Control of Human Movement* (table 4.1, gait curves); Perry & Burnfield, *Gait Analysis*.
 
-## Dubai close-ups
+## Crowd and fallback close-ups
 
 Dubai residents and visitors share a head mesh with a finer profile at the eyelids, lips and jaw. Scalp sections follow the underlying skull. The near mesh adds tapered locks and geometry inside the mouth. A single four-component instance attribute carries gaze, head tilt and the small nod at each step. The face uses the existing portrait and speech data, shaded irises and a moving corneal highlight. Each walker keeps their own gaze state across detail changes. Street and crossing walkers advance their step from distance travelled and ease to a halt when waiting. The detailed street crowd remains capped at six near and 24 intermediate figures, or 18 intermediate on low. Distant and overflow street walkers can use the simpler crowd.
 
 With the dev server on port 5198, run `node scripts/person/portraits.mjs <directory>` for eye-level checks of the pilot, residents and visitors across several angles, expressions and detail levels. Run `node scripts/person/dubai-shots.mjs <directory>` for whole-body poses. `SHOTS=<directory> node scripts/test-dubai-walk.mjs` exercises both shop districts, including the hold-P camera, gaze, speaking and hand-offs. Use `LOW=1` for low quality. The production check `GAME_URL=<origin> SHOTS=<directory> node scripts/test-dubai-visits.mjs waterfront marina` walks the promenade, frames the player and speaks to Salim through the regular controls.
 
-## Player detail and checks
+## Tailored pilot detail and checks
 
 The player uses a separate rig. The eyes use the current bone orientation for the lid shadow and corneal highlight. A change in direction lifts the brow and sustained exertion changes the jaw and mouth corners, easing back during recovery. Hair and eyebrows use the same offsets in the visible and shadow passes.
 
