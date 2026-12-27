@@ -123,6 +123,9 @@ export function createLight(): EarthLight {
     shadowCaster: null,
     walker: null,
     async init(ctx) {
+      // Car and terrain workers can finish while the sky is baking. The
+      // scene's lamp count must already match the first outdoor frame.
+      ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06));
       renderer = ctx.renderer;
       air = new Atmosphere(renderer);
       const fast=ctx.fastStart;
@@ -142,7 +145,7 @@ export function createLight(): EarthLight {
       // Same light set-up as the space scene (1 directional + 1 ambient): the ship's shaders don't recompile.
       // The sky's light comes from the environment map, so the ambient lamp is only a floor.
       ctx.scene.environment = reflections.ground;
-      ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06), dome.group);
+      ctx.scene.add(dome.group);
     },
     async bakeShadows(ctx, casters, fieldOnly = false) {
       // The field is graded flat. Keep its sun map bound while the final

@@ -1,4 +1,4 @@
-import { Vector3, type Object3D, type PerspectiveCamera, type Quaternion, type WebGLRenderer } from "three";
+import { Vector3, type Object3D, type Scene, type PerspectiveCamera, type Quaternion, type WebGLRenderer } from "three";
 import { createCarAudio } from "../../audio/car";
 import type { Input } from "../../engine/input";
 import { Ground } from "../ground";
@@ -46,7 +46,7 @@ export interface CarDeps {
   airport?: { carAt(x: number | null, z?: number, angle?: number): void } | null;
   hudRoot: HTMLElement;
   sharedMap?: boolean;
-  sharedScene?: Object3D;
+  sharedScene?: Scene;
   scenery?(box: SolidBox): void;
   audioOut?(): { ctx: AudioContext; out: AudioNode } | null;
   toast?(title: string, text?: string): void;
@@ -322,7 +322,7 @@ export function createCar(deps: CarDeps) {
   let fleet:Promise<void>|undefined;
   function prepareFleet(breathe:()=>Promise<void>){
     return fleet ??= (async()=>{
-      await model.init({breathe,quality:deps.quality});
+      await model.init({breathe,quality:deps.quality,scene:deps.sharedScene});
       if(street?.object){
         for(const distant of [false,true]){
           const shape=await model.makeParkedShape(breathe,distant);

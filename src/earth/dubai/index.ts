@@ -38,7 +38,7 @@ function skyline(encoded:string){
 }
 type FinishDetail=(ctx:EarthCtx,bake:(casters:Object3D[])=>Promise<void>,warm:(object:Object3D)=>Promise<void>)=>Promise<void>;
 type Transit=(ctx:EarthCtx,warm:(object:Object3D)=>Promise<void>)=>Promise<void>;
-export function createDubai(demand?:Promise<void>):EarthModule&{finishTransit?:Transit;finishDetail?:FinishDetail;releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
+export function createDubai(demand?:Promise<void>):EarthModule&{prepareMirror:(source:Object3D)=>Promise<Object3D>;finishTransit?:Transit;finishDetail?:FinishDetail;releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
   const neighbours=new Neighbours(),motors=new Motors();
@@ -198,6 +198,7 @@ export function createDubai(demand?:Promise<void>):EarthModule&{finishTransit?:T
       performance.mark("earth:life");
       planting=new Planting(ctx.renderer,propsMat(),buildings,ctx.quality==="low");object.add(planting.group);await ctx.breathe();await planting.plant(district.streets.blocks,ctx.breathe);
     },
+    prepareMirror(source){return water!.prepare(source);},
     releaseResidents(){streets?.releaseResidents();},
     shadowCasters:()=>casters,
     update(f:EarthFrame){if(!object.visible)return;metro?.update(f,workday?.minute??neighbours.minuteOfDay);parks?.update(f);quay?.update(f);workday?.update(f);venues?.update(f);express?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);probe?.update(f);water?.update(f);},

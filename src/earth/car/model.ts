@@ -116,7 +116,7 @@ export class CarModel {
   }
 
   /** Mesh it (in a worker), upload it, compile its shaders: all before anyone can see it. */
-  async init(ctx: Pick<EarthCtx, "breathe" | "quality">) {
+  async init(ctx: Pick<EarthCtx, "breathe" | "quality"> & {scene?: Scene}) {
     const mesh = await this.mesh;
     await ctx.breathe();
     const taps = ctx.quality === "low" ? 4 : 8;
@@ -181,7 +181,13 @@ export class CarModel {
     this.object.add(under);
     this.place();
     const all = this.parts.flatMap((c) => [...c.paint.near, ...c.paint.far]);
-    await compiled(this.renderer, ctx.breathe, [...all, soft, dark], (m) => [new Mesh(sent.helm, m)]);
+    // The showroom and a street have different program keys. Prepare the
+    // paint under the actual street lights, and the depth pass without them.
+    const sample=(m:ShaderMaterial)=>[new Mesh(sent.helm,m)];
+    await Promise.all([
+      compiled(this.renderer, ctx.breathe, [...all, soft], sample,ctx.scene),
+      compiled(this.renderer, ctx.breathe, [dark], sample),
+    ]);
     // Send the big buffers to the GPU now: the first draw would otherwise carry 12 MB in one frame.
     for (const g of Object.values(sent)) {
       const one = new Scene();

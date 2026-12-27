@@ -100,7 +100,10 @@ try{
       if(!seen && (${ny} || document.querySelector(".gulf-credit")?.hidden===false) && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
       if(seen&&!drawn && (${ny} || document.querySelector(".player-map")?.hidden===false) &&
           (${id!=="rooftop"} || document.querySelector("#hud").classList.contains("away")) &&
-          (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away")))drawn=performance.now()-start;
+          (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away"))){
+        drawn=performance.now()-start;
+        window.drawnFrame=frames.length;
+      }
       if(frames.length<12000)requestAnimationFrame(tick);
     });
     return Math.round(start);
@@ -123,7 +126,9 @@ try{
   await shot("street");
   const report=await p.ev(`(()=>{
     const entries=performance.getEntriesByType('resource').map(e=>[e.name.split('/').at(-1),Math.round(e.startTime-start),Math.round(e.responseEnd-start),e.encodedBodySize,e.decodedBodySize]);
-    const times=frames.map((t,i)=>t-(frames[i-1]||0)).filter((_,i)=>frames[i]>drawn+1100).sort((a,b)=>a-b);
+    // Include every frame interval after the first scene, even the
+    // ones immediately following the transition from the menu.
+    const times=frames.slice(window.drawnFrame).map((t,i)=>t-frames[window.drawnFrame+i-1]).sort((a,b)=>a-b);
     return {entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
       stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
   if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));

@@ -1,4 +1,4 @@
-import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide, Group,InstancedMesh, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material} from "three";
+import {AmbientLight,DirectionalLight,BufferAttribute,BufferGeometry,Color,DoubleSide, Group,InstancedMesh, LinearFilter, Matrix4, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector3,WebGLRenderTarget,type Material,type Object3D} from "three";
 import type {EarthCtx,EarthFrame} from "../types";
 import {EARTH_LIGHT_GLSL,earthUniforms} from "../light";
 import {EARTH} from "../layout";
@@ -118,18 +118,27 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
   const mirror=new Scene();mirror.add(districtReflections);
   const sun=new DirectionalLight(0xfff1ce,.95);sun.position.copy(earthUniforms.eSunDir.value as Vector3);mirror.add(sun,new AmbientLight(0xb7d0da,.50));mirror.environment=ctx.scene.environment;
   const cam=new PerspectiveCamera(),forward=new Vector3(),up=new Vector3(),prevPos=new Vector3(Infinity,0,0),prevDir=new Vector3(),clear=new Color();
-  let last=-Infinity,landmarksLoaded=false;
+  // The reflection has a separate sun and no vehicle lights. Compile
+  // that exact combination during the shadow bake, before the first wave.
+  function prepare(source:Object3D){
+    mirror.environment=ctx.scene.environment;
+    for(const child of source.children){
+      if(!["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort","Atlantis The Royal","Jumeirah Lakes Towers","Marina yacht berths","Marina skyline","Marina service tenders"].includes(child.name))continue;
+      const clone=child.clone(false);
+      if(clone instanceof InstancedMesh&&child instanceof InstancedMesh)clone.instanceMatrix=child.instanceMatrix;
+      clone.visible=true;
+      mirror.add(clone);
+    }
+    const previous=renderer.getRenderTarget();
+    try{
+      renderer.setRenderTarget(target);
+      return renderer.compileAsync(mirror,cam);
+    }finally{renderer.setRenderTarget(previous);}
+  }
+  let last=-Infinity;
   function update(f:EarthFrame){
     const p=f.camera.position;
     if(p.y<.15||p.y>1850||shoreDistance(p.x,p.z)>1150||Math.abs(p.z)>14500){enabled.value=0;return;}
-    if(!landmarksLoaded){
-      const source=ctx.scene.getObjectByName("Dubai landmarks");
-      if(source?.children.length){for(const child of source.children){if(["Burj Khalifa","Burj Al Arab","Dubai Frame","Crescent resort","Atlantis The Royal","Jumeirah Lakes Towers","Marina yacht berths","Marina skyline","Marina service tenders"].includes(child.name)){
-          const clone=child.clone(false);
-          if(clone instanceof InstancedMesh&&child instanceof InstancedMesh)clone.instanceMatrix=child.instanceMatrix;
-          clone.visible=true;mirror.add(clone);
-        }}landmarksLoaded=true;}
-    }
     const t=f.time,inside=p.z>6060&&p.z<8210&&p.x< -285&&p.x> -1760&&p.y<60;
     if(enabled.value&&prevPos.distanceToSquared(p)<16&&t>=last&&t-last<(inside?(low?.105:.055):(low?.24:.13)))return;
     f.camera.getWorldDirection(forward);
@@ -143,5 +152,5 @@ export function gulf(ctx:EarthCtx,districtReflections:Group){
     try{renderer.render(mirror,cam);enabled.value=1;}
     finally{renderer.setRenderTarget(rt);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;}
   }
-  return {sea,update,dispose(){target.dispose();}};
+  return {sea,prepare,update,dispose(){target.dispose();}};
 }

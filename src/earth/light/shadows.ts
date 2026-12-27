@@ -1,5 +1,5 @@
 import {
-  BatchedMesh, ClampToEdgeWrapping, DataTexture, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
+  BatchedMesh, ClampToEdgeWrapping, Color, DataTexture, DoubleSide, FloatType, HalfFloatType, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, RedFormat, RGFormat,
   Scene, ShaderMaterial, Sphere, Box3, Matrix4, Vector2, Vector3, Vector4, WebGLArrayRenderTarget, WebGLRenderTarget, type Material, type Object3D, type WebGLRenderer,
 } from "three";
 import { EARTH, FIELD, fromGrid, GRID } from "../layout";
@@ -208,8 +208,22 @@ export class StaticShadows {
     await compiled(renderer, ctx.breathe, [start, sweep, store]);
     const batch = new BatchedMesh(1, 3, 0, caster);
     batch.addInstance(batch.addGeometry(screenTriangle));
-    await compiled(renderer, ctx.breathe, [caster], (m) => [new Mesh(screenTriangle, m), new InstancedMesh(screenTriangle, m, 1), batch]);
-    batch.dispose();
+    // Three also keys the depth shader on normals and per-instance
+    // colours. Include the actual building formats before rendering a
+    // shadow strip, so first use doesn't block on a second GPU link.
+    const normal=screenTriangle.clone();
+    normal.computeVertexNormals();
+    const plain=new InstancedMesh(screenTriangle,caster,1);
+    const lit=new InstancedMesh(normal,caster,1);
+    const tinted=new InstancedMesh(normal,caster,1);
+    tinted.setColorAt(0,new Color());
+    try{
+      await compiled(renderer, ctx.breathe, [caster], m=>[
+        new Mesh(screenTriangle,m),new Mesh(normal,m),plain,lit,tinted,batch,
+      ]);
+    }finally{
+      plain.dispose();lit.dispose();tinted.dispose();normal.dispose();batch.dispose();
+    }
     await ctx.breathe();
     // Borrow the casters without taking them from their parents: a scene that only lists them.
     const scene = new Scene();

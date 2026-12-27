@@ -327,7 +327,7 @@ export class EarthWorld {
       });
       const programs=Promise.all([geometry,sky]).then(async()=>{
         performance.mark("earth:assembled");
-        const jobs=modules.map(part=>this.compileObject(part.object));
+        const jobs=[district.prepareMirror(landmarks.object),...modules.map(part=>this.compileObject(part.object))];
         performance.mark("earth:compile");
         await Promise.all(jobs);
       });

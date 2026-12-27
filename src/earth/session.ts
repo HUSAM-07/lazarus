@@ -1,4 +1,4 @@
-import { AmbientLight, DirectionalLight, Quaternion, Scene, ShaderMaterial, Vector3, type PerspectiveCamera, type Texture, type WebGLRenderer, type WebGLRenderTarget } from "three";
+import { AmbientLight, DirectionalLight, PointLight, Quaternion, Scene, ShaderMaterial, Vector3, type PerspectiveCamera, type Texture, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import { Pass } from "postprocessing";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { StreetAudio } from "../audio/street";
@@ -130,9 +130,15 @@ export class EarthSession {
   private spaceMoon = rtUniforms.rtMoon.value.clone();
   private spaceSun = rtUniforms.rtSunDir.value.clone();
 
+  // Three keys every program by the number of lights. The engine lamp
+  // arrives with the ship, after the district has already compiled. Reserve
+  // its slot with a dark lamp while the ship is in space or the cockpit pass.
+  private readonly engineSlot=new PointLight(0,0,160,2);
+
   constructor(private host: EarthHost) {
     const { renderer, camera, ship } = host;
     this.world = new EarthWorld(renderer, camera, host.quality, undefined, () => host.composer.inputBuffer);
+    this.world.scene.add(this.engineSlot);
     this.air = new AirFlight(this.world.ground, this.world.solids, ship.belly!.feet, {
       touchdown: (vs, kind) => {
         host.touchdown(vs, kind);
@@ -331,8 +337,13 @@ export class EarthSession {
     if (this.world.light.env) {
       const env = this.host.shipEnv();
       ship.setEnvMap(this.world.light.env, 1);
-      jobs.push(renderer.compileAsync(ship.root, camera, this.world.scene));
-      ship.setEnvMap(env.texture, env.intensity);
+      const reserved=this.engineSlot.visible;
+      this.engineSlot.visible=false;
+      try{ jobs.push(renderer.compileAsync(ship.root, camera, this.world.scene)); }
+      finally{
+        this.engineSlot.visible=reserved;
+        ship.setEnvMap(env.texture, env.intensity);
+      }
     }
     jobs.push(this.fx.warm(renderer, camera, this.world.scene) as Promise<never>);
     renderer.setRenderTarget(prev);
@@ -409,6 +420,7 @@ export class EarthSession {
     this.air.autopilot = "off";
     this.air.enter(p, quat, v);
 
+    this.engineSlot.visible=false;
     this.world.scene.add(ship.root);
     ship.root.position.copy(p);
     ship.root.quaternion.copy(quat);
@@ -552,6 +564,7 @@ export class EarthSession {
     this.world.square.setCoffeeReady(false);
     this.brewTime = 0;
     space.add(ship.root);
+    this.engineSlot.visible=true;
     const env = this.host.shipEnv();
     ship.setEnvMap(env.texture, env.intensity);
     this.world.light.shadowCaster = this.world.light.walker = null;
@@ -850,6 +863,7 @@ export class EarthSession {
     }
     const home = firstPerson ? this.deckScene : this.world.scene;
     if (ship.root.parent !== home) home.add(ship.root);
+    this.engineSlot.visible=firstPerson;
     // On the bonnet or in the driver's seat the car goes there too, for the same reason.
     const near = wheel && car.close, garage = near ? this.deckScene : world.scene;
     if (car.object.parent !== garage) garage.add(car.object);

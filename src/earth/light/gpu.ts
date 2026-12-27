@@ -48,23 +48,26 @@ let probe: WebGLRenderTarget | null = null;
  * freeze the game for 10–40 ms. Compiled as for an off-screen target (that is part of three's program key).
  * `on`: the kind of object it will be drawn on, when that isn't a plain mesh (instancing and batching are other programs).
  */
-export async function compiled(renderer: WebGLRenderer, breathe: () => Promise<void>, materials: Material[], on: (m: Material) => Object3D[] = (m) => [new Mesh(triangle, m)]) {
+export async function compiled<M extends Material>(renderer: WebGLRenderer, breathe: () => Promise<void>, materials: M[], on: (m: M) => Object3D[] = (m) => [new Mesh(triangle, m)], targetScene?:Scene) {
   const all = new Scene();
   for (const m of materials) all.add(...on(m));
   probe ??= new WebGLRenderTarget(1, 1, { depthBuffer: false });
   let done = false;
   const job = offscreen(renderer, () => {
     renderer.setRenderTarget(probe);
-    return renderer.compileAsync(all, camera as Camera);
+    return renderer.compileAsync(all, camera as Camera, targetScene);
   }).then(() => (done = true));
   while (!done) {
     await Promise.race([job, new Promise((r) => setTimeout(r, 4))]);
     await breathe();
   }
   // three reads a program's log and uniforms back on its first use, ~10 ms each on a cold start: one at a time, here.
+  const read=new Set<unknown>();
   for (const m of materials) {
     const programs = (renderer.properties.get(m) as { programs?: Map<string, { getUniforms(): unknown }> }).programs;
     for (const p of programs?.values() ?? []) {
+      if(read.has(p))continue;
+      read.add(p);
       p.getUniforms();
       await breathe();
     }
