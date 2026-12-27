@@ -490,6 +490,7 @@ small { font-family: var(--text); font-size: 11px; color: var(--muted); margin-l
 .menu-list:has([data-action="workday"]) { width: min(508px,88vw); max-width: 100%; }
 .map-license,.gulf-credit { color: #cad7dc; font: 11px/1.3 system-ui; }
 .map-license { align-self: flex-start; margin-bottom: .8em; }
+.map-license a { color: inherit; }
 .gulf-credit { position:absolute; bottom:6px; right:12px; text-shadow:0 1px 3px black; }
 .workday {
   position:absolute; top:20px; left:50%; transform:translateX(-50%);

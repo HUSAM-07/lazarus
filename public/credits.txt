@@ -1,0 +1,26 @@
+LAZARUS  /  CHARACTER CREDITS
+
+Facial geometry and skin
+
+“Infinite, 3D Head Scan” by Lee Perry-Smith, Infinite-Realities.
+Based on a work at www.triplegangers.com.
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+Source distributed with Three.js
+https://github.com/mrdoob/three.js/tree/r187/examples/models/gltf/LeePerrySmith
+Further permissions may be available at http://www.ir-ltd.net/
+
+For Lazarus we registered and reprojected the facial surface, sampled
+displacement and specular maps, and adapted that data to the different
+proportions and expressions of the game's fictional cast.
+
+Walking and running
+
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+Carnegie Mellon University, CMU Graphics Lab Motion Capture Database
+https://mocap.cs.cmu.edu/
+
+The game uses cyclic joint tracks retargeted from subject 02,
+walks 02_01 and 02_02 and run 02_03. The source files were obtained via
+https://github.com/cyun9601/CMU-MOCAP-Data/tree/2bedcd3b002488f7053d2b8c42690beddbf6620a/data/CMU/asfamc/subjects/02

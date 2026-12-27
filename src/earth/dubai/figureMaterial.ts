@@ -1,4 +1,5 @@
 import { ShaderMaterial, SRGBColorSpace, TextureLoader } from "three";
+import { scanSurface, SCAN_VERTEX, SCAN_FRAGMENT } from "../../person/scan";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
 import { AIR_FRAGMENT, AIR_VERTEX, PAINT_GLSL } from "../street/mesh";
@@ -10,6 +11,7 @@ varying vec3 vWp, vN, vP;
 flat varying vec3 vBase;
 flat varying vec3 vPart;
 varying vec2 vHairUV;
+varying vec3 vSurface;
 #ifdef DUBAI_VISITOR
 flat varying float vWear;
 #endif
@@ -20,6 +22,7 @@ ${CITY_VERTEX}
 ${AIR_VERTEX}
 ${PAINT_GLSL}
 ${DUBAI_VERTEX_GLSL}
+${SCAN_VERTEX}
 ${varyings}
 attribute vec4 aPos, aSet, aLeft, aRight, aArmL, aArmR, aSpine, aBalance, aFocus;
 
@@ -76,10 +79,43 @@ void main(){
     p.z+=aSpine.z*smoothstep(.1,.89,position.y);
   }else{
     if(head){
+      if(bone==10. && aPaint.g>0. && !loose)hide=true;
       if(bone==5. && position.y>1.52 && aUv.y>.94){
         vHairUV.y-=1.+shapeDubaiHair(p,id,true);
       }else if(bone==5.)vHairUV.y=-1.;
+      if(bone==5. && p.x>.027){
+        // Each registration has its own breadth, nasal projection and
+        // depth. Use neutral coordinates so expressions ride on top.
+        float width=id==4?.94:id==2?.966:id==7?.981:id==1?.96:id==3?1.08:1.04;
+        float height=id==0?1.04:id==3?1.025:id==5?.975:id==4?.99:1.;
+        vec2 anchor=vec2(-p.z*width,(p.y-1.638)*height)*1000.;
+        float bias=id==2?2.1:id==4?1.8:id==1?1.:id==7?-.9:id==5?-2.:id==6?-1.:-3.;
+        float weight=id==4||id==1?.82:id==7||id==2?.73:.60;
+        float depth=p.x*1000.;
+        float fit=scanFit(anchor,depth,bias,weight);
+        p.x+=.001*fit;
+        #ifndef LOW
+        // Interpolate smooth scan gradients rather than deriving a different
+        // flat normal on every triangle around the lips and the bridge.
+        if(abs(fit)>.002 && n.x>.25 && distance(aPos.xyz,cameraPosition)<11.){
+          vec2 dx=vec2(2.4*width,0.),dy=vec2(0.,2.4*height);
+          float u=2.4*n.z/n.x, v=-2.4*n.y/n.x;
+          float du=scanFit(anchor+dx,depth+u,bias,weight)-scanFit(anchor-dx,depth-u,bias,weight);
+          float dv=scanFit(anchor+dy,depth+v,bias,weight)-scanFit(anchor-dy,depth-v,bias,weight);
+          n=normalize(n+vec3(0.,-dv,du)*(.125*n.x));
+        }
+        #endif
+      }
       poseResidentHead(p,bone,id);
+      if(bone==6. && aPaint.g>0.){
+        float t=aPaint.g/255., seed=aPaint.b/255.;
+        float coil=id==6?.0038:id==2||id==3?.0026:.0007;
+        float bend=t*t*(.37+.88*seed);
+        p+=n*(t*coil*sin(8.7*t+seed*50.) + .0012*bend);
+        p.z+=bend*(.0033*sin(13.*seed+2.*aSet.x)*motion
+               +.0018*sin(1.9*eTime+seed*6.+aSet.z*37.));
+        vBase*=.74+.7*seed;
+      }
       // Re-use the bun rings for shoulder-length styles. Top anchored under
       // the crown, free ends swinging behind the head a fraction of a beat.
       if(bone==10. && loose){
@@ -98,6 +134,19 @@ void main(){
         p.y=1.733-fall*(lengthHair+.012*wave+.008*sin(a*3.+2.))+.014*tip;
         // Sweep hair clear of the ear, especially around the lobe.
         p.x-=.042*s*s*s*s*exp(-pow(abs((p.y-1.63)/.045),2.));
+        // Let the front locks drape forward below the ear. Vary their
+        // length and curl so daylight breaks through the ends.
+        float ends=1.-smoothstep(1.465,1.56,p.y);
+        p.x+=.045*s*s*ends;
+        p.z*=1.+ends*.074;
+        if(aPaint.g>0.){
+          float seed=aPaint.b/255., sway=sin(15.*fall+seed*27.);
+          float gap=.002+.009*seed*fall;
+          p.x+=gap*(c+.47*sway);
+          p.y-=ends*(.031*seed+.004*sway);
+          p.z-=s*gap*(1.+.38*sway);
+          vBase*=1.17+seed;
+        }
         p.z+=.014*fall*motion*sin(aSet.x-.93);
         p.x+=.008*fall*motion*sin(2.*aSet.x+.12);
         n=normalize(vec3(c*.80,f*f-.19-tip*.36,-s*(1.-.79*c)));
@@ -211,6 +260,7 @@ void main(){
   // facial offsets. The normal city path quantises lips and lashes at the Marina.
   vec3 delta=(aPos.xyz-cameraPosition)+(hide?vec3(0.):p);
   delta.y-=dot(delta.xz,delta.xz)*eCurve;
+  vSurface=delta;
   gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*delta,1.);
 }
 `;
@@ -220,6 +270,7 @@ uniform vec4 uDubaiHair[8];
 ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
 ${DUBAI_FRAGMENT_GLSL}
+${SCAN_FRAGMENT}
 ${varyings}
 uniform sampler2D uWardrobe;
 uniform float uWardrobeReady;
@@ -375,7 +426,17 @@ void main(){
       roughness=.59-.115*oil-.132*lip+.12*grain;
       sheen+=detail*(.24*oil+.31*lip+.055*ear);
       float pore=fnoise(q.yx*1.77,pixel*812.)-.5;
-      n=normalize(n+vec3(grain,pore,grain-pore)*.115*detail);
+      vec2 relief=skinRelief(vec2(-p.z,p.y-1.638)*1000.,p.x*1000.,pixel*690.);
+      roughness=clamp(roughness-.22*relief.y,.24,.78);
+      // Apply the gradient in the deformed surface frame, including the
+      // tilt of the head. Camera-relative coordinates retain pore detail.
+      float h=relief.x*.001;
+      vec3 dx=dFdx(vSurface.xyz),dy=dFdy(vSurface.xyz);
+      vec3 a1=cross(dy,n),a2=cross(n,dx);
+      float det=dot(a1,dx);
+      vec3 slope=sign(det)*(dFdx(h)*a1+dFdy(h)*a2)/max(abs(det),1e-10);
+      n=normalize(n-slope*inversesqrt(1.+dot(slope,slope)*3.)+vec3(grain,pore,grain-pore)*.095*detail);
+      a*=1.+.15*relief.x;
     }
   }else if(slot==4.){
     // Feather the first visible millimetres of the hair line into the skin.
@@ -391,6 +452,11 @@ void main(){
       if(vHairUV.y<4.+.111*taper)discard;
     }
     a=dubaiHair(p,a,id,detail,pixel,vHairUV);
+    if(bone==6.&&vHairUV.y>=2.){
+      float fibre=fract(vHairUV.x*123.);
+      a*=1.24+.52*fibre;
+      a+=.009*vec3(1.,.79,.66)*fibre;
+    }
     if(bone==10. && p.y<1.67){
       float under=1.-smoothstep(-.077,-.019,p.x);
       a*=mix(.39+.61*under,1.,smoothstep(1.58,1.67,p.y));
@@ -446,7 +512,7 @@ function loadWardrobe(){
 let wardrobe: ReturnType<typeof loadWardrobe> | undefined;
 export function figureMaterial(low:boolean, visitor=false){
   return new ShaderMaterial({
-    uniforms:{...earthUniforms,...dubaiPortraits(visitor),...(wardrobe??=loadWardrobe())},
+    uniforms:{...earthUniforms,...scanSurface(),...dubaiPortraits(visitor),...(wardrobe??=loadWardrobe())},
     defines:{DUBAI_RESIDENT:"",...(low?{LOW:""}:{}),...(visitor?{DUBAI_VISITOR:""}:{})},
     vertexShader,fragmentShader,
   });

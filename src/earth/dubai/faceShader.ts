@@ -29,7 +29,7 @@ float shapeDubaiHair(inout vec3 p, int id, bool rootsOnly) {
     body = .010 * front + .001; sweep = .010;
   } else if (id == 2) { // Ravi, low sides with tight waves across the top.
     fringe = -.003 * front + .014 * temples;
-    top = .010 + .012 * spread * front;
+    top = .003 + .009 * spread * front;
     body = .003 + .006 * ripple; nape = .012;
   } else if (id == 3) { // Noor, curls sweeping across her temples.
     fringe = -.010 * front * smoothstep(-.82, .7, z) - .003 * temples + .0045 * ripple;
@@ -39,11 +39,11 @@ float shapeDubaiHair(inout vec3 p, int id, bool rootsOnly) {
     fringe = .012 * front + .016 * temples;
     top = .001; body = -.001; nape = .018;
   } else if (id == 5) { // Leila, brushed from an off-center part into a low bun.
-    fringe = -.002 * front + .006 * front * smoothstep(-.47, .30, z) - .004 * temples + .002*ripple;
-    top = -.003; body = .002 + .003*spread*front; sweep = -.008; nape = -.014;
+    fringe = .004 * front + .007 * front * smoothstep(-.47, .30, z) - .007 * temples + .002*ripple;
+    top = -.002 + .007*front*spread; body = .003 + .006*spread*front; sweep = -.012; nape = -.014;
   } else if (id == 6) { // Asha, a compact coil pattern with a tapered nape.
     fringe = .004 * ripple - .004 * front - .003 * temples;
-    top = .008; body = .013 + .004 * ripple; nape = .006;
+    top = .005; body = .012 + .004 * ripple; nape = .006;
   } else { // Dani, an asymmetric short crop brushed forward.
     fringe = -.010 * front * smoothstep(-.68, .75, z) + .012 * temples;
     top = .012 + .015 * spread * front * smoothstep(-.55, .50, z);
@@ -76,7 +76,10 @@ float shapeDubaiHair(inout vec3 p, int id, bool rootsOnly) {
   // section approaches the pole, including a short crown on low detail.
   float pole = smoothstep(1.735,1.774,position.y);
   top *= 1.-.28*(1.-templeFade)*(1.-pole);
-  p.y -= .005*pole;
+  p.y -= .0065*pole;
+  // The ring under the crown carries the part. Let both sides of the
+  // part round over it, so the meridians do not form a point.
+  p.y += .0046*smoothstep(1.73,1.761,position.y)*(1.-smoothstep(1.761,1.775,position.y));
   // Keep the top layer of the crop above the skull as the bands converge.
   body += .0025 * (1. - front) * smoothstep(1.66,1.71,position.y);
   body *= .62+.38*templeFade;
@@ -98,6 +101,8 @@ void poseResidentHead(inout vec3 p, float bone, int id) {
   p.z *= mix(1.0, width + lowerFace*jawWidth, head);
   p.x += head*cheek*(id==0||id==3||id==6 ? .004 : id==5 ? .002 : -.001);
   if (bone==5.0) {
+    // Keep the crown inside the shortest haircut even for low detail.
+    p.y-=.008*smoothstep(1.724,1.769,p.y);
     vec2 bridge=vec2((p.y-1.605)/.034,p.z/.025);
     float nose=exp(-dot(bridge,bridge))*smoothstep(.075,.102,p.x);
     p.x+=nose*(id==2||id==4 ? .003 : id==0||id==5 ? -.003 : 0.);
@@ -120,6 +125,11 @@ void poseResidentHead(inout vec3 p, float bone, int id) {
     p.y += .0035 * smile * front * exp(-pow(abs((p.y - 1.581) / .025), 2.0) - pow(abs((abs(p.z) - .046) / .028), 2.0));
   } else if (bone == 6.0) {
     shapeDubaiHair(p, id, false);
+  } else if (bone == 10.0 && id == 0) {
+    // High swept knot seated on the back of the crown.
+    p.y+=.084;
+    p.x+=.049;
+    p.z*=1.12;
   } else if (bone == 10.0 && id == 5) {
     p.y -= .031;
     p.x += .007;
@@ -244,10 +254,14 @@ vec3 dubaiEye(vec3 albedo, int id, vec2 q, float u, float upper, float lower,
   float fill = 1.-smoothstep(.00009,.00056+px*.34,length((lens-vec2(.0022,-.00045))*vec2(.60,1.7)));
   float tears = (1.-smoothstep(0.,px+.00034,abs(lower-.00038)))*.095;
   float cover = weight*halfSpan;
-  reflection += cover*inside*(.68*key+.19*fill+tears+.046*smoothstep(.0,.004,local.y));
+  // Small reflected strip of sky over the cornea, occluded by the lids.
+  float sky=1.-smoothstep(.00012,.0006+px,abs(lens.y+.00063+80.*lens.x*lens.x));
+  reflection += cover*inside*(1.30*key+.26*fill+tears+.091*sky+.046*smoothstep(.0,.004,local.y));
   albedo=mix(albedo,globe,inside*cover*.71);
   float lashes=1.-smoothstep(.00021,.0008+px,abs(upper+.00018));
-  return albedo*(1.-.59*cover*lashes);
+  float fringe=1.-smoothstep(.00004,.00026+px,abs(upper+.00092));
+  float grain=.5+.5*sin((u+upper*.56)*6200.+sin(upper*4100.));
+  return albedo*(1.-cover*(.59*lashes+.37*fringe*grain));
 }
 
 vec3 dubaiFace(vec3 p, vec3 skin, int id, float detail, inout float reflection) {

@@ -1,4 +1,4 @@
-import type { Shape, V3 } from "../street/mesh";
+import { Shape, type V3 } from "../street/mesh";
 
 /** Skull sections from the underside of the jaw to the crown, facing +x. */
 const skull = [
@@ -177,7 +177,7 @@ export function residentHair(s: Shape, low: boolean): void {
   if(low)return;
   // Rooted, tapered locks. Stay on the scalp arc through the whole bend
   // instead of bridging the forehead with a straight line between two tips.
-  const count = 116;
+  const count = 104;
   for (let j=0; j<count; j++) {
     const a = j*2.39996323;
     // Keep the ribbons clear of the abrupt change of height over the ears.
@@ -207,11 +207,70 @@ export function residentHair(s: Shape, low: boolean): void {
   }
 }
 
+/** Fine strands share the actor's pose and hairstyle. This mesh is only
+ * instanced in conversation range and uses the existing hair material. */
+export function closeHair(){
+  const s=new Shape(), tau=2*Math.PI;
+  let seed=9001;
+  function random(){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  // Ribbon roots are inside the cap. Curl over it, lift out of the dense
+  // clumps and taper into flyaways. Vary the sweep with the local part.
+  for(let i=0;i<1080;i++){
+    const a=tau*random(), fringe=i<350, crown=i>=820;
+    const root=fringe?.004+random()*.035:crown?.59+random()*.15:.04+.48*random();
+    const length=Math.min(.997-root,(fringe?.21:.36)*(.61+.66*random()));
+    const strand=random(), lift=.0019+.004*random()**2 + (i%23===0?.003:0.);
+    const twist=(.16*Math.sin(a)+.11*(random()-.5))*Math.min(1,Math.abs(Math.cos(a))*3);
+    const width=.00019+.00032*random(), start=s.size;
+    for(let k=0;k<=5;k++){
+      const t=k/5,f=root+t*length;
+      const at=a+twist*t+.012*Math.sin(6*t+i)*t;
+      const ca=Math.cos(at),sa=Math.sin(at),[x,y,z]=scalp(at,f);
+      const up=Math.max(0,Math.min(.999,(y-1.645)*7.78)), r=Math.sqrt(1-up*up);
+      const rise=lift*Math.sin(t*2.36)-.0012*(1.-t);
+      s.as(6,[(4/255)**2,(.01+.99*t)**2,strand**2]);
+      for(const d of [-1,1]){
+        const w=d*width*(1.-.955*t**1.74);
+        s.v([x+ca*rise*r-sa*w,y+rise*up,z-sa*rise*r-ca*w],
+            [ca*r,up,-sa*r],at/tau,2+f);
+      }
+      if(k){
+        const j=start+k*2;
+        s.tri(j-2,j-1,j);
+        s.tri(j,j-1,j+1);
+      }
+    }
+  }
+  // Curved ribbons for the shoulder-length cut. Travel from the crown to
+  // staggered tips, using the same profile as the back of the hair below.
+  for(let i=0;i<144;i++){
+    const base=s.size, seed=random(), a=.5+random()*(Math.PI-.96)+(i%2)*Math.PI;
+    for(let k=0;k<=10;k++){
+      const t=k/10;
+      s.as(10,[(4/255)**2,(.01+.99*t)**2,seed**2]);
+      for(const side of [-1,1]){
+        const angle=a+.03*Math.sin(t*7+seed*14)+side*.011*(1-.92*t*t);
+        s.v([-.1,1.72-.24*t,0],[Math.cos(angle),0,-Math.sin(angle)],angle/tau,5-.997*t);
+      }
+      if(k){
+        const j=base+2*k;
+        s.tri(j-2,j,j-1);
+        s.tri(j-1,j,j+1);
+      }
+    }
+  }
+  return s.geometry();
+}
+
 export function residentBun(s: Shape, low: boolean): void {
   const sides = low ? 16 : 26;
   const rings = [
     [-.098,1.623,.001],[-.110,1.633,.022],[-.120,1.653,.036],[-.124,1.678,.043],
-    [-.120,1.700,.037],[-.111,1.718,.022],[-.103,1.728,.001],
+    [-.122,1.692,.041],[-.119,1.704,.036],[-.115,1.713,.029],
+    [-.111,1.719,.022],[-.107,1.723,.013],[-.103,1.724,.001],
   ];
   s.skin(rings.map(([x, y, r], k) =>
     Array.from({ length: sides }, (_, i): V3 => {

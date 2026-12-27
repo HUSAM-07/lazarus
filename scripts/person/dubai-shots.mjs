@@ -39,7 +39,7 @@ try{
       return [crowd.mesh.geometry.instanceCount,crowd.mesh.geometry.index.count/3];
     };
   })()`);
-  await p.until("clothes.uWardrobeReady.value && clothes.uDubaiPortraitReady.value",10);
+  await p.until("clothes.uWardrobeReady.value && clothes.uDubaiPortraitReady.value && clothes.uScanReady.value",10);
   const shot=async(name,ids,yaw=0,action=0,phase=0,distance=4.2,height=.92,spacing=.76)=>{
     const args=[ids,yaw,action,phase,[0,1.19,distance,28,height],spacing];
     const [count,triangles]=await p.ev("window.arrange(..."+JSON.stringify(args)+")");

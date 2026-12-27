@@ -1,9 +1,9 @@
 import { Euler, Matrix4, Quaternion, Vector3, Vector4, type Group, type Object3D } from "three";
+import { capture, TRACKS } from "./capture";
 import { ARM, DIMS, FINGERS } from "./rig";
 
 /**
- * How he moves. No recorded motion: feet follow the paths of measured gait and
- * everything above them follows from that.
+ * Walking and running combine retargeted optical capture with planted-foot IK.
  *
  *  - Walking: stance 62 % of the cycle, heel strike at 20° toe-up, flat by 10 %, heel off at 35 %, toe-off at −58°;
  *    hips rise and fall 4.5 cm, highest over the standing leg, sway 5 cm, turn ±5° and drop 4° on the swinging side;
@@ -96,6 +96,7 @@ export class Mover {
   /** 0..1, read by the cloth: how far each joint is into its bend [elbow, knee, hip, shoulder] left, right. */
   readonly flexL = new Vector4();
   readonly flexR = new Vector4();
+  private readonly take = new Float32Array(TRACKS);
   /** Deflection of the unpinned hair tips, in metres before skinning. */
   readonly hairFlex = new Vector3();
   /** Brows, mouth corners and breathing effort drive the skin and brow cards together. */
@@ -267,6 +268,8 @@ export class Mover {
     const b = this.bones, G = this.gaitK, run = this.runK, L = strideAt(v), duty = mix(mix(0.64, 0.6, smooth(0.8, 1.8, v)), 0.275, run), cyc = this.phase / (2 * PI);
     this.air = 0;
     const vig = clamp(v / 1.5, 0.35, 1.25);
+    const take = this.take;
+    capture(take,cyc+.5,smooth(.9,1.85,v),run);
     // Standing: weight on one leg, then the other, every few seconds.
     const shift = clamp(wander(t * 0.62, 1.7) * 2.2, -1, 1);
     this.weight += (shift - this.weight) * (1 - exp(-dt * 1.2));
@@ -275,14 +278,14 @@ export class Mover {
     // Hips: up over the standing leg and down between steps (a run is the other way about), over the loaded side, turning with the leading leg.
     const wave = mix(-0.021 * vig * vig, 0, run) * cos((cyc - 0.05) * 4 * PI) + run * 0.034 * -cos((cyc - duty * 0.5) * 4 * PI);
     const sway = mix(0.024, 0.008, run) * sin((cyc - 0.055) * 2 * PI); // + = right, over the right foot in its stance
-    const px = sway * G + W * 0.028, lead = cos(cyc * 2 * PI);
+    const px = (.77*sway-.78*take[1]) * G + W * 0.028, lead = cos(cyc * 2 * PI);
     this.lean += (mix(-0.045 * vig, -0.17, run) * G - this.lean) * (1 - exp(-dt * 6));
-    const leanNow = this.lean;
+    const leanNow = this.lean - .65*G*take[4];
     const list = mix(0.065, 0.07, run) * sin((cyc - 0.02) * 2 * PI) * G + W * 0.055; // the free side drops
-    const twist = mix(0.085, 0.12, run) * lead * vig * G; // right hip forward at the right heel's strike
+    const twist = (.042*lead - .55*take[2]) * vig * G; // right hip forward at the right heel's strike
     const breathe = sin(t * 1.55) * (1 - 0.4 * G);
 
-    let py = HIP_Y - mix(0.012, 0.03, G * vig) - run * 0.012 * G + wave * G - this.crouch - abs(W) * 0.006;
+    let py = HIP_Y - mix(0.012, 0.03, G * vig) - run * 0.012 * G + (.42*wave+.77*take[0]) * G - this.crouch - abs(W) * 0.006;
     // ---- feet
     for (const f of this.feet) {
       const q = cyc + (f.s > 0 ? 0 : 0.5), u = q - Math.floor(q), D = L * duty, front = D * mix(0.455, 0.29, run), s = f.s;
@@ -322,6 +325,13 @@ export class Mover {
           f.offYaw *= exp(-7.5 * dt);
           pitch = mix(-0.95 * min(1, vig) - 0.35 * run * sin(k * PI) * 1.0, mix(0.36 * vig, 0.1, run), smooth(0.02, 0.86, k) ** mix(1, 1.7, run));
           lift = mix(0.05 * vig * hump(k, 0.32, 0.86) * smooth(0, 0.15, k) + 0.018 * sin(k * PI), (0.2 * smooth(2, 4.6, v) + 0.08) * hump(k, 0.34, 0.8) + 0.05 * sin(k * PI), run);
+        }
+        // Ease into the captured ankle arc in swing. The contact solver owns
+        // the sole angle at heel strike, through stance and at toe-off.
+        if (!f.planted) {
+          const track = s < 0 ? 8 : 12, swing = sin(PI * (u - duty) / (1 - duty)) ** 2;
+          pitch = mix(pitch, take[track], .42 * swing);
+          lift += .48 * take[track+1] * swing;
         }
         // Toes stay down and bend while the heel is up.
         toe = max(0, -pitch) * smooth(duty * 1.12, duty * 0.98, u);
@@ -380,15 +390,17 @@ export class Mover {
     // ---- trunk: against the hips, over the feet
     const roll = this.bank;
     b.spine.rotation.set(leanNow * 0.45 - this.crouch * 0.9 + 0.01 * breathe, -twist * 0.9, -list * 0.75 + roll * 0.4);
-    b.chest.rotation.set(leanNow * 0.2 - this.crouch * 0.4 + 0.02 - 0.012 * breathe, -twist * mix(1.0, 1.15, run) + wander(t, 4) * 0.02 * (1 - G), -list * 0.45 + roll * 0.3 - W * 0.012);
+    b.chest.rotation.set(leanNow * 0.2 - this.crouch * 0.4 + 0.02 - 0.012 * breathe, -twist * mix(.75, .92, run) - take[3]*G*.61 + wander(t, 4) * 0.02 * (1 - G), -list * 0.45 + roll * 0.3 - W * 0.012);
     for (const f of this.feet) this.leg(f);
     // ---- arms: against the legs, elbows following
     for (const s of [-1, 1] as const) {
-      const c = s < 0 ? "L" : "R", swing = -s * cos((cyc - 0.03) * 2 * PI) * G, A = mix(0.33 * vig, 0.62, run), idle = wander(t * 0.8, 3 + s) * 0.03 * (1 - G);
-      const sh = mix(0.03, -0.12, run * G) + A * (swing > 0 ? swing * 0.95 : swing * 1.05) + idle + this.crouch * 1.2;
-      b[`shoulder${c}`].rotation.set(sh, s * mix(0.05, 0.28 * smooth(-0.6, 1, swing), run * G), s * (0.105 + 0.03 * W * s + this.crouch * 0.8 + 0.05 * run * G), "YXZ");
-      const el = mix(0.24 + 0.05 * wander(t * 0.7, 8 + s), 0.24 + 0.26 * vig * smooth(-0.7, 1, swing), G);
-      b[`elbow${c}`].rotation.set(mix(el, 1.5 + 0.35 * swing, run * G) + this.crouch * 0.8, 0, 0);
+      const c = s < 0 ? "L" : "R", arm = s < 0 ? 6 : 10;
+      const swing = clamp(take[arm] * mix(3.25, 1.91, run), -1, 1)*G;
+      const idle = wander(t * .8, 3+s)*.03*(1-G);
+      const sh = .03 + G * (take[arm] * (.57+.55*vig) - .107 - .234*run) + idle + this.crouch*1.2;
+      b[`shoulder${c}`].rotation.set(sh, s * mix(.05,.28*smooth(-.6,1,swing),run*G), s * (.105+.03*W*s+this.crouch*.8+.05*run*G), "YXZ");
+      const el = mix(.24+.05*wander(t*.7,8+s), .114+.54*take[arm+1]+.372*run, G);
+      b[`elbow${c}`].rotation.set(el+this.crouch*.8,0,0);
       const roll = mix(.37 + .13 * swing, .20 + .14 * swing, run * G);
       b[`wrist${c}`].rotation.set(.046 - .10 * swing, s * roll, s * (-.052 + .045 * swing));
       b[`clav${c}`].rotation.set(0, s * 0.05 * swing * mix(1, 2, run), s * (0.012 * breathe - 0.01 + W * s * 0.02));
@@ -601,7 +613,7 @@ export class Mover {
     Q1.setFromEuler(b.pelvis.rotation).multiply(Q2.setFromEuler(b.spine.rotation)).multiply(Q3.setFromEuler(b.chest.rotation));
     const step = (this.mode === "walk" || this.mode === "run") ? this.gaitK : 0;
     // Keep the gaze ahead, with a few degrees of follow-through at each contact.
-    const nod = step * (.018 + .016 * this.runK) * sin(this.phase * 2 - .54);
+    const nod = step * (.33*this.take[5] + .009*sin(this.phase*2-.54));
     const headSway = step * .016 * sin(this.phase - .45);
     Q4.setFromEuler(E1.set(this.headPitch + nod, this.headYaw, this.bank * -0.2 + this.weight * 0.02 * (1 - this.gaitK) + headSway, "YXZ"));
     Q5.copy(Q1).invert().multiply(Q4); // head relative to the chest

@@ -4,7 +4,6 @@ import {
   Data3DTexture,
   DataTexture,
   DoubleSide,
-  HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   Matrix3,
@@ -17,13 +16,13 @@ import {
   SRGBColorSpace,
   Vector2,
   Vector3,
-  DataUtils,
   type Material,
   type WebGLProgramParametersWithUniforms,
 } from "three";
 import { withHangarLight } from "../earth/airport/indoor";
 import { withEarthLight } from "../earth/light";
 import { BONE_INDEX, HEAD_AT } from "./rig";
+import { SCAN_FRAGMENT, SCAN_VERTEX, scanSurface } from "./scan";
 import { faceAtlas, FACE_GLSL } from "./faceAtlas";
 import { SHADOW_GLSL } from "./shadow";
 
@@ -68,33 +67,6 @@ function makeNoise() {
   t.magFilter = LinearFilter;
   t.minFilter = LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.needsUpdate = true;
-  return t;
-}
-/**
- * Light round a bend of skin (Penner's pre-integrated scattering): x = N·L, y = curvature (0..1/6 per mm).
- * d'Eon's six gaussians, integrated round a ring; what bleeds past the terminator is red.
- */
-function makeScatter() {
-  const W = 64, H = 16, d = new Uint16Array(W * H * 4), G: [number, number[]][] = [[0.0064, [0.233, 0.455, 0.649]], [0.0484, [0.1, 0.336, 0.344]], [0.187, [0.118, 0.198, 0]], [0.567, [0.113, 0.007, 0.007]], [1.99, [0.358, 0.004, 0]], [7.41, [0.078, 0, 0]]];
-  for (let j = 0; j < H; j++) {
-    const r = 1 / Math.max(0.004, (j / (H - 1)) / 6);
-    for (let i = 0; i < W; i++) {
-      const th = Math.acos((i / (W - 1)) * 2 - 1), s = [0, 0, 0], w = [0, 0, 0];
-      for (let k = -48; k <= 48; k++) {
-        const x = (k / 48) * Math.PI * Math.min(1, 9 / r), dist = 2 * r * Math.sin(x / 2), l = Math.max(0, Math.cos(th + x));
-        for (let c = 0; c < 3; c++) {
-          let q = 0;
-          for (const [v, a] of G) q += (a[c] * Math.exp((-dist * dist) / (2 * v))) / (2 * Math.PI * v);
-          s[c] += q * l; w[c] += q;
-        }
-      }
-      for (let c = 0; c < 3; c++) d[(j * W + i) * 4 + c] = DataUtils.toHalfFloat(s[c] / w[c]);
-      d[(j * W + i) * 4 + 3] = DataUtils.toHalfFloat(1);
-    }
-  }
-  const t = new DataTexture(d, W, H, RGBAFormat, HalfFloatType);
-  t.magFilter = t.minFilter = LinearFilter;
   t.needsUpdate = true;
   return t;
 }
@@ -163,8 +135,8 @@ function makePatches(name: string) {
   return t;
 }
 
-let shared: { noise: Data3DTexture; scatter: DataTexture; locks: DataTexture } | null = null;
-export const sharedTextures = () => (shared ??= { noise: makeNoise(), scatter: makeScatter(), locks: makeLocks() });
+let shared: { noise: Data3DTexture; locks: DataTexture } | null = null;
+export const sharedTextures = () => (shared ??= { noise: makeNoise(), locks: makeLocks() });
 
 // ------------------------------------------------------------------ common patches
 const must = (s: string, a: string, b: string) => {
@@ -238,18 +210,30 @@ vec3 expressionOffset(vec3 p) {
   return vec3(sign(p.x)*.002*smile, .003*lift + .004*smile - .0015*breath, .001*smile + .0012*breath);
 }
 `;
+const SKIN_MOTION = /* glsl */ `
+${FACE_MOTION}
+${SCAN_VERTEX}
+varying float vScanOffset;
+float pilotDepth(vec3 p){
+  // The rig's nose is 4 mm behind the Dubai neutral plane.
+  return -.001*scanFit(vec2(-p.x*1000.,(p.y-${HEAD_AT.y})*1040.),
+    (${HEAD_AT.z}-p.z)*1000.,-4.9,.68);
+}
+`;
+const SKIN_BEGIN = "transformed += expressionOffset(position); vScanOffset=pilotDepth(position); transformed.z+=vScanOffset;";
 export interface Look { skin: Color; blood: number; hair: Color; stubble: number; freckles: number; iris: Color }
 export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
-  const t = sharedTextures(), uniforms: Uniforms = { ...u, ...faceAtlas(), pNoise: { value: t.noise }, pScatter: { value: t.scatter }, uSkin: { value: look.skin }, uHair: { value: look.hair }, uTone: { value: new Vector3(look.blood, look.stubble, look.freckles) } };
+  const t = sharedTextures(), uniforms: Uniforms = { ...u, ...faceAtlas(), ...scanSurface(), pNoise: { value: t.noise }, uSkin: { value: look.skin }, uHair: { value: look.hair }, uTone: { value: new Vector3(look.blood, look.stubble, look.freckles) } };
   const m = new MeshStandardMaterial({ roughness: 0.5 });
   return join(m, `skin${earth ? "e" : ""}`, earth, {
     uniforms,
-    vPars: FACE_MOTION + "attribute vec4 aA;\nattribute vec4 aB;\nattribute float aO;\nvarying vec4 vA;\nvarying vec4 vB;\nvarying float vO;\nvarying vec3 vRest;",
-    vBegin: "vA = aA; vB = aB; vO = aO; vRest = position; transformed += expressionOffset(position);",
+    vPars: SKIN_MOTION + "attribute vec4 aA;\nattribute vec4 aB;\nattribute float aO;\nvarying vec4 vA;\nvarying vec4 vB;\nvarying float vO;\nvarying vec3 vRest;",
+    vBegin: "vA = aA; vB = aB; vO = aO; vRest = position; " + SKIN_BEGIN,
     fPars: /* glsl */ `
       uniform highp sampler3D pNoise;
       ${FACE_GLSL}
-      uniform sampler2D pScatter;
+      ${SCAN_FRAGMENT}
+      varying float vScanOffset;
       uniform vec3 uSkin; uniform vec3 uHair; uniform vec3 uTone;
       varying vec4 vA; varying vec4 vB; varying float vO; varying vec3 vRest;
       const float HEAD_MM = ${(HEAD_AT.y * 1000).toFixed(1)}, HEAD_Z = ${(HEAD_AT.z * 1000).toFixed(1)};
@@ -270,6 +254,7 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       float palm = (1.0 - isHead) * kA.z * (1.0 - nail);
       vec3 c = uSkin;
       // On the head, from the pupils' level: height, and distance from the middle (mm).
+      vec2 relief=skinRelief(vec2(-mm.x,(mm.y-HEAD_MM)*1.04), HEAD_Z-mm.z, pPx);
       float hy = mm.y - HEAD_MM, hx = abs(mm.x), nose = isHead * smoothstep(17.0, 7.0, hx) * smoothstep(-54.0, -44.0, hy) * smoothstep(8.0, -8.0, hy) * step(mm.z, HEAD_Z);
       float brow = isHead * smoothstep(24.0, 40.0, hy) * (1.0 - scalp);
       // Blotches, big and small; blood where skin is thin over it; a yellower forehead; duller, bluer lids.
@@ -364,8 +349,9 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       roughnessFactor = mix(roughnessFactor, 0.34, lid * 0.35 + pink * 0.8);
       roughnessFactor = mix(roughnessFactor, .37 + .14 * (n2.r - .5), nail);
       roughnessFactor += .045 * palm + .025 * handCrease;
-      roughnessFactor = mix(roughnessFactor, 0.8, max(scalp, beard * 0.25));`,
+      roughnessFactor = clamp(mix(roughnessFactor, 0.8, max(scalp, beard * 0.25))-.19*relief.y,.23,.92);`,
     fNormal: /* glsl */ `
+      normal = pBump(normal,-vViewPosition,-.29*vScanOffset);
       pSoft = normal;
       {
         // Each scale of relief lasts until it is finer than two pixels: pores (0.7 mm), the net of furrows (1.4 mm), lumps under the skin (6 mm).
@@ -378,7 +364,7 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
         // Skin round the eyes is creased along the lids.
         h += f2 * lid * 0.12 * (texture(pNoise, vec3(mm.x / 60.0, mm.y / 11.0, mm.z / 60.0)).g - 0.5);
         h -= f2 * lip * 0.13 * smoothstep(0.55, 0.2, crease);
-        h += beard * 0.03 * stroke;
+        h += beard * 0.03 * stroke + relief.x;
         normal = pBump(normal, -vViewPosition, h * 0.001);
       }`,
     light: relit(
@@ -391,7 +377,9 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
        float pW = pLit(vRootP, normalize(vRootN), 0.0045);
        reflectedLight.directSpecular += irradiance * mix(specularBRDF, spec2, 0.16) * min(pS, pW) * mix(0.55, 1.0, pOcc);`,
       `// Scattered: the cosine is blurred round the form, red the furthest; so are the edges of shadows.
-       vec3 pD = texture2D(pScatter, vec2(dot(pSoft, directLight.direction) * 0.5 * 0.984 + 0.5, clamp(pCurve * 0.9375 + 0.03125, 0.03, 0.97))).rgb;
+       vec2 lut = vec2(.5+31.5*(1.+dot(pSoft,directLight.direction)),.5+15.*saturate(pCurve));
+       vec3 transmission = textureLod(uScan,lut/vec2(384.,528.),0.).rgb;
+       vec3 pD = mix(vec3(saturate(dot(pSoft,directLight.direction))),transmission*transmission,uScanReady);
        vec3 pE = mix(vec3(pS), vec3(mix(pW, sqrt(pW), 0.12), mix(pW, pS, 0.25), mix(pW, pS, 0.5)), 0.7);
        vec3 pIr = directLight.color * pD * pE;
        // Through ears, nostrils and fingertips.
@@ -498,7 +486,11 @@ const HAIR_V = {
     float hairline = (1.-smoothstep(-.068,-.024,position.z))*smoothstep(1.719,1.76,position.y);
     transformed.y += hairline*(1.-step(.12,aH.w))*(aH.z-.44)*.0058*(1.-aH.x);
     float tip = aH.x * aH.x * (1.0 - step(.12, aH.w)) * smoothstep(1.71, 1.79, position.y);
-    transformed += uHairFlex * tip * (.69 + .48 * aH.z);`,
+    // Subtle variation through each bundle, not a uniform helmet edge.
+    float filament = aH.x*aH.x*(1.-step(.12,aH.w));
+    float seed = aH.z*441.;
+    transformed += normal * filament*(.00062*sin(seed+4.*aH.x)+.0018*step(.91,fract(seed)));
+    transformed += uHairFlex * tip * (.46 + 1.08 * aH.z);`,
 };
 export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
   const uniforms: Uniforms = { ...u, pLocks: { value: sharedTextures().locks }, uHair: { value: look.hair } };
@@ -526,6 +518,9 @@ export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
       float rnd = fract(vH.z * 17.0);
       float along = clamp(vH.x, 0.0, 1.0);
       vec3 c = uHair * (0.58 + 0.84 * tone) * (0.86 + 0.28 * rnd) * mix(0.77, 1.36, along);
+      // Warm reflected light in the fade and a cooler tint in dark roots.
+      c+=vec3(.008,.005,.003)*pLock*(.24+along*.76)*(.36+tone);
+      c*=mix(vec3(.90,.94,1.03),vec3(1.12,1.,.94),along);
       // A few sun-bleached strands.
       c = mix(c, c * vec3(1.7, 1.5, 1.3), step(0.9, rnd) * pLock);
       if (vH.w > 0.75) c *= 0.29;
@@ -621,14 +616,14 @@ export function eyeMaterial(earth: boolean, u: Uniforms, look: Look, lids: [numb
       // a black pupil. Use view space for the reflection, head space for lids.
       vec3 skyUp = (viewMatrix * vec4(0.,1.,0.,0.)).xyz;
       vec3 windowN = normalize(skyUp*.235 + vec3(-.18,0.,.96));
-      float glint = 1.-smoothstep(.049,.135,length(normal-windowN));
+      float glint = 1.-smoothstep(.04,.11,length(normal-windowN));
       float streak = 1.-smoothstep(.0,.18,length((normal-windowN-vec3(.23,-.052,0.))*vec3(.67,3.,1.)));
       float film = (1.-smoothstep(.07,.42,abs(lo-.29)))*smoothstep(-.3,2.5,up);
       float lidShade = smoothstep(.0,3.8,up)*smoothstep(-.8,1.6,lo);
       float clear = smoothstep(.12,.74,pOcc);
       vec3 daylight = ${earth ? "eAmbient(normalize(vec3(0.,.86,.22))) * .31831" : "vec3(.38,.34,.31)"};
       vec3 fill = daylight * c * (.11+.59*lidShade) * vec3(1.,.965,.95);
-      fill *= mix(.32,1.,smoothstep(-.6,2.3,up)) * (1.-.43*cor);
+      fill *= mix(.24,1.,smoothstep(-.6,3.2,up)) * (1.-.57*cor);
       vec3 lens = daylight * (glint * 2.8 + streak*.37 + film*.29 +
                   .084*smoothstep(-.28,.78,dot(normal,skyUp)));
       outgoingLight = max(outgoingLight * mix(.14,.74,pOcc),fill) + lens * (.23+.77*clear);`,
@@ -647,9 +642,9 @@ export function depthMaterial(kind: "skin" | "suit" | "hair", u: Uniforms) {
   const m = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
   if (kind === "skin") {
     m.onBeforeCompile = sh => {
-      sh.uniforms.uExpression = u.uExpression;
-      sh.vertexShader = must(must(sh.vertexShader, "#include <common>", "#include <common>\n" + FACE_MOTION),
-        "#include <begin_vertex>", "#include <begin_vertex>\ntransformed += expressionOffset(position);");
+      Object.assign(sh.uniforms,scanSurface(),{ uExpression:u.uExpression });
+      sh.vertexShader = must(must(sh.vertexShader, "#include <common>", "#include <common>\n" + SKIN_MOTION),
+        "#include <begin_vertex>", "#include <begin_vertex>\n" + SKIN_BEGIN);
     };
     m.customProgramCacheKey = () => "person-depth-skin";
     return m;

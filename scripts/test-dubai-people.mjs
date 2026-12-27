@@ -13,6 +13,40 @@ try{
   const {residentScale,visitorScale,dubaiSpeech,residentExpressions}=await server.ssrLoadModule("/src/earth/dubai/face.ts");
   const {bodyMotion}=await server.ssrLoadModule("/src/earth/dubai/motion.ts");
   const {STRIDE}=await server.ssrLoadModule("/src/earth/street/body.ts");
+  const {capture,TRACKS}=await server.ssrLoadModule("/src/person/capture.ts");
+  const {closeHair}=await server.ssrLoadModule("/src/earth/dubai/faceMesh.ts");
+
+  await test("capture tracks loop in both directions and blend between walking and running",()=>{
+    const sample=(phase,brisk=0,run=0)=>{
+      const out=new Float32Array(TRACKS);
+      capture(out,phase,brisk,run);
+      assert.ok(out.every(Number.isFinite));
+      return out;
+    };
+    const heel=sample(0);
+    assert.ok(Math.abs(heel[6]+.2015)<1e-5 && Math.abs(heel[10]-.3066)<1e-5);
+    for(const [brisk,run] of [[0,0],[1,0],[0,1],[.34,.57]]){
+      assert.deepEqual(sample(-.125,brisk,run),sample(.875,brisk,run));
+      const frames=Array.from({length:128},(_,i)=>sample(i/128,brisk,run));
+      for(const ch of [6,9,10,13]){
+        const values=frames.map(v=>v[ch]);
+        assert.ok(Math.max(...values)-Math.min(...values)>.04);
+        assert.ok(Math.abs(values[0]-values.at(-1))<.08);
+      }
+    }
+    const a=sample(.44), b=sample(.44,1), r=sample(.44,0,1);
+    assert.ok(sample(.44,.5,.5).every((v,i)=>Math.abs(v-(a[i]+b[i]+2*r[i])/4)<1e-6));
+  });
+
+  await test("close hair is deterministic and stays within the near mesh budget",()=>{
+    const g=closeHair(), again=closeHair();
+    const p=g.getAttribute("position");
+    assert.ok(p.array.every(Number.isFinite));
+    assert.deepEqual(p.array,again.getAttribute("position").array);
+    assert.ok(g.index.count>0 && g.index.count/3<=14000);
+    assert.ok(g.index.array.every(i=>i<p.count));
+    g.dispose();again.dispose();
+  });
 
   await test("the close figure includes an enclosed, indexed mouth and the distant figure omits it",()=>{
     for(const low of [true,false]){

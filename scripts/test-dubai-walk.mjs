@@ -41,12 +41,17 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
          const elapsed=t-frames[0];
          if(elapsed<1400)requestAnimationFrame(sample);
          else resolve({id,peak,min,other,fixation:x1-x0,atlas:m.material.uniforms.uDubaiPortraitReady.value,
+           scan:m.material.uniforms.uScanReady.value,
+           strands:e.world.scene.getObjectByName("Dubai hair strands")?.geometry.instanceCount??0,
            fps:Math.round(1000*(frames.length-1)/elapsed),cache:e.streetAudio.locals.size});
        });
      })`);
     console.log(name,result);
     assert.equal(result.id,id);
     assert.equal(result.atlas,1);
+    assert.equal(result.scan,1);
+    if(process.env.LOW)assert.equal(result.strands,0);
+    else assert.ok(result.strands>=1 && result.strands<=3);
     assert.ok(result.fixation>0 && result.fixation<=.65,"speaker has a bounded, changing gaze");
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.uniforms.uWardrobeReady.value'),1);
     assert.ok(result.cache<=2 && result.peak-result.min>.16 && result.other<.09);

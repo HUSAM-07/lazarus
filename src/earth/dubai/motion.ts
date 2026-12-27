@@ -1,3 +1,4 @@
+import { capture, TRACKS } from "../../person/capture";
 import { residentScale } from "./face";
 type Gait = { id: number; walk: number; phase: number; stride: number };
 
@@ -10,7 +11,7 @@ const saturate = (x:number) => Math.min(1,Math.max(0,x));
 const smooth = (x:number) => { const t=saturate(x); return t*t*(3-2*t); };
 export const motionLayout = { aLeft:4, aRight:4, aArmL:4, aArmR:4, aSpine:4, aBalance:4, aFocus:4 };
 
-function footTarget(d:Float32Array,k:number,cycle:number,side:number,walk:number,run:number,stride:number){
+function footTarget(d:Float32Array,k:number,cycle:number,side:number,walk:number,run:number,stride:number,take:Float32Array,offset:number){
   const support=.5-.11*run;
   const swing=saturate((cycle-support)/(1-support));
   const step=Math.sin(Math.PI*swing);
@@ -18,11 +19,14 @@ function footTarget(d:Float32Array,k:number,cycle:number,side:number,walk:number
   // Blend into a swing arc with continuous position and velocity at toe-off.
   const forward=(support*.5-cycle+smooth(swing))*stride;
   const x=side*.045*(1-walk)+walk*forward;
-  const angle=walk*(.12*Math.cos(TAU*cycle)*Math.max(0,1-cycle*6)
+  const roll=walk*(.12*Math.cos(TAU*cycle)*Math.max(0,1-cycle*6)
     -.36*smooth((cycle-support+.12)/.12)*(1-smooth(swing*1.42))
     +.12*smooth((swing-.6)/.4)-run*.37*step);
+  // Keep the heel-to-toe roll through stance. Fit the performed ankle
+  // arc to this walker's stride, with zero extra lift at both contacts.
+  const angle=roll+(walk*take[offset]-roll)*(.46*step*step);
   const clearance=Math.max(0,Math.sin(angle)*(angle<0?-.184:.082))-.076*(1-Math.cos(angle));
-  const height=clearance+walk*step*step*(.076+.106*run);
+  const height=clearance+walk*step*step*(.037+.043*run+.49*take[offset+1]);
   d[k]=angle;
   d[k+1]=height;
   d[k+3]=x;
@@ -41,18 +45,20 @@ function solveFoot(d:Float32Array,k:number,drop:number){
 export function bodyMotion(scales: readonly number[] = residentScale, count = scales.length) {
   // Persist the arms between work, idle and conversation, including interrupted lines.
   const arms=new Float32Array(count*8);
-  // Last look direction and angular velocity per walker, shared between LODs.
+  const take=new Float32Array(TRACKS);
+  // Smoothed head direction and fixation per walker, shared between LODs.
   const gaze=new Float32Array(count*4);
   return (d:Float32Array,o:number,a:Gait,pose:number,time:number,dt:number,slot=a.id)=>{
     const id=a.id,seed=slot*1.73, t=time+seed, scale=scales[id];
     const walk=saturate(a.walk),run=saturate(a.walk-1),ph=(a.phase%TAU+TAU)%TAU;
     const cycle=ph/TAU, stride=a.stride/scale;
     const wave=Math.sin(ph), breath=Math.sin(time*(1.4+id*.052)+seed);
-    const leftDrop=footTarget(d,o,cycle,-1,walk,run,stride);
-    const rightDrop=footTarget(d,o+4,(cycle+.5)%1,1,walk,run,stride);
+    capture(take,cycle,.5+.46*Math.sin(id*3.76+seed*.51),run);
+    const leftDrop=footTarget(d,o,cycle,-1,walk,run,stride,take,8);
+    const rightDrop=footTarget(d,o+4,(cycle+.5)%1,1,walk,run,stride,take,12);
     // Let the pelvis lower at a long heel strike. Clamping the leg angle
     // alone lifted the planted shoe whenever its target was out of reach.
-    const stepDrop=.012+walk*(.012+.043*Math.cos(ph-.08)**2+.018*run);
+    const stepDrop=.012+walk*(.012+.033*Math.cos(ph-.08)**2+.018*run-.61*take[0]);
     const drop=Math.max(stepDrop,leftDrop,rightDrop);
     solveFoot(d,o,drop);
     solveFoot(d,o+4,drop);
@@ -95,16 +101,20 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
       arms[k+1]+=(elbow-arms[k+1])*fade;
       arms[k+2]+=(across-arms[k+2])*fade;
       arms[k+3]+=(palm-arms[k+3])*fade;
-      // Opposite arm and leg swing together. The elbow leads the wrist on the return.
-      d[dest]=arms[k]*(1-walk)+walk*(side*Math.cos(ph-.13+.05*side)*(.32+.22*run)*swingBias-.083-.16*run);
-      d[dest+1]=arms[k+1]*(1-walk)+walk*(.39+.082*swingBias+.18*side*Math.sin(ph-.32)+.79*run);
+      // Retarget the actual shoulder and elbow. Limit the amplitudes to
+      // clear the apron, jacket and hands on both sides of the body.
+      const arm=6+4*hand;
+      const shoulder=take[arm]*(1.11+.11*run)*swingBias-.091-.26*run;
+      const flex=.122+.53*take[arm+1]+.36*run;
+      d[dest]=arms[k]*(1-walk)+walk*shoulder;
+      d[dest+1]=arms[k+1]*(1-walk)+walk*flex;
       d[dest+2]=arms[k+2]*(1-walk)+walk*(.06+.12*run);
       d[dest+3]=arms[k+3]*(1-walk)+walk*(.31-.17*run);
     }
     d[o+16]=drop;
-    d[o+17]=walk*(.104*Math.cos(ph-.11)+.013*Math.sin(2*ph))+(1-walk)*.043*Math.sin(.83*t);
-    d[o+18]=walk*(-.024*wave-.004*Math.sin(2.0*ph))+(1-walk)*.016*Math.sin(.78*t);
-    d[o+19]=-.045*walk-.137*run+.010*breath+.014*walk*Math.sin(2*ph-.85);
+    d[o+17]=walk*(.76*take[2]-.51*take[3])+(1-walk)*.043*Math.sin(.83*t);
+    d[o+18]=walk*(-.017*wave-.8*take[1])+(1-walk)*.016*Math.sin(.78*t);
+    d[o+19]=-.045*walk-.137*run+.010*breath-.76*walk*take[4];
     d[o+20]=breath;
     d[o+21]=walk;
     // Shift onto a resting leg for a few seconds, then transfer weight.
@@ -130,7 +140,7 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
     d[o+24]=gaze[k+2];
     d[o+25]=gaze[k+3];
     d[o+26]=(.008+.023*attention)*Math.sin(.92*t+.4*breath)+.017*walk*Math.sin(ph-.37);
-    d[o+27]=walk*(.012+.008*run)*Math.sin(2*ph-.81)+(1-walk)*.008*breath;
+    d[o+27]=walk*(.32*take[5]+.008*Math.sin(2*ph-.81))+(1-walk)*.008*breath;
 
   };
 }

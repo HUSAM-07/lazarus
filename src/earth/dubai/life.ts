@@ -10,6 +10,7 @@ import type {EarthCtx,EarthFrame,SolidBox} from "../types";
 import type {Neighbours} from "./neighbours";
 import {DUBAI_PERSON,residentExpressions,residentScale} from "./face";
 import {figure} from "./figure";
+import {closeHair} from "./faceMesh";
 import {figureMaterial} from "./figureMaterial";
 import {bodyMotion,motionLayout} from "./motion";
 import {COURTS} from "./sites";
@@ -121,8 +122,13 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const shades=[closePalm,farPalm,lights].map(m=>outlines(ctx.renderer,m,m.name+": shadows"));for(const s of shades)group.add(s.mesh);
   const expressions=residentExpressions(),motion=bodyMotion();
   const simplerFigure=figure(true);
-  const locals=new Crowd(low ? simplerFigure : figure(false),figureMaterial(low),neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
+  const localMaterial=figureMaterial(low);
+  const locals=new Crowd(low ? simplerFigure : figure(false),localMaterial,neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
   group.add(locals.mesh);
+  // At most three close grooms, one draw. Beyond a few metres the existing
+  // silhouette and the shaded clumps read the same at screen resolution.
+  const strands=low?undefined:new Crowd(closeHair(),localMaterial,3,{...DUBAI_PERSON,...motionLayout},"Dubai hair strands");
+  if(strands)group.add(strands.mesh);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
   const detailed=typeof document!=="undefined"?gulfVehicles(group,low):undefined;
   const palette=Array.from({length:128},(_,k)=>k<25?new Color(.85,.69,.46):new Color(...coatOf(0,k/128,false)));
@@ -195,6 +201,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     }
     carCount=cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
     locals.open();
+    strands?.open();
     for(const a of neighbours.actors){
       if(!a.visible)continue;
       if((a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2>120**2)continue;
@@ -207,6 +214,9 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       const nearby=horizontal<4&&Math.abs(p.y-a.y-a.eyeHeight)<1.4&&Math.abs(yaw)<1.17?(1-horizontal/4)*Math.max(0,1-a.walk):0;
       expressions(d,o+8,a.id,f.time,f.dt,Math.max(-.62,Math.min(.62,yaw)),Math.max(-.32,Math.min(.29,pitch)),speaking,nearby,a.warmth);
       motion(d,o+16,a,d[o+7],f.time,f.dt);
+      if(strands && (speaking || horizontal<5.5 && Math.abs(p.y-a.y-a.eyeHeight)<4)){
+        strands.copy(d,o/locals.stride,1);
+      }
       contact(a.x+.10,a.z+.08,a.yaw,.87,.57);
       if(horizontal<25){
         const c=Math.cos(a.yaw),s=Math.sin(a.yaw);
@@ -217,6 +227,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
       }
     }
     locals.flush();
+    strands?.flush();
     visitors.open(f);
     visitors.aroundShops(f,contact);
     // Locals use the protected walking interval. Their whole crossing fits before vehicles receive green.
@@ -318,5 +329,5 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
     cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
   }
-  return {group,update,query,dispose(){detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
+  return {group,update,query,dispose(){strands?.dispose();detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
 }

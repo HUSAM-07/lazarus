@@ -196,7 +196,7 @@ export function createPerson(opts: PersonOptions = {}): Person {
     wheel: mover.wheel,
     pose(p, dt) {
       mover.update(p, dt);
-      const up = Math.max(0, bones.eyeL.rotation.x), down = Math.max(0, -bones.eyeL.rotation.x), lid = Math.min(1, mover.blink + down * 0.55 * (1 - mover.blink) + 0.05) - up * 0.35;
+      const up = Math.max(0, bones.eyeL.rotation.x), down = Math.max(0, -bones.eyeL.rotation.x), lid = Math.min(1, mover.blink + down * 0.55 * (1 - mover.blink) + 0.081) - up * 0.33;
       // Lids turn down over the eye (−x), and follow it as it looks up and down.
       for (const c of ["L", "R"] as const) bones[`lid${c}`].rotation.x = -lid * blinkTurn;
       for (const e of eyes) {
