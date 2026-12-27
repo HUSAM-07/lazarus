@@ -93,6 +93,8 @@ The game retains the whole spatial index for collision, navigation and shadows. 
 
 Resident scans stream nearest first within 90 m, two people at a time. Animated stand-ins remain visible until the entire scan decodes. Leaving the region or moving beyond 145 m releases the scan. Crowd portrait sheets and clothes load on first use, and the paving textures load on approach to the Marina.
 
+The production player bundle includes a small, vertex-coloured version of the pilot derived from the same scan at build time. It uses the same joints while the full scan and its two maps download. If the scan fails, the original fitted suit takes over as soon as it is available. The survey and body downloads retry once after nine seconds without new bytes. The second attempt allows twenty seconds of inactivity. Leaving the streaming radius cancels the request without retrying.
+
 `test-dubai-entry.mjs` times the menu click, first Dubai HUD, and first in-world map with the pedestrian HUD active for on-foot starts. It records network timings, startup long tasks and frame intervals, with screenshots and JSON when given a directory. Compare an immediate click with a prepared menu separately. The frame sample starts 1.1 seconds after arrival.
 
 Run the following checks with a local dev server and GAME_URL pointing at its origin. The visits test also runs against the production preview or public site using the regular user interface. Set SHOTS to a directory for screenshots. Set FLY=1 for a real-time takeoff.
@@ -116,4 +118,5 @@ node scripts/test-dubai-entry.mjs burj /tmp/burj-cold
 HOVER=1 DWELL=6000 node scripts/test-dubai-entry.mjs marina /tmp/marina-prepared
 FALLBACK=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-fallback
 DELAY_MAP=6500 node scripts/test-dubai-entry.mjs burj /tmp/burj-streaming
+CHECK_DETAIL=1 STALL_MAP=1 DELAY_PILOT=7200 node scripts/test-dubai-entry.mjs burj /tmp/burj-stall
 ```

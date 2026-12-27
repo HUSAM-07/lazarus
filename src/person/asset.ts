@@ -1,3 +1,5 @@
+import { streamAsset } from "../engine/streamAsset";
+
 /** Reads public/person.bin, written by scripts/build-person.mjs (format: scripts/person/pack.mjs). */
 interface Entry {
   at: number;
@@ -26,9 +28,8 @@ export class PersonAsset {
     }));
   }
   private static async fetch() {
-    const r = await fetch(`${import.meta.env.BASE_URL}person.bin`);
-    if (!r.ok || !r.body) throw new Error(`person.bin: ${r.status}`);
-    const raw = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const file = await streamAsset(import.meta.env.BASE_URL + "person.bin");
+    const raw = new Uint8Array(await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const len = new DataView(raw.buffer).getUint32(0, true);
     return new PersonAsset(JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + len))), raw.subarray(4 + len));
   }

@@ -70,6 +70,7 @@ ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
 ${common}
 uniform sampler2D cloth, face;
+uniform bool preview;
 uniform vec3 adjustment;
 uniform mat4 modelMatrix;
 void main(){
@@ -79,7 +80,7 @@ void main(){
   // colour. Prefer the vertex sample on occluded fabric and grade out
   // bright hand markers and the studio floor around the soles.
   vec3 scan=pow(max(capture,vec3(0.)),vec3(2.2));
-  base=mix(base,scan,smoothstep(0.,.025,part.z));
+  base=preview?scan:mix(base,scan,smoothstep(0.,.025,part.z));
   if(actor==5. && neutral.z<-.045 && part.x>.87 && part.x<1.19 && part.y<.35)
     base=mix(base,scan,.97);
   if(actor==2. && part.x<.91 && part.y<.4 && part.x>.15)
@@ -121,7 +122,7 @@ void main(){
     float inside=(1.-smoothstep(h-.7,h+.45,abs(line)))*smoothstep(0.,1.05,h);
     float lip=bell(local/vec2(lipWidth*1.12,17.));
     q.y-=sign(line)*min(h,abs(line))*lip;
-    vec3 col=texture2D(face,clamp(q/275.,.002,.998)).rgb;
+    vec3 col=preview?scan:texture2D(face,clamp(q/275.,.002,.998)).rgb;
     col*=1.-.55*cover*exp(-pow(abs(r.y-1.3),2.));
     vec2 point=r-look-vec2(-2.3,-1.85);
     glint=exp(-dot(point,point)/(.53+.4*px))*(1.-blink)*front*(1.-smoothstep(1.5,5.,px));
@@ -156,12 +157,12 @@ void main(){
 
 // Offset and curvature of the captured gaze and lip seal for each take.
 const tuning=[[1,0,-2],[0,0,0],[-3,0,4],[0,0,1],[-4,0,-3],[0,0,0],[1,0,5],[0,1,-1],[2,0,-2]];
-export function scanMaterial(id:number, meta:Float32Array, cloth:Texture, face:Texture) {
+export function scanMaterial(id:number, meta:Float32Array, cloth:Texture|null, face:Texture|null) {
   const palette=Array.from({length:15},()=>new Matrix4());
   const expression=new Vector4(0,0,0,0), gaze=new Vector2(), breath=new Vector2();
   const material=new ShaderMaterial({
     vertexShader,fragmentShader,side:DoubleSide,
-    uniforms:{...earthUniforms,actor:{value:id},cloth:{value:cloth},face:{value:face},
+    uniforms:{...earthUniforms,actor:{value:id},preview:{value:!cloth},cloth:{value:cloth},face:{value:face},
       palette:{value:palette},expression:{value:expression},gaze:{value:gaze},breath:{value:breath},
       centre:{value:new Vector3().fromArray(meta)},eyes:{value:new Vector4().fromArray(meta,5)},
       mouth:{value:new Vector3().fromArray(meta,9)},adjustment:{value:new Vector3().fromArray(tuning[id])}},

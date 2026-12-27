@@ -14,11 +14,29 @@ try{
     window.longTasks=[];
     new PerformanceObserver(list=>list.getEntries().forEach(e=>longTasks.push([Math.round(e.startTime),Math.round(e.duration)]))).observe({type:'longtask'});
   `});
+  if(process.env.DELAY_PILOT)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const early=window.fetch;
+    window.fetch=async (resource,options)=>{
+      if(/cast[/]8|person[.]bin/.test(String(resource)))await new Promise(r=>setTimeout(r,${Number(process.env.DELAY_PILOT)}));
+      return early(resource,options);
+    };
+  `});
   if(process.env.DELAY_MAP)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const fast=window.fetch;
     window.fetch=async (resource,options)=>{
       if(String(resource).includes("dubai-survey-"))await new Promise(r=>setTimeout(r,${Number(process.env.DELAY_MAP)}));
       return fast(resource,options);
+    };
+  `});
+  if(process.env.STALL_MAP)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const nativeMap=window.fetch;
+    window.fetch=(resource,options)=>{
+      if(!String(resource).includes("dubai-survey-") || window.stalledMap)return nativeMap(resource,options);
+      window.stalledMap=true;
+      return new Promise((_,reject)=>options.signal.addEventListener("abort",()=>{
+        window.retriedMap=true;
+        reject(options.signal.reason);
+      },{once:true}));
     };
   `});
   if(process.env.FALLBACK)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
@@ -67,7 +85,7 @@ try{
   if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
   await sleep(900);await shot("one-second");
   await sleep(5200);
-  if(process.env.DELAY_MAP||process.env.CHECK_DETAIL)await p.until('performance.getEntriesByName("dubai:detail").length>0',95);
+  if(process.env.DELAY_MAP||process.env.STALL_MAP||process.env.CHECK_DETAIL)await p.until('performance.getEntriesByName("dubai:detail").length>0',95);
   await shot("street");
   const report=await p.ev(`(()=>{
     const entries=performance.getEntriesByType('resource').map(e=>[e.name.split('/').at(-1),Math.round(e.startTime-start),Math.round(e.responseEnd-start),e.encodedBodySize,e.decodedBodySize]);
@@ -76,13 +94,18 @@ try{
       stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
   if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));
   console.log(report.marks.filter(([key])=>key.startsWith("dubai:")));
-  if(process.env.DELAY_MAP){
+  if(process.env.STALL_MAP)assert.ok(await p.ev("window.retriedMap"),"Stalled survey was not cancelled");
+  if(process.env.DELAY_MAP||process.env.STALL_MAP){
     assert.ok(report.marks.some(([key])=>key==="dubai:skyline"));
     assert.ok(report.drawn<report.entries.find(([file])=>file.startsWith("dubai-survey-"))[2],"Waited for late map");
   }
   if(process.env.PROFILE)console.log(report.marks,report.entries.filter(e=>e[3]>80000||e[2]-e[1]>500));
   console.log(report.heavy.slice(0,16),report.stats);
   const fetched=name=>report.entries.some(([file])=>file===name);
+  if(process.env.DELAY_PILOT){
+    const scan=report.entries.find(([file])=>file==="8.bin");
+    assert.ok(scan&&scan[1]>report.drawn+1300&&scan[3]>0,"Expected full pilot after arrival");
+  }
   if(process.env.FALLBACK)assert.ok(fetched("dubai-atlas.bin"),"Missing map fallback");
   if(process.env.CHECK_DETAIL)assert.ok(report.entries.some(([file,,,size])=>file.startsWith("dubai-survey-")&&size>2000000),"Full survey missing");
   if(id==="burj"){
@@ -93,5 +116,7 @@ try{
   assert.ok(await p.ev('document.querySelector("#pause").classList.contains("hidden")'),"Paused on arrival");
   if(process.env.HOVER||process.env.RETURNING)assert.ok(report.entries.some(e=>e[0].startsWith("dubai-")&&e[1]<0),"No Dubai warmup");
   assert.deepEqual(p.errors,[]);
-} catch(e){await shot("error");console.log(await p.ev("document.body.innerText.slice(-530)"));throw e;}
+} catch(e){
+  if(dir)writeFileSync(dir+"/failed-resources.json",JSON.stringify(await p.ev('performance.getEntriesByType("resource").map(r=>[r.name.split("/").at(-1),r.startTime,r.responseEnd,r.encodedBodySize])')));
+  await shot("error");console.log(await p.ev("document.body.innerText.slice(-530)"));throw e;}
 finally{await p.close()}

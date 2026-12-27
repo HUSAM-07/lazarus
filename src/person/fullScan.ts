@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Matrix4, Mesh, Sphere, SRGBColorSpace, Texture, Vector3, type Group } from "three";
+import { streamAsset } from "../engine/streamAsset";
 import { scanMaterial } from "./scanMaterial";
 import { BONES, BONE_INDEX } from "./rig";
 
@@ -39,7 +40,7 @@ function hinge(m:Matrix4,parent:Matrix4,x:number,y:number,z:number,pitch:number,
 /** A single, independently streamed draw. Palette order matches the offline
  * bind. The player uses actual joint transforms including IK. The residents
  * use their existing stride solver, conversation rig and attention state. */
-export function makeScannedBody(id:number, buffer:ArrayBuffer, cloth:Texture,face:Texture) {
+export function makeScannedBody(id:number, buffer:ArrayBuffer, cloth:Texture|null,face:Texture|null) {
   const {geometry,meta}=decodeScan(buffer);
   const {material,palette:m,expression,gaze,breath}=scanMaterial(id,meta,cloth,face);
   const mesh=new Mesh(geometry,material);
@@ -91,7 +92,7 @@ export function makeScannedBody(id:number, buffer:ArrayBuffer, cloth:Texture,fac
   function dispose(){
     mesh.removeFromParent();
     geometry.dispose();material.dispose();
-    for(const t of [cloth,face]){(t.image as ImageBitmap)?.close?.();t.dispose();}
+    for(const t of [cloth,face])if(t){(t.image as ImageBitmap)?.close?.();t.dispose();}
   }
   return {mesh,resident,pilot,dispose,expression,gaze};
 }
@@ -100,13 +101,9 @@ export type ScannedBody=ReturnType<typeof makeScannedBody>;
 export async function loadScannedBody(id:number,signal:AbortSignal,low=false){
   const base=import.meta.env.BASE_URL+"earth/cast/"+id;
   const images:Texture[]=[];
-  async function get(suffix:string){
-    const response=await fetch(base+suffix,{signal});
-    if(!response.ok)throw new Error("Missing body asset "+id+suffix);
-    return response;
-  }
+  const get=(suffix:string)=>streamAsset(base+suffix,signal);
   async function map(name:string,reduce=false){
-    const blob=await (await get(name)).blob();
+    const blob=await get(name);
     const bitmap=await createImageBitmap(blob,reduce?{resizeWidth:768,resizeHeight:768,resizeQuality:"high"}:{});
     const tex=new Texture(bitmap);
     tex.colorSpace=SRGBColorSpace;

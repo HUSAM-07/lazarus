@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, LOD, Matrix3, Quaternion, SkinnedMesh, Sphere, Vector3, type Camera, type Material, type MeshStandardMaterial, type Object3D, type Scene, type Texture, type WebGLRenderer } from "three";
 import { EARTH } from "../earth/layout";
 import type { Suit, SuitBones } from "../eva/suit";
-import { loadScannedBody, type ScannedBody } from "./fullScan";
+import { loadScannedBody, makeScannedBody, type ScannedBody } from "./fullScan";
 import { PersonAsset } from "./asset";
 import { Mover, type PersonPose, type Wheel } from "./gait";
 import { BONE_INDEX, DIMS, HEAD_AT } from "./rig";
@@ -82,25 +82,42 @@ export function createPerson(opts: PersonOptions = {}): Person {
   const mover = new Mover(root, bones);
   const scanRequest = new AbortController();
   let body: ScannedBody|undefined, original: LOD|undefined, clock=0;
+  let scanFailed=false;
   function selectBody(){
     if (!body) return;
+    if(scanFailed && original){
+      body.dispose();
+      body=undefined;
+      original.visible=true;
+      return;
+    }
     body.mesh.visible=headOn && bones.neck.visible && !bare.value;
     if(original)original.visible=!body.mesh.visible;
   }
+  let headOn = true, env: Texture | null = null, disposed = false, blinkTurn = 0.7;
   if(earth && typeof window!=="undefined" && typeof createImageBitmap==="function"){
+    const preview=import.meta.env.VITE_PILOT_PREVIEW;
+    if(preview){
+      body=makeScannedBody(8,Uint8Array.from(atob(preview),c=>c.charCodeAt(0)).buffer,null,null);
+      body.mesh.name="Pilot · streaming";
+      root.add(body.mesh);
+    }
     loadScannedBody(8,scanRequest.signal).then(scan=>{
       if(disposed){ scan.dispose(); return; }
+      body?.dispose();
       body=scan;
       body.pilot(bones,mover.blink,mover.expression.z,clock);
       root.add(body.mesh);
       selectBody();
     }).catch(error=>{
-      if(!disposed)console.warn("Pilot scan unavailable. Using the fitted suit.",error);
+      if(disposed)return;
+      scanFailed=true;
+      selectBody();
+      console.warn("Pilot scan unavailable. Using fallback.",error);
     });
   }
   const flex = { uExpression: { value: mover.expression }, uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR }, uHairFlex: { value: mover.hairFlex } };
   const uniforms: Uniforms = { ...shadow.uniforms, ...flex, uBare: bare };
-  let headOn = true, env: Texture | null = null, disposed = false, blinkTurn = 0.7;
   const eyes: { u: Uniforms; c: "L" | "R" }[] = [];
 
   // ---- the self-shadow. Drawn from pose(), between frames: a change of render target in the middle of the scene's pass would make a
@@ -208,11 +225,14 @@ export function createPerson(opts: PersonOptions = {}): Person {
     selectBody();
   };
 
+  const ready=PersonAsset.load().then(build);
+  // Direct Earth visits can start without awaiting the suit.
+  if(earth)void ready.catch(error=>{if(!disposed)console.warn("Suit unavailable",error);});
   const person: Person = {
     root,
     bones: bones as Person["bones"],
     dims: DIMS,
-    ready: PersonAsset.load().then(build),
+    ready,
     wheel: mover.wheel,
     pose(p, dt) {
       mover.update(p, dt);

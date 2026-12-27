@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { packPilot } from "./scripts/pack-pilot.ts";
 import { transformAtlas } from "./src/earth/dubai/atlasPack.ts";
 import highways from "./src/earth/dubai/highways.json" with { type:"json" };
 import lakes from "./src/earth/dubai/lakes.json" with { type: "json" };
@@ -34,13 +35,14 @@ function packedSurvey(): Plugin {
   return {
     name: "packed-dubai-survey",
     apply: "build",
-    config() {
+    async config() {
       const raw = readFileSync("public/earth/dubai-atlas.bin");
       const packed = transformAtlas(Uint8Array.from(raw).buffer, false);
       if (!raw.equals(Buffer.from(transformAtlas(packed,true)))) throw Error("Dubai survey round trip");
       source = gzipSync(new Uint8Array(packed),{level:7});
       fileName = "assets/dubai-survey-" + createHash("sha256").update(source).digest("hex").slice(0,16) + ".bin";
       return { define: {
+        "import.meta.env.VITE_PILOT_PREVIEW":JSON.stringify(await packPilot(readFileSync("public/earth/cast/8.bin"))),
         "import.meta.env.VITE_DUBAI_SURVEY":JSON.stringify(fileName),
         "import.meta.env.VITE_DUBAI_SKYLINE":JSON.stringify(skyline(raw)),
       } };

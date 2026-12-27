@@ -1,3 +1,4 @@
+import {streamAsset} from "../../engine/streamAsset";
 import {transformAtlas} from "./atlasPack";
 import type {coastGrid} from "./coastGrid";
 import type {ParkData} from "./parks";
@@ -39,15 +40,13 @@ async function surveyBytes(){
   const asset=import.meta.env.VITE_DUBAI_SURVEY;
   if(asset && typeof DecompressionStream!=="undefined"){
     try{
-      const res=await fetch(import.meta.env.BASE_URL+asset,{priority:"auto",signal:AbortSignal.timeout(75000)});
-      if(!res.ok||!res.body)throw Error(String(res.status));
-      const raw=await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      const file=await streamAsset(import.meta.env.BASE_URL+asset);
+      const raw=await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       return transformAtlas(raw,true);
     }catch{ /* A stale edge or missing asset can still use the original database. */ }
   }
-  const res=await fetch(import.meta.env.BASE_URL+"earth/dubai-atlas.bin",{signal:AbortSignal.timeout(60000)});
-  if(!res.ok)throw new Error(String(res.status));
-  return res.arrayBuffer();
+  const file=await streamAsset(import.meta.env.BASE_URL+"earth/dubai-atlas.bin");
+  return file.arrayBuffer();
 }
 
 async function load(){
