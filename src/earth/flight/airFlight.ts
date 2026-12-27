@@ -349,6 +349,18 @@ export class AirFlight implements Craft {
     this.tele.gear += clamp(gear - this.tele.gear, -dt / 3.2, dt / 3.2);
     this.look();
     this.hands_(dt, input);
+    this.integrate(dt);
+  }
+
+  /** Start away from the ship with its suspension already at rest. Use
+   * the usual contact solver, without sending walking keys to the jets. */
+  settleOnPad() {
+    clearCommand(this.cmd);
+    this.fwdInput = this.strafeInput = this.liftInput = 0;
+    for (let n = 0; n < 90 && !this.asleep && !this.crashed; n++) this.integrate(1 / 60);
+  }
+
+  private integrate(dt: number) {
     this.contacts.begin(this, dt, this.tele.agl);
     // Equal slices no longer than 1/120 s, rather than a fixed step with a remainder: nothing left over to
     // stutter against the camera, and every law here is written per second, so the slice length doesn't show.

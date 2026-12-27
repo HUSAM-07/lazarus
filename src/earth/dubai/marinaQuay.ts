@@ -192,7 +192,7 @@ export async function createQuay(ctx:EarthCtx,grid:CitySolids){
     segments.push({main,trim,glass:glazing,z:(a+b)*.5});
     await ctx.breathe();
   }
-  const releaseMaps=await dressQuay(mat,solids,low);
+  const maps=dressQuay(mat,solids,low);
   solids.length=0;
   const lettering=venueSigns(signs,"Dubai Marina • shop fronts and wayfinding");
   if(lettering)group.add(lettering.mesh);
@@ -206,6 +206,7 @@ export async function createQuay(ctx:EarthCtx,grid:CitySolids){
   function update(f:EarthFrame){
     const {x,y,z}=f.camera.position;
     const near=Math.abs(x+556)<(low?580:820)&&z>START-540&&z<END+540&&y<390;
+    if(Math.abs(x+556)<1650&&z>START-1200&&z<END+1200&&y<920)maps?.approach();
     if(lettering)lettering.mesh.visible=near;
     for(const q of segments){
       const d=(x-quayX(q.z))**2+(z-q.z)**2+(y-Y)**2;
@@ -230,6 +231,6 @@ export async function createQuay(ctx:EarthCtx,grid:CitySolids){
     lettering?.dispose();leafShadow?.dispose();
     for(const q of segments){q.main.geometry.dispose();q.trim.geometry.dispose();q.glass.geometry.dispose();}
     for(const m of [close,distant]){m.dispose();m.geometry.dispose();}
-    glass.dispose();releaseMaps?.();mat.dispose();group.removeFromParent();group.clear();
+    glass.dispose();maps?.dispose();mat.dispose();group.removeFromParent();group.clear();
   }};
 }

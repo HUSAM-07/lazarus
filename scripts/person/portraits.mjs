@@ -16,7 +16,7 @@ try {
     const {closeHair}=await import("/src/earth/dubai/faceMesh.ts");
     const L=window.__lab,r=L.person.root;
     const groups=[[false,false],[false,true],[true,true],[true,false]].map(([low,visitor])=>{
-      const c=new Crowd(figure(low),figureMaterial(low,visitor),1,{...DUBAI_PERSON,...motionLayout},"Portrait");
+      const c=new Crowd(figure(low),figureMaterial(low,visitor,true),1,{...DUBAI_PERSON,...motionLayout},"Portrait");
       const scales=visitor?visitorScale:residentScale;
       r.parent.add(c.mesh);c.mesh.visible=false;
       return {c,scales,move:bodyMotion(scales)};

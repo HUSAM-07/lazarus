@@ -132,7 +132,7 @@ export class EarthSession {
 
   constructor(private host: EarthHost) {
     const { renderer, camera, ship } = host;
-    this.world = new EarthWorld(renderer, camera, host.quality);
+    this.world = new EarthWorld(renderer, camera, host.quality, undefined, () => host.composer.inputBuffer);
     this.air = new AirFlight(this.world.ground, this.world.solids, ship.belly!.feet, {
       touchdown: (vs, kind) => {
         host.touchdown(vs, kind);
@@ -159,7 +159,7 @@ export class EarthSession {
       const belly = host.ship.belly!;
       belly.gear = belly.gearTarget = 0;
       this.fx.reset();
-    }, host.toast);
+    }, host.toast, () => this.prepare());
     this.instruments.className = "gulf-instruments";
     this.credit.className = "gulf-credit";
     this.credit.textContent = "© OpenStreetMap contributors · ODbL";
@@ -255,17 +255,33 @@ export class EarthSession {
     this.frame = { time: 0, dt: 0, camera, focus: this.air.position, velocity: this.air.velocity, agl: 0, width: 1, height: 1 };
   }
 
+  private fleet?:Promise<void>;
+  private prepareFleet(){
+    return this.fleet ??= this.car.prepareFleet(async()=>{
+      if(this.world.hurry) await new Promise<void>(r=>setTimeout(r,0));
+      else await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+    }).then(()=>{
+      this.world.scene.add(this.car.object);
+      this.walk.car=this.car;
+    });
+  }
+
+  /** A direct Gulf start has no prerequisite visit to New York. */
+  async prepareDubai(){
+    // Arrival never waits for the optional driver's cockpit or car download.
+    void this.prepareFleet().catch(error=>console.warn("Car unavailable",error));
+    await this.world.prepareDubai();
+  }
+
   /** Start building the world in the background (safe to call every frame). */
   prepare() {
     const breathe = () => new Promise<void>((r) => (this.world.hurry ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
-    this.built ??= this.world.build()
+    this.built ??= Promise.all([this.world.build(),this.prepareFleet()])
       .then(() => this.car.init(breathe)) // needs the city's plan
       .then(() => {
-        this.helicopter.reset();
+        if (!this.world.inDubai) this.helicopter.reset();
         this.helicopter.setDestination(this.world.square.rooftop);
         this.helicopter.passengers.setDestination(this.world.square.rooftop, this.world.street.crosswalks);
-        this.world.scene.add(this.car.object);
-        this.walk.car = this.car;
         const people = this.world.street.people;
         this.residents=[...(people?.regulars.actors ?? []), ...this.helicopter.passengers.actors.map(a=>({
           id:"passenger-"+a.id, name:crewStories[a.id].name,
@@ -463,6 +479,7 @@ export class EarthSession {
   /** Give everything back to space. */
   leave(ascent = false) {
     this.world.dubaiDistrict?.motors.stop();
+    if (ascent) this.world.dubaiDistrict?.releaseResidents();
     this.startExcursion = undefined;
     this.instruments.hidden = this.credit.hidden = true;
     if (!ascent && this.world.inDubai) {
@@ -501,9 +518,9 @@ export class EarthSession {
     this.pulses.clear();
     this.fragments.clear();
     this.impacts.clear();
-    this.world.street.resetDamage();
+    if(this.world.ready)this.world.street.resetDamage();
     this.world.square.resetDamage();
-    this.world.city.resetDamage();
+    if(this.world.ready)this.world.city.resetDamage();
     this.map.hide();
     this.dialogue.close();
     this.world.street.people?.regulars.reset();
@@ -603,7 +620,7 @@ export class EarthSession {
     }
     else if (live && this.cargo.flightReady) {
       air.time = time; // so she floats on the same waves that are drawn
-      air.update(dt, input);
+      if (!(this.walkStart || this.startExcursion) || !tele.landed) air.update(dt, input);
       if (this.startExcursion && district && tele.landed) {
         const highway = this.startExcursion === "e11";
         const vehicle = district[this.startExcursion === "e11" ? "patrol" : this.startExcursion];

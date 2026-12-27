@@ -73,6 +73,7 @@ import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
 import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
+import {loadAtlas,loadParks,startGrid} from "./earth/dubai/stream";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -379,8 +380,12 @@ function boot() {
       out.y -= ((out.x - from.x) ** 2 + (out.z - from.z) ** 2) / (2 * EARTH.curveRadius);
     },
   };
-  function loadEarth() {
-    if (earthSide || earthLoading) return;
+  function loadEarth(directDubai = false) {
+    if (earthSide) {
+      if (!directDubai) void earthSide.prepare();
+      return;
+    }
+    if (earthLoading) return;
     earthLoading = true;
     void import("./earth/session").then((m) => {
       earthSide = new m.EarthSession({
@@ -400,7 +405,8 @@ function boot() {
         },
         left: leaveForSpace,
       });
-      void earthSide.prepare();
+      if (!directDubai) void earthSide.prepare();
+      else if (mode === "menu") void earthSide.prepareDubai().catch(() => {}); // retry on click
     }).catch((e) => {
       // Offline, or the site was updated while this page was open and the old files are gone. Keep trying; say so.
       console.error(e);
@@ -737,6 +743,38 @@ function boot() {
   function gulfVisit(id:string){
     return id==="workday"?{x:DXB.x,z:DXB.z,workday:true,name:"Dubai · Workday"}:id==="metro"?metro:id==="gates"?gates:GULF_VISITS.find(v=>v.id===id);
   }
+  // A first visit to the menu costs no Dubai assets. Overlap local terrain,
+  // GPU setup and network I/O with a deliberate selection or a repeat visit.
+  let requestedDubai = false;
+  function preloadDubai() {
+    if (requestedDubai || earthSide?.world.dubaiMap) return;
+    requestedDubai = true;
+    void loadAtlas();
+    void loadParks();
+    void startGrid();
+    void Promise.all([import("./earth/dubai"), import("./earth/dubai/landmarks")]).catch(() => {});
+  }
+  function primeDubai() {
+    if (mode !== "menu" || document.hidden || requestedDubai) return;
+    preloadDubai();
+    if (earthSide) void earthSide.prepareDubai().catch(() => {});
+    else loadEarth(true);
+  }
+  const menu = document.getElementById("menu")!;
+  const dubaiButtons = '.dubai-walks button, [data-action="dubai"]';
+  function hintDubai(event: Event) {
+    const button = event.target instanceof Element && event.target.closest(dubaiButtons);
+    if (!button || requestedDubai) return;
+    setTimeout(() => { if (button.matches(":hover, :focus")) primeDubai(); }, 140);
+  }
+  menu.addEventListener("pointerover", hintDubai);
+  menu.addEventListener("focusin", hintDubai);
+  const regionKey = "lazarus.last-region";
+  try {
+    const net = (navigator as Navigator & {connection?:{saveData?:boolean}}).connection;
+    if (!net?.saveData && localStorage.getItem(regionKey) === "dubai") setTimeout(primeDubai, 350);
+  } catch { /* Private storage is optional. */ }
+
   function launch(id: string) {
     terrainPatch.reset();
     // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
@@ -749,7 +787,13 @@ function boot() {
     if (!def) return;
     earthSide?.leave();
     spacePayload(0);
-    if (def.earth || rooftopStart || intercity) loadEarth();
+    const directDubai = intercity && id !== "intercity";
+    if (directDubai) preloadDubai();
+    try {
+      if (directDubai) localStorage.setItem(regionKey, "dubai");
+      else localStorage.removeItem(regionKey);
+    } catch { /* Keep playing without a saved preference. */ }
+    if (def.earth || rooftopStart || intercity) loadEarth(directDubai);
     homeward = 0;
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
@@ -809,7 +853,7 @@ function boot() {
     audio.start();
     audio.launch();
     // This mission's new objects (station, pad, cores…) and the EVA kit compile before the first frame.
-    warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
+    if (!directDubai) warm(vehicle === "lazarus" ? [eva.flag.root, collar.root] : []);
     input.requestLock();
     if (id === "burj" || id === "marina") return wakeOnPad(COURTS[id === "burj" ? 0 : 1].name, "F to talk · U for nearby stops · G at a car door");
     if (id === "waterfront") return wakeOnPad("Dubai Marina","C for a clear view · Follow the water to Pier 7 · F at shops");
@@ -846,16 +890,17 @@ function boot() {
     hud.show(false);
     fadeEl.classList.add("wait");
     const t0 = performance.now();
+    let gulfReady = false;
     const step = () => {
       if (homeward !== turn) return; // another mission, or back to the menu
-      loadEarth(); // again after a failed download
+      loadEarth(dubai); // again after a failed download
       const w = earthSide?.world;
       if (w) w.hurry = true;
       fadeEl.textContent = `${dubai ? "Dubai" : "New York"} · ${Math.round((w?.progress ?? 0) * (dubai ? 85 : 100))} %${performance.now() - t0 > 20000 ? " · Esc for the menu" : ""}`;
-      if (!earthSide?.ready) return void setTimeout(step, 80);
-      if (dubai && !earthSide.world.dubaiMap) {
+      if (!earthSide || (!dubai && !earthSide.ready)) return void setTimeout(step, 40);
+      if (dubai && !gulfReady) {
         fadeEl.textContent = "Dubai · Preparing the Gulf coast";
-        void earthSide.world.prepareDubai().then(step).catch(error => {
+        void earthSide.prepareDubai().then(() => {gulfReady=true;step();}).catch(error => {
           if (homeward !== turn) return;
           console.error(error);
           toMenu();
@@ -872,6 +917,7 @@ function boot() {
         earthSide.setDubai(true);
         if (court || visit || ride) {
           goDown({position:new Vector3(DXB.x, DXB.y-feet+.05, DXB.z), velocity:new Vector3(), quaternion:new Quaternion(), gear:true});
+          earthSide.air.settleOnPad();
           earthSide.walkStart = visit ?? court;
           earthSide.startExcursion = ride;
         } else overDubai();

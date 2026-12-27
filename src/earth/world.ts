@@ -1,4 +1,4 @@
-import { Scene, type Mesh, type Object3D, type PerspectiveCamera, type WebGLRenderer } from "three";
+import { Scene, type Mesh, type Object3D, type PerspectiveCamera, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import type { Pass } from "postprocessing";
 import { createAirport } from "./airport";
 import { createCity } from "./city";
@@ -36,6 +36,10 @@ export class EarthWorld {
   readonly street = createStreet(this.city, () => !this.skip.has("square"));
   /** Everything you can hit or stand on. */
   readonly solids = new SolidHub();
+  // Construction queries for New York must never use Dubai collisions, even
+  // if the return flight starts while the player is still over the Gulf.
+  private readonly homeSolids = new SolidHub();
+  private sky = new Map<EarthModule, Promise<void>>();
   readonly ground = new Ground(this.terrain, this.solids);
   readonly gulfSolids = new SolidHub();
   inDubai = false;
@@ -69,11 +73,34 @@ export class EarthWorld {
     private quality: "high" | "low",
     /** Leave parts out (the lab page). */
     private skip: ReadonlySet<string> = new Set(),
+    private renderTarget?: () => WebGLRenderTarget,
   ) {
+    this.solids.add(this.homeSolids);
     this.city.onShape = (id, scale) => {
       this.light.buildingChanged(id, scale);
       this.water.buildingChanged(id);
     };
+  }
+
+  // Both regions use one atmosphere, light rig and cloud pass. Share
+  // in-flight promises too, including a region change during loading.
+  private initPart(m: EarthModule, ctx: EarthCtx) {
+    const shared = m === this.light || m === this.clouds;
+    const existing = this.sky.get(m);
+    if (existing) return existing;
+    const job = (async () => {
+      await m.init(ctx);
+      if (m.object) {
+        if (!shared && this.inDubai) m.object.visible = false;
+        this.scene.add(m.object);
+      }
+      if (m.solids) this.homeSolids.add(m.solids);
+    })();
+    if (shared) {
+      this.sky.set(m, job);
+      void job.catch(() => this.sky.delete(m));
+    }
+    return job;
   }
 
   /** Build everything, a few milliseconds at a time (`eager`: flat out, for a loading screen). */
@@ -86,7 +113,7 @@ export class EarthWorld {
       camera: this.camera,
       quality: this.quality,
       height: this.terrain,
-      solids: this.solids,
+      solids: this.homeSolids,
       breathe: async () => {
         const t = performance.now() - sliceStart;
         longest = Math.max(longest, t);
@@ -107,9 +134,7 @@ export class EarthWorld {
       this.progress += 1 / steps;
     };
     for (const m of parts) {
-      await run(m.name, () => m.init(ctx));
-      if (m.object) this.scene.add(m.object);
-      if (m.solids) this.solids.add(m.solids);
+      await run(m.name, () => this.initPart(m, ctx));
     }
     await run("shadows", () => this.light.bakeShadows(ctx, this.casters()));
     this.modules = parts;
@@ -134,8 +159,11 @@ export class EarthWorld {
       import("./dubai"), import("./dubai/landmarks"),
     ]);
     const district = createDubai(), landmarks = createDubaiLandmarks();
+    const terrain = this.terrain;
     const height: HeightField = {
-      region: "dubai", inner: this.terrain.inner, outer: this.terrain.outer,
+      region: "dubai",
+      // The flat Gulf shadow plan never samples New York's height textures.
+      get inner(){return terrain.inner;}, get outer(){return terrain.outer;},
       heightAt: (x, z) => district.heightAt(x, z),
       normalAt: (x, z, out) => out.set(district.terrainAt(x-1,z)-district.terrainAt(x+1,z), 2,
         district.terrainAt(x,z-1)-district.terrainAt(x,z+1)).normalize(),
@@ -146,17 +174,33 @@ export class EarthWorld {
       renderer: this.renderer, scene: this.scene, camera: this.camera, quality: this.quality,
       solids: this.gulfSolids, height,
       breathe: async () => {
-        if (performance.now() - started < 6) return;
-        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        if (performance.now() - started < (this.hurry ? 18 : 6)) return;
+        await new Promise<void>(resolve => this.hurry ? setTimeout(resolve, 0) : requestAnimationFrame(() => resolve()));
         started = performance.now();
       },
     };
     const modules = [district, landmarks];
     try {
-      for (const part of modules) {
-        await part.init(ctx);
-        await this.renderer.compileAsync(part.object, this.camera, this.scene);
-      }
+      const sky = async () => {
+        for (const part of [this.light, this.clouds])
+          if (!this.skip.has(part.name)) await this.initPart(part, ctx);
+      };
+      const assemble = async () => {
+        for (const part of modules) await part.init(ctx);
+      };
+      await Promise.all([sky(), assemble()]);
+      // Compile the variant used by the HDR composer. Restore the target
+      // synchronously since the menu can render while the driver works.
+      const prev = this.renderer.getRenderTarget();
+      const compile = () => {
+        try {
+          if (this.renderTarget) this.renderer.setRenderTarget(this.renderTarget());
+          return modules.map(part => this.renderer.compileAsync(part.object, this.camera, this.scene));
+        } finally {
+          this.renderer.setRenderTarget(prev);
+        }
+      };
+      const programs = compile();
       await this.light.bakeRegion(ctx, modules.flatMap((m) => m.shadowCasters?.() ?? []), DUBAI_SHADOWS);
       const chart = document.createElement("canvas");
       chart.width = chart.height = 2048;
@@ -164,6 +208,7 @@ export class EarthWorld {
       pen.setTransform(2048/32000, 0, 0, 2048/32000, 1024, 1024);
       paintDubai(pen,district.survey);
       await ctx.breathe();
+      await Promise.all(programs);
       this.neighbours = district.neighbours;
       this.dubaiDistrict = district;
       this.dubaiRoads = new DubaiNavigation(district.survey);
@@ -238,6 +283,7 @@ export class EarthWorld {
   setDubai(active: boolean) {
     if (this.inDubai === active) return;
     if (active && !this.gulfHeight) throw new Error("Dubai is still loading");
+    if (!active) this.dubaiDistrict?.releaseResidents();
     this.inDubai = active;
     this.ground.height = active ? this.gulfHeight! : this.terrain;
     this.solids.region = active ? this.gulfSolids : undefined;

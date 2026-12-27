@@ -85,7 +85,15 @@ All integers are little endian. The atlas starts with four unsigned 32-bit value
 
 ## Rendering and verification
 
-The atlas loads only during Dubai preparation. A failed atlas request falls back to the procedural grid. A 1,250 m tile holds one instanced batch of road strips and one height-sorted batch of buildings. The engine drops short buildings and road meshes at distance, retaining a mipmapped terrain plan and a reduced skyline in the water reflections. The detail budget is lower in Low mode. A spatial index keeps the full collision data active independently of render distance. There is no live map API dependency during play.
+Direct Dubai starts build the Gulf coast and the shared sky independently of New York. Intercity flights prepare the destination before departure. The menu can start the work after a short hover or keyboard focus on a Dubai option. On a return visit, the last selected region in local storage can trigger this preparation while the menu is open. The automatic return preload respects data saver.
+
+The production build checks a lossless round trip of the survey before compressing it. If the compressed file fails, the browser requests the original atlas. The procedural grid remains available if both requests fail. A worker produces the coastline, normals and dune heights in parallel. The same calculation can run in slices on the main thread.
+
+The game retains the whole spatial index for collision, navigation and shadows. The renderer sizes each 1,250 m tile's building buffers by distance. The reflection pass shares those buffers. Road strips near the player appear first and a small time budget per frame fills the surrounding ring. Distant details give way to the mipmapped ground plan and skyline. Low mode has a smaller detail budget.
+
+Resident scans stream nearest first within 90 m, two people at a time. Animated stand-ins remain visible until the entire scan decodes. Leaving the region or moving beyond 145 m releases the scan. Crowd portrait sheets and clothes load on first use, and the paving textures load on approach to the Marina.
+
+`test-dubai-entry.mjs` times the menu click, first Dubai HUD, and first in-world map with the pedestrian HUD active for on-foot starts. It records network timings, startup long tasks and frame intervals, with screenshots and JSON when given a directory. Compare an immediate click with a prepared menu separately. The frame sample starts 1.1 seconds after arrival.
 
 Run the following checks with a local dev server and GAME_URL pointing at its origin. The visits test also runs against the production preview or public site using the regular user interface. Set SHOTS to a directory for screenshots. Set FLY=1 for a real-time takeoff.
 
@@ -103,4 +111,8 @@ node scripts/test-dubai-district.mjs
 node scripts/test-dubai-visits.mjs
 node scripts/test-dubai-walk.mjs
 node scripts/test-intercity.mjs
+node scripts/test-intercity.mjs --from-dubai
+node scripts/test-dubai-entry.mjs burj /tmp/burj-cold
+HOVER=1 DWELL=6000 node scripts/test-dubai-entry.mjs marina /tmp/marina-prepared
+FALLBACK=1 node scripts/test-dubai-entry.mjs burj /tmp/burj-fallback
 ```

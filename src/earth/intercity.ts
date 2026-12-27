@@ -42,7 +42,7 @@ export class IntercityFlight {
   private pose: Pose = { position: new Vector3(), velocity: new Vector3(), quaternion: new Quaternion() };
 
   constructor(private world: EarthWorld, private air: AirFlight, private chase: ChaseCamera, private host: HTMLElement,
-    private changeRegion: (dubai: boolean) => void, private toast: Notify) {}
+    private changeRegion: (dubai: boolean) => void, private toast: Notify, private prepareHome?: () => Promise<void>) {}
 
   get busy() { return this.phase === "climb" || this.phase === "cruise"; }
   get destination() { return this.world.inDubai ? "New York" : "Dubai"; }
@@ -58,7 +58,7 @@ export class IntercityFlight {
     this.toast("Departing for " + this.destination, "Automatic climb · I to cancel");
     const request = ++this.generation;
     // Everything is loaded before she leaves the hover: nothing can fail, or stutter, half way over.
-    Promise.all([this.world.prepareCrossing(), this.eastbound ? this.world.prepareDubai() : undefined]).then(() => {
+    Promise.all([this.world.prepareCrossing(), this.eastbound ? this.world.prepareDubai() : this.prepareHome?.()]).then(() => {
       if (request === this.generation) this.ready = true;
     }).catch((error) => {
       if (request !== this.generation) return;

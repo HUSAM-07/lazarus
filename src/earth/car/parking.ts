@@ -65,6 +65,7 @@ const UP = new Vector3(0, 1, 0), forward = new Vector3();
 
 /** Only these reserved curb spaces use the driveable coupe. The rest stay in the existing street batches. */
 export class CityParking implements Solids {
+  static readonly capacity = stops.length + 1;
   readonly cars: FleetCar[] = [];
   readonly moved: SolidBox[] = [];
   active = 0;
@@ -80,7 +81,7 @@ export class CityParking implements Solids {
   }
 
   init(street: ParkingStreet | undefined, hangar: CurbSpace) {
-    this.cars.push(new FleetCar(0, "Hangar GT", hangar));
+    this.cars[0] = new FleetCar(0, "Hangar GT", hangar);
     if (!street) return;
     for (const [name, s, e] of stops) {
       const near = fromGrid(s, e), curb = street.takeCurb(near.x, near.z, 240);

@@ -35,22 +35,39 @@ function contactMap(objects:SolidBox[],low:boolean){
 
 // ambientCG Tiles143. The two tangent-normal channels and roughness share one
 // sampler. Use the existing analytic material if decoding the asset fails.
-export async function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:boolean){
+export function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:boolean){
   if(typeof document==="undefined")return;
   const loader=new TextureLoader();
-  const [stone,bump]=await Promise.all(["stone","relief"].map(id=>
-    loader.loadAsync("/earth/marina-"+id+".jpg").catch(()=>null)));
-  if(!stone||!bump){stone?.dispose();bump?.dispose();return;}
-  stone.colorSpace=SRGBColorSpace;
-  for(const map of [stone,bump]){
-    map.wrapS=map.wrapT=RepeatWrapping;
-    map.anisotropy=low?2:4;
-  }
   const contact=contactMap(objects,low),before=mat.onBeforeCompile;
+  const stone={value:null as import("three").Texture|null},bump={value:null as import("three").Texture|null};
+  const ready={value:0};
+  let disposed=false,loading=false,retryAfter=0;
+  // Compile a single shader with procedural paving. Swap both maps together
+  // when the promenade comes into view, without a material recompile.
+  function approach(){
+    if(loading||disposed||performance.now()<retryAfter)return;
+    loading=true;
+    void Promise.all(["stone","relief"].map(id=>
+      loader.loadAsync(import.meta.env.BASE_URL+"earth/marina-"+id+".jpg").catch(()=>null)
+    )).then(([albedo,detail])=>{
+      if(disposed||!albedo||!detail){
+        albedo?.dispose();detail?.dispose();
+        loading=false;
+        retryAfter=performance.now()+15000;
+        return;
+      }
+      albedo.colorSpace=SRGBColorSpace;
+      for(const map of [albedo,detail]){
+        map.wrapS=map.wrapT=RepeatWrapping;
+        map.anisotropy=low?2:4;
+      }
+      stone.value=albedo;bump.value=detail;ready.value=1;
+    });
+  }
   mat.onBeforeCompile=(s,r)=>{
     before.call(mat,s,r);
-    Object.assign(s.uniforms,{qStone:{value:stone},qDetail:{value:bump},qShadow:{value:contact}});
-    s.fragmentShader="uniform sampler2D qStone,qDetail,qShadow;\n"+s.fragmentShader
+    Object.assign(s.uniforms,{qStone:stone,qDetail:bump,qReady:ready,qShadow:{value:contact}});
+    s.fragmentShader="uniform float qReady; uniform sampler2D qStone,qDetail,qShadow;\n"+s.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         vec3 micro=vec3(.5,.5,1.);
         float qSlope=vEarthWp.z<7210.?83./470.:-45./370.;
@@ -58,16 +75,18 @@ export async function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:
         vec2 path=vec2(qU,-vEarthWp.z)*.417;
         bool paved=dSurface>9.5 && dSurface<10.5;`)
       .replace("diffuseColor.rgb*=.72+.28*smoothstep(.11,.81,u);",`
+        if(qReady>.5){
         vec3 stone=texture2D(qStone,path).rgb;
         micro=texture2D(qDetail,path).rgb;
         // Match the measured stone colour to the darker red bands of the walk.
         vec3 band=mix(vec3(.98,1.065,1.19),vec3(.40,.307,.286),max(stripe,inlay));
         diffuseColor.rgb=mix(stone*band,diffuseColor.rgb,.105)*(.98+.05*wear);
-        diffuseColor.rgb*=.70+.30*smoothstep(.11,.78,u);`)
+        diffuseColor.rgb*=.70+.30*smoothstep(.11,.78,u);
+        }else diffuseColor.rgb*=.72+.28*smoothstep(.11,.81,u);`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        if(paved)roughnessFactor=clamp(.21+micro.b*.67,.35,.94);`)
+        if(paved&&qReady>.5)roughnessFactor=clamp(.21+micro.b*.67,.35,.94);`)
       .replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
-        if(paved){
+        if(paved&&qReady>.5){
           vec2 grad=(micro.rg-.5)*1.67;
           vec3 relief=vec3(grad.x,0.,-grad.y-qSlope*grad.x);
           normal=normalize(normal+mat3(viewMatrix)*relief);
@@ -86,5 +105,5 @@ export async function dressQuay(mat:MeshStandardMaterial,objects:SolidBox[],low:
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey=()=>"dubai-quay-stone-1";
-  return ()=>{contact.dispose();bump.dispose();stone.dispose();};
+  return {approach,dispose(){disposed=true;contact.dispose();bump.value?.dispose();stone.value?.dispose();}};
 }

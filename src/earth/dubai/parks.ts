@@ -1,4 +1,5 @@
 /** OpenStreetMap contributors, ODbL 1.0. See /earth/dubai-atlas.txt. */
+import {loadParks} from "./stream";
 import {parkWalks,type ParkWalk} from "./parkWalks";
 import {parkCanopy,type Plant} from "./parkCanopy";
 import {Group,ShapeUtils,Vector2,type Mesh} from "three";
@@ -25,18 +26,6 @@ const key=(x:number,z:number,n=TILE)=>Math.floor(x/n)*4096+Math.floor(z/n);
 const gap=(a:P2,b:P2)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const mix=(a:P2,b:P2,t:number):P2=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
 const unpack=(a:number[]):P2[]=>Array.from({length:a.length/2},(_,i)=>[a[i*2]*.5,a[i*2+1]*.5]);
-
-export async function loadParks():Promise<ParkData|null>{
-  try{
-    const res=await fetch(import.meta.env.BASE_URL+"earth/dubai-parks.json",{signal:AbortSignal.timeout(13000)});
-    if(!res.ok)return null;
-    const data:ParkData=await res.json();
-    if(data.version===1&&Array.isArray(data.parks))return data;
-  }catch{
-    // The base atlas retains its map of green space when the park dataset is unavailable.
-  }
-  return null;
-}
 
 function inside(p:P2,ring:P2[]){
   const [x,z]=p;
@@ -169,6 +158,19 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
       link(unpack(line),wide,w>29?paver:pathTone,sections);
       if(sections.length>before)mappedPaths++;
     }
+    const mask=sections.length>62?new Map<number,typeof sections>():undefined;
+    if(mask)for(const seg of sections){
+      const pad=seg.w*.5+3;
+      for(let x=Math.floor((Math.min(seg.a[0],seg.b[0])-pad)/15);x<=Math.floor((Math.max(seg.a[0],seg.b[0])+pad)/15);x++)
+        for(let z=Math.floor((Math.min(seg.a[1],seg.b[1])-pad)/15);z<=Math.floor((Math.max(seg.a[1],seg.b[1])+pad)/15);z++){
+          const k=x*4096+z,l=mask.get(k);if(l)l.push(seg);else mask.set(k,[seg]);
+        }
+    }
+    // A generated loop is used only in parks without mapped sections.
+    const onPath=(x:number,z:number,pad:number)=>{
+      const candidates=mask?mask.get(key(x,z,15)):sections;
+      return candidates?.some(q=>nearSegment(x,z,q.a[0],q.a[1],q.b[0],q.b[1],q.w*.5+pad))??false;
+    };
     const turf=turfTriangles,plantCount=trees;
     for(const polygon of rings){
       const boundary=polygon[0],pts=polygon.flat();
@@ -186,18 +188,11 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
         if(r>6&&loop.every(p=>inPolygon(p,polygon)))link(loop,name?2.35:1.8,running,sections);
       }
       const density=Math.max(name?8.6:10.25,Math.sqrt(span/(name?210:130)));
-      const mask=sections.length>62?new Map<number,typeof sections>():undefined;
-      if(mask)for(const seg of sections){
-        for(let x=Math.floor((Math.min(seg.a[0],seg.b[0])-6)/15);x<=Math.floor((Math.max(seg.a[0],seg.b[0])+6)/15);x++)
-          for(let z=Math.floor((Math.min(seg.a[1],seg.b[1])-6)/15);z<=Math.floor((Math.max(seg.a[1],seg.b[1])+6)/15);z++){
-            const k=x*4096+z,l=mask.get(k);if(l)l.push(seg);else mask.set(k,[seg]);
-          }
-      }
       for(let x=west+density*.30,i=0;x<east;x+=density,i++){
         for(let z=north+density*.31,j=0;z<south;z+=density,j++){
           const px=x+(noise(i,j,id)-.50)*density*.61,pz=z+(noise(i,j,id+1)-.50)*density*.63,y=height(px,pz);
           if(noise(i,j,id+2)<(kind==="garden"?.18:.35)||!inPolygon([px,pz],polygon)||!clear(px,pz,2.75)||blocks(px,pz,1.05,y))continue;
-          if((mask?.get(key(px,pz,15))??(mask?[]:sections)).some(s=>nearSegment(px,pz,...s.a,...s.b,s.w*.5+3.0)))continue;
+          if(onPath(px,pz,3))continue;
           const size=.75+.49*noise(i,j,id+3),palm=noise(i,j,id+4)>(kind==="garden"?.37:.66);
           tile(px,pz).plants.push({x:px,y,z:pz,turn:noise(i,j,id+5)*Math.PI*2,size,palm});
           solid(px,pz,.43*size,.43*size,y,3*size);
@@ -213,7 +208,6 @@ export async function createParks(ctx:EarthCtx,grid:CitySolids,survey?:Survey,da
     }
 
     routes.push(...parkWalks(sections));
-    const onPath=(x:number,z:number,pad:number)=>sections.some(q=>nearSegment(x,z,...q.a,...q.b,q.w*.5+pad));
     let run=name?26:17,count=0;
     for(const {a,b,w} of sections){
       const l=gap(a,b);

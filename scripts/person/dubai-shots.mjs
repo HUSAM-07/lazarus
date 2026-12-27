@@ -15,7 +15,7 @@ try{
       await Promise.all(["street/mesh","dubai/figure","dubai/figureMaterial","dubai/face","dubai/motion","dubai/neighbours"]
         .map(m=>import("/src/earth/"+m+".ts")));
     const L=window.__lab,r=L.person.root,people=new Neighbours();
-    const mat=figureMaterial(false);
+    const mat=figureMaterial(false,false,true);
     const crowd=new Crowd(figure(false),mat,8,{...DUBAI_PERSON,...motionLayout},"Cast");
     const expressions=residentExpressions(),move=bodyMotion();
     window.clothes=mat.uniforms;

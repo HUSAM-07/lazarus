@@ -164,7 +164,8 @@ export class PlayerMap {
       // On the first frame of ramp descent it is the ship that owns the exit position.
       if (view === "walking" && this.lastView === "flight" && Math.hypot(p.x-ship.x,p.z-ship.z)<140 && !car.suspended && Math.hypot(ship.x-car.position.x,ship.z-car.position.z)<160)
         this.target = gulfStops.length;
-      else if (view === "walking" && this.lastView === "flight") {
+      // Direct visits can start walking before there has been a flight frame.
+      else if (view === "walking" && (this.lastView === "flight" || this.lastView === undefined)) {
         let closest=120;
         for (let i=0;i<gulfStops.length;i++) {
           const d=Math.hypot(p.x-gulfStops[i].x,p.z-gulfStops[i].z);

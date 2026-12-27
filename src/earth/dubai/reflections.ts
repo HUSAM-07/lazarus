@@ -123,6 +123,9 @@ export function createCityProbe(ctx:EarthCtx,buildings:readonly Mesh[],extras:Ob
       proxies.set(source,proxy);mirror.add(proxy);
     }
     if(proxy instanceof InstancedMesh&&source instanceof InstancedMesh){
+      // Survey tile buffers can be resized between cube captures.
+      proxy.instanceMatrix=source.instanceMatrix;
+      if(mapped)proxy.instanceColor=source.instanceColor;
       proxy.count=source.count;
       proxy.boundingSphere=source.boundingSphere;
       proxy.frustumCulled=source.frustumCulled;

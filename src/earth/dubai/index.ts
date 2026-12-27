@@ -1,7 +1,7 @@
 import {createQuay} from "./marinaQuay";
 import {marinaWalks} from "./marinaLayout";
 import {createCityProbe} from "./reflections";
-import {createParks,loadParks} from "./parks";
+import {createParks} from "./parks";
 import {Workday} from "./workday";
 import {Metro} from "./metro";
 import {Rover} from "./rover";
@@ -12,7 +12,8 @@ import {createVenues} from "./venues";
 import {Motors} from "./motors";
 import {Launch} from "./launch";
 import {Airliner} from "./airliner";
-import {loadAtlas,Survey} from "./atlas";
+import {loadAtlas,loadParks} from "./stream";
+import {Survey} from "./atlas";
 import {CanvasTexture,Group,Mesh,type Material,type Object3D} from "three";
 import type {EarthCtx,EarthFrame,EarthModule,SolidBox,Solids} from "../types";
 import {buildDistrict,CitySolids} from "./city";
@@ -29,7 +30,7 @@ export {paintDubai} from "./map";
 export {DubaiNavigation} from "./navigation";
 export {DUBAI_SHADOWS} from "./shadows";
 
-export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
+export function createDubai():EarthModule&{releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
   const neighbours=new Neighbours(),motors=new Motors();
@@ -93,6 +94,7 @@ export function createDubai():EarthModule&{heightAt(x:number,z:number):number;/*
       streets=streetLife(ctx,district.roads,neighbours);object.add(streets.group);await ctx.breathe();
       planting=new Planting(ctx.renderer,propsMat(),buildings,ctx.quality==="low");object.add(planting.group);await ctx.breathe();await planting.plant(district.streets.blocks,ctx.breathe);
     },
+    releaseResidents(){streets?.releaseResidents();},
     shadowCasters:()=>casters,
     update(f:EarthFrame){if(!object.visible)return;metro?.update(f,workday?.minute??neighbours.minuteOfDay);parks?.update(f);quay?.update(f);workday?.update(f);venues?.update(f);express?.update(f);terrainUpdate?.(f.camera.position);districtUpdate?.(f.camera.position);arcade?.update(f.camera.position);stores?.update(f.camera.position);streets?.update(f);planting?.update(f.camera.position);probe?.update(f);water?.update(f);},
     dispose(){

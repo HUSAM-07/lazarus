@@ -1,0 +1,82 @@
+// Cold menu-to-play timings on a fresh browser profile. Works against a release build.
+import {open,sleep} from "./chrome.mjs";
+import {mkdirSync,writeFileSync} from "node:fs";
+import assert from "node:assert/strict";
+const [id="burj",dir]=process.argv.slice(2);
+if(dir)mkdirSync(dir,{recursive:true});
+const p=await open("about:blank",{width:1366,height:820,maxSeconds:230});
+const shot=async name=>{if(dir){const b=await p.shot(dir+"/"+name+".png");if(name==="street")assert.ok(b>4,name);}};
+try{
+  await p.send("Emulation.setFocusEmulationEnabled",{enabled:true});
+  await p.send("Page.bringToFront");
+  await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    performance.setResourceTimingBufferSize(2000);
+    window.longTasks=[];
+    new PerformanceObserver(list=>list.getEntries().forEach(e=>longTasks.push([Math.round(e.startTime),Math.round(e.duration)]))).observe({type:'longtask'});
+  `});
+  if(process.env.FALLBACK)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const nativeFetch=window.fetch;
+    window.fetch=(resource,options)=>String(resource).includes("dubai-survey-")
+      ?Promise.resolve(new Response("",{status:404})):nativeFetch(resource,options);
+    const Native=window.Worker;
+    window.Worker=class extends Native {
+      constructor(url,options){
+        if(String(url).includes("coast.worker"))throw Error("Terrain worker disabled for test");
+        super(url,options);
+      }
+    };
+  `});
+  if(process.env.RETURNING)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:'localStorage.setItem("lazarus.last-region","dubai")'});
+  await p.send("Page.navigate",{url:(process.env.GAME_URL??"http://127.0.0.1:4178")+"/play/"});
+  await p.until('document.querySelector("#menu") && !document.querySelector("#menu").classList.contains("hidden")',70);
+  const menu=Math.round(await p.ev("performance.now()"));
+  const [x,y]=await p.ev(`(()=>{const b=document.querySelector('#menu [data-action="${id}"]');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  if(process.env.HOVER){
+    await sleep(500); // allow menu animation to settle before moving the mouse
+    await p.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
+    await p.until(`document.querySelector('#menu [data-action="${id}"]').matches(':hover')`,2);
+  }
+  await sleep(Number(process.env.DWELL??180));
+  if(process.env.PROFILE){await p.send("Profiler.enable");await p.send("Profiler.start");}
+  const click=await p.ev(`(()=>{
+    window.start=performance.now();window.frames=[];window.seen=0;window.drawn=0;
+    requestAnimationFrame(function tick(){
+      frames.push(performance.now()-start);
+      if(!seen && document.querySelector(".gulf-credit")?.hidden===false && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
+      if(seen&&!drawn && document.querySelector(".player-map")?.hidden===false &&
+          (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away")))drawn=performance.now()-start;
+      if(frames.length<12000)requestAnimationFrame(tick);
+    });
+    return Math.round(start);
+  })()`);
+  for(const type of ["mousePressed","mouseReleased"])await p.send("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
+  console.log(id,"menu ms",menu,"click",click);
+  await p.until("window.seen>0 || document.body.innerText.includes('Dubai unavailable')",125);
+  assert.ok(await p.ev("seen"),"Dubai startup failed");
+  await p.until("window.drawn>0",15);
+  console.log("Click to Dubai HUD and first scene update (ms)",await p.ev("[Math.round(seen),Math.round(drawn)]"));
+  await sleep(400);
+  await shot("arrival");
+  if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
+  await sleep(900);await shot("one-second");
+  await sleep(5200);await shot("street");
+  const report=await p.ev(`(()=>{
+    const entries=performance.getEntriesByType('resource').map(e=>[e.name.split('/').at(-1),Math.round(e.startTime-start),Math.round(e.responseEnd-start),e.encodedBodySize,e.decodedBodySize]);
+    const times=frames.map((t,i)=>t-(frames[i-1]||0)).filter((_,i)=>frames[i]>drawn+1100).sort((a,b)=>a-b);
+    return {entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
+      stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
+  if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));
+  if(process.env.PROFILE)console.log(report.marks,report.entries.filter(e=>e[3]>80000||e[2]-e[1]>500));
+  console.log(report.heavy.slice(0,16),report.stats);
+  const fetched=name=>report.entries.some(([file])=>file===name);
+  if(process.env.FALLBACK)assert.ok(fetched("dubai-atlas.bin"),"Missing map fallback");
+  if(id==="burj"){
+    assert.ok(!fetched("marina-stone.jpg")&&!fetched("marina-relief.jpg"));
+    for(let i=4;i<8;i++)assert.ok(!fetched(i+".bin"),"Unnecessary Marina scan");
+  }
+  if(id==="waterfront"||id==="marina")assert.ok(fetched("marina-stone.jpg")&&fetched("marina-relief.jpg"));
+  assert.ok(await p.ev('document.querySelector("#pause").classList.contains("hidden")'),"Paused on arrival");
+  if(process.env.HOVER||process.env.RETURNING)assert.ok(report.entries.some(e=>e[0].startsWith("dubai-")&&e[1]<0),"No Dubai warmup");
+  assert.deepEqual(p.errors,[]);
+} catch(e){await shot("error");console.log(await p.ev("document.body.innerText.slice(-530)"));throw e;}
+finally{await p.close()}

@@ -7,7 +7,7 @@ import { open, sleep } from "./chrome.mjs";
 
 const out = process.env.TEST_OUT ?? join(tmpdir(), "lazarus-city-cars");
 mkdirSync(out, { recursive: true });
-const page = await open((process.env.GAME_URL ?? "http://localhost:5198") + "/?bench&mission=m11", { width: 1280, height: 800, maxSeconds: 180 });
+const page = await open((process.env.GAME_URL ?? "http://localhost:5198") + "/play/?bench&mission=m11", { width: 1280, height: 800, maxSeconds: 180 });
 const earth = "__saad.earthSide", car = earth + ".car", walk = earth + ".walk";
 const tap = async key => {
   await page.ev(`__saad.input.press("${key}")`);
@@ -38,7 +38,7 @@ try {
   await page.until(`${car}.pickupNear(${walk}.position) === ${first.id} && ${walk}.prompt?.key === 'G'`, 12);
   await page.until(`__saad.camera.position.distanceTo(${walk}.position)<4`, 15);
   assert.ok(await page.shot(join(out,"curb.png")) > 9);
-  const cost = await page.ev(`(() => {const m=${earth}.world.street.object.getObjectByName("Driveable curb cars");return {draws:m.count ? 1 : 0, visible:m.count, tris:m.geometry.index.count/3}})()`);
+  const cost = await page.ev(`(() => {const m=${earth}.world.scene.getObjectByName("Driveable curb cars");return {draws:m.count ? 1 : 0, visible:m.count, tris:m.geometry.index.count/3}})()`);
   assert.equal(cost.draws,1); console.log("Parked fleet render batch",cost);
   await tap("KeyG"); await page.until(`${walk}.state === "driving" && ${car}.vehicleId===${first.id}`, 20);
   assert.ok(await page.ev(`Math.abs(${car}.body.damage-.16)<.001`));
@@ -69,7 +69,7 @@ try {
     const hidden=!street.traffic.parked.includes(slot.box) && c.pickupNear(p)===null;
     c.syncParkedPose(slot.id,p,q,false);
     const visible=street.traffic.parked.includes(slot.box) && c.pickupNear(p)===slot.id;
-    const far=street.object.getObjectByName("Distant curb cars");
+    const far=${earth}.world.scene.getObjectByName("Distant curb cars");
     return {before,hidden,visible,selected:c.vehicleId,tris:far.geometry.index.count/3};
   })()`);
   assert.ok(parked.before && parked.hidden && parked.visible && parked.selected===square.id,"secured cargo stops blocking traffic and releases as the same car");

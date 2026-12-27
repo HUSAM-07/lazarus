@@ -1,9 +1,9 @@
-import { ShaderMaterial, SRGBColorSpace, TextureLoader } from "three";
+import { ShaderMaterial } from "three";
 import { scanSurface, SCAN_VERTEX, SCAN_FRAGMENT } from "../../person/scan";
 import { CITY_FRAGMENT, CITY_VERTEX } from "../city/glsl";
 import { earthUniforms } from "../light";
 import { AIR_FRAGMENT, AIR_VERTEX, PAINT_GLSL } from "../street/mesh";
-import { dubaiPortraits } from "./face";
+import { crowdTexture, dubaiPortraits } from "./face";
 import { DUBAI_FRAGMENT_GLSL, DUBAI_VERTEX_GLSL } from "./faceShader";
 
 const varyings = /* glsl */ `
@@ -501,19 +501,16 @@ void main(){
 }
 `;
 
-function loadWardrobe(){
-  const ready={value:0};
-  const cloth=new TextureLoader().load(import.meta.env.BASE_URL+"earth/dubai-wardrobe.jpg",()=>{ready.value=1;});
-  cloth.colorSpace=SRGBColorSpace;
-  cloth.anisotropy=4;
-  return {uWardrobe:{value:cloth},uWardrobeReady:ready};
-}
-
-let wardrobe: ReturnType<typeof loadWardrobe> | undefined;
-export function figureMaterial(low:boolean, visitor=false){
-  return new ShaderMaterial({
-    uniforms:{...earthUniforms,...scanSurface(),...dubaiPortraits(visitor),...(wardrobe??=loadWardrobe())},
+const wardrobe=crowdTexture("dubai-wardrobe.jpg");
+export function figureMaterial(low:boolean, visitor=false, eager=false){
+  const {request,...portraits}=dubaiPortraits(visitor);
+  const material=new ShaderMaterial({
+    uniforms:{...earthUniforms,...scanSurface(),...portraits,uWardrobe:wardrobe.map,uWardrobeReady:wardrobe.ready},
     defines:{DUBAI_RESIDENT:"",...(low?{LOW:""}:{}),...(visitor?{DUBAI_VISITOR:""}:{})},
     vertexShader,fragmentShader,
   });
+  const load=()=>{request();wardrobe.request();};
+  material.onBeforeRender=load;
+  if(eager)load();
+  return material;
 }

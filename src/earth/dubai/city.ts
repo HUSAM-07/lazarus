@@ -212,7 +212,7 @@ export async function buildDistrict(ctx:EarthCtx,mat:Material,solids:CitySolids,
   }
   let lastX=Infinity,lastZ=Infinity,lastY=Infinity;
   function update(p:Vector3){
-    if((lastX-p.x)**2+(lastZ-p.z)**2+(lastY-p.y)**2<38**2)return;
+    if((lastX-p.x)**2+(lastZ-p.z)**2+(lastY-p.y)**2<38**2)return survey?.streamStep();
     lastX=p.x;lastZ=p.z;lastY=p.y;
     // On foot keep the skyline silhouettes, reserving shop-height detail
     // for districts close enough to see. Restore the wider ring on climb.

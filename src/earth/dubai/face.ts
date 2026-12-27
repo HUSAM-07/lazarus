@@ -1,4 +1,4 @@
-import { Color, SRGBColorSpace, TextureLoader, Vector4 } from "three";
+import { Color, SRGBColorSpace, TextureLoader, type Texture, Vector4 } from "three";
 
 // Body scales relative to the 1.76 m base mesh. The camera uses the same eye line.
 export const residentScale = [.953, 1.032, .994, .971, .989, .94, .928, 1.008];
@@ -90,14 +90,32 @@ type FaceReference = {eye:readonly number[]; lip:readonly number[]; nose:readonl
   chin:number; hairline:readonly number[]; skin:number; hair:number};
 export const visitorScale = [.912,1.06,1.038,.966,.958,.986,.942,1.012];
 
+// All LODs share each sheet. Request it only for a crowd that has a draw.
+export function crowdTexture(file:string){
+  const map={value:null as Texture|null},ready={value:0};
+  let retryAfter=0;
+  function request(){
+    if(map.value||performance.now()<retryAfter)return;
+    const texture=new TextureLoader().load(import.meta.env.BASE_URL+"earth/"+file,()=>{
+      ready.value=1;
+    },undefined,()=>{
+      texture.dispose();
+      map.value=null;
+      retryAfter=performance.now()+15000;
+    });
+    texture.colorSpace=SRGBColorSpace;
+    texture.anisotropy=4;
+    map.value=texture;
+  }
+  return {map,ready,request};
+}
+
 function loadPortraits(url: string, faces: readonly FaceReference[], scales: readonly number[]) {
-  const ready = { value: 0 };
-  const texture = new TextureLoader().load(import.meta.env.BASE_URL + "earth/" + url, () => { ready.value = 1; });
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
+  const {map,ready,request}=crowdTexture(url);
   const rows = (get: (face: FaceReference, id: number) => Vector4) => ({ value: faces.map(get) });
   return {
-    uDubaiPortrait: { value: texture },
+    request,
+    uDubaiPortrait: map,
     uDubaiPortraitReady: ready,
     uDubaiEyes: rows(f => new Vector4(f.eye[0] / 384, f.eye[1] / 512, f.eye[2] / 384, f.eye[3] / 512)),
     uDubaiMouth: rows(f => new Vector4(f.lip[2] / 384, f.lip[3] / 512, f.lip[0] / 384, f.lip[4] / 384)),

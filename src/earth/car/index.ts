@@ -97,6 +97,7 @@ export function createCar(deps: CarDeps) {
   const camera = new CarCamera(ground, solids, hit);
   const nyParking = new CityParking(), gulfParking = new CityParking();
   let parking = nyParking;
+  nyParking.init(undefined, {x:CAR_BAY.x,y:FIELD.elevation,z:CAR_BAY.z,angle:Math.PI});
   gulfParking.init(undefined, DXB_CAR);
   for (const bay of GULF_CARS) gulfParking.cars.push(new FleetCar(gulfParking.cars.length,bay.name,bay));
   const inDubai = () => parking === gulfParking;
@@ -317,7 +318,25 @@ export function createCar(deps: CarDeps) {
     remember();
   }
 
+  // The shared car and parked fleet have no dependency on Manhattan's roads.
+  let fleet:Promise<void>|undefined;
+  function prepareFleet(breathe:()=>Promise<void>){
+    return fleet ??= (async()=>{
+      await model.init({breathe,quality:deps.quality});
+      if(street?.object){
+        for(const distant of [false,true]){
+          const shape=await model.makeParkedShape(breathe,distant);
+          const view=new ParkedView(Math.max(CityParking.capacity,gulfParking.cars.length),shape,distant);
+          curbViews.push(view);
+          (deps.sharedScene ?? street.object).add(view.object);
+        }
+      }
+      ready=true;
+    })();
+  }
+
   return {
+    prepareFleet,
     renderer,
     // Both fleets retain their own parking poses and damage. Reuse the detailed car and cockpit.
     navigate(goal: NonNullable<Place["destination"]>) {
@@ -439,20 +458,16 @@ export function createCar(deps: CarDeps) {
 
     /** Build it, once the world stands (the city's plan has to be there). Never blocks longer than `breathe` allows. */
     async init(breathe: () => Promise<void>) {
-      await model.init({ breathe, quality: deps.quality });
+      await prepareFleet(breathe);
       roads = await Roads.make(deps.plan(), breathe);
       await breathe();
       chart = new Chart(roads);
+      // The intercity return can prepare New York while the Dubai fleet is
+      // active. Leave the current rigid body, navigation and camera alone.
+      nyParking.init(street?.takeCurb ? street as ParkingStreet : undefined, {x:CAR_BAY.x,y:FIELD.elevation,z:CAR_BAY.z,angle:Math.PI});
+      if (inDubai()) return;
       toHangar();
-      parking.init(street?.takeCurb ? street as ParkingStreet : undefined, { x: body.position.x, y: body.position.y, z: body.position.z, angle: Math.PI });
-      if (street?.object && parking.cars.length > 1) {
-        for (const distant of [false, true]) {
-          const shape = await model.makeParkedShape(breathe, distant);
-          const view = new ParkedView(Math.max(parking.cars.length, gulfParking.cars.length), shape, distant);
-          curbViews.push(view);
-          (deps.sharedScene ?? street.object).add(view.object);
-        }
-      }
+      remember();
       screen.refresh();
       telemetry(1);
       chart.draw(document.createElement("canvas").getContext("2d")!, 0, 0, 64, 400, place, TIMES_SQUARE);

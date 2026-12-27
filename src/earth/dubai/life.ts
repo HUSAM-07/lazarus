@@ -128,7 +128,9 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   group.add(locals.mesh);
   // Keep the original instance until all three assets have decoded. A
   // resident beyond the far boundary releases textures and pending work.
-  const scans=neighbours.actors.map(()=>({
+  let loading=0;
+  const scans=neighbours.actors.map(a=>({
+    id:a.id, distanceSq:Infinity, retryAfter:0, failures:0,
     request:undefined as AbortController|undefined, body:undefined as ScannedBody|undefined
   }));
   function release(slot:typeof scans[number]){
@@ -136,24 +138,40 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     slot.request=undefined;
     slot.body?.dispose();
     slot.body=undefined;
+    slot.failures=slot.retryAfter=0;
   }
-  function stream(id:number,distanceSq:number){
-    const slot=scans[id];
-    if(slot.body)slot.body.mesh.visible=false;
-    if(distanceSq>145*145){
-      if(slot.request)release(slot);
-    }else if(distanceSq<90*90 && !slot.request && typeof createImageBitmap==="function"){
-      const request=slot.request=new AbortController();
-      loadScannedBody(id,request.signal,low).then(body=>{
+  // Bound simultaneous downloads and image decodes. Re-evaluate priorities
+  // from the live camera instead of retaining a queue after a fast trip.
+  function stream(p:{x:number;y:number;z:number}){
+    for(const a of neighbours.actors){
+      const slot=scans[a.id];
+      if(slot.body)slot.body.mesh.visible=false;
+      slot.distanceSq=(a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2;
+      if(slot.distanceSq>145*145 && slot.request)release(slot);
+    }
+    if(typeof createImageBitmap!=="function")return;
+    const now=performance.now();
+    while(loading<2){
+      let next:typeof scans[number]|undefined;
+      for(const slot of scans){
+        if(slot.request||slot.retryAfter>now||slot.distanceSq>=90*90)continue;
+        if(!next || slot.distanceSq<next.distanceSq)next=slot;
+      }
+      if(!next)break;
+      const slot=next,request=slot.request=new AbortController();
+      loading++;
+      loadScannedBody(slot.id,request.signal,low).then(body=>{
         if(request.signal.aborted){body.dispose();return;}
         body.mesh.visible=false;
         slot.body=body;
         group.add(body.mesh);
       }).catch(error=>{
-        if(!request.signal.aborted)console.warn("Resident scan unavailable",id,error);
-      });
+        if(request.signal.aborted)return;
+        slot.request=undefined;
+        slot.retryAfter=performance.now()+Math.min(60000,2500*2**slot.failures++);
+        if(slot.failures===1)console.warn("Resident scan unavailable",slot.id,error);
+      }).finally(()=>{loading--;});
     }
-    return slot.body;
   }
   // At most three close grooms, one draw. Beyond a few metres the existing
   // silhouette and the shaded clumps read the same at screen resolution.
@@ -232,9 +250,9 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     carCount=cars.count=contacts.count=0;for(const bin of bins)bin.length=0;pedestrians.open();
     locals.open();
     strands?.open();
+    stream(p);
     for(const a of neighbours.actors){
-      const distanceSq=(a.x-p.x)**2+(a.z-p.z)**2+(a.y-p.y)**2;
-      const scan=stream(a.id,distanceSq);
+      const {body:scan,distanceSq}=scans[a.id];
       if(!a.visible || distanceSq>120**2)continue;
       const o=locals.next(),d=locals.data;
       d[o]=a.x;d[o+1]=a.y;d[o+2]=a.z;d[o+3]=a.yaw;
@@ -364,5 +382,6 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     contacts.visible=contacts.count>0;contacts.instanceMatrix.needsUpdate=true;
     cars.visible=cars.count>0;cars.instanceMatrix.needsUpdate=true;if(cars.instanceColor)cars.instanceColor.needsUpdate=true;pedestrians.flush();
   }
-  return {group,update,query,dispose(){scans.forEach(release);strands?.dispose();detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
+  const releaseResidents=()=>scans.forEach(release);
+  return {group,update,query,releaseResidents,dispose(){releaseResidents();strands?.dispose();detailed?.dispose();signalArt.dispose();for(const s of shades)s.dispose();}};
 }

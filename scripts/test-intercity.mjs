@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import {open,sleep} from "./chrome.mjs";
 
-const url = (process.env.GAME_URL ?? "http://localhost:5198") + "/?mission=intercity";
+const direct = process.argv.includes("--from-dubai");
+const url = (process.env.GAME_URL ?? "http://localhost:5198") + "/play/?mission=" + (direct ? "dubai" : "intercity");
 const p = await open(url,{width:1280,height:800,maxSeconds:225});
 const tap = async code => {
   await p.ev(`i.press("${code}")`); await sleep(140);
@@ -51,28 +52,37 @@ const route = async dubai => {
 try {
   await p.until('window.__saad?.earthSide?.active',110);
   await p.ev('window.e=__saad.earthSide;window.i=__saad.input;true');
-  await route(true);
-  await tap("KeyG");
-  await p.until('e.walk.state==="walking"',30);
-  await p.until('document.querySelector(".player-map").textContent.includes("Airport GT")',4);
-  await tap("KeyG");
-  await p.until('!e.walk.active && e.cargo.flightReady',30);
-  await sleep(2300);
-  // Preserve a Gulf vehicle and field when the planet hands the player to
-  // the orbital renderer. Repeat entry at the same spot to skip the coast.
-  const reentry = await p.ev(`(()=>{
-    const at={position:e.air.position.clone(),quaternion:e.air.quaternion.clone(),velocity:e.air.velocity.clone(),gear:true};
-    e.leave(true);__saad.goDown(at);
-    return [e.world.inDubai,e.car.position.x,e.world.ground.height.region];
-  })()`);
-  assert.deepEqual(reentry,[true,2355,"dubai"]);
-  await p.until("e.tele.landed",7);
-  await tap("KeyI");
-  await route(false);
-  await tap("KeyI");
-  await p.until('e.connection.phase==="climb"',4);
-  await tap("KeyI");
-  assert.equal(await p.ev('e.connection.phase'),"idle");
-  assert.deepEqual(p.errors,[]);
-  console.log("PASS unbroken flight, crew ramp, region after orbit handoff, return and climb cancellation");
+  if (direct) {
+    assert.deepEqual(await p.ev("[e.world.inDubai,e.world.ready]"),[true,false]);
+    await tap("KeyI");
+    await route(false);
+    assert.ok(await p.ev("e.ready && e.world.street.object.visible"));
+    assert.deepEqual(p.errors,[]);
+    console.log("PASS first visit to New York starting with only Dubai loaded");
+  } else {
+    await route(true);
+    await tap("KeyG");
+    await p.until('e.walk.state==="walking"',30);
+    await p.until('document.querySelector(".player-map").textContent.includes("Airport GT")',4);
+    await tap("KeyG");
+    await p.until('!e.walk.active && e.cargo.flightReady',30);
+    await sleep(2300);
+    // Preserve a Gulf vehicle and field when the planet hands the player to
+    // the orbital renderer. Repeat entry at the same spot to skip the coast.
+    const reentry = await p.ev(`(()=>{
+      const at={position:e.air.position.clone(),quaternion:e.air.quaternion.clone(),velocity:e.air.velocity.clone(),gear:true};
+      e.leave(true);__saad.goDown(at);
+      return [e.world.inDubai,e.car.position.x,e.world.ground.height.region];
+    })()`);
+    assert.deepEqual(reentry,[true,2355,"dubai"]);
+    await p.until("e.tele.landed",7);
+    await tap("KeyI");
+    await route(false);
+    await tap("KeyI");
+    await p.until('e.connection.phase==="climb"',4);
+    await tap("KeyI");
+    assert.equal(await p.ev('e.connection.phase'),"idle");
+    assert.deepEqual(p.errors,[]);
+    console.log("PASS unbroken flight, crew ramp, region after orbit handoff, return and climb cancellation");
+  }
 } finally { await p.close(); }

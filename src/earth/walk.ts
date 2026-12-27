@@ -245,7 +245,9 @@ export class EarthWalk {
     if (this.state === "aboard" || dt <= 0) return;
     this.time = time;
     // Fetched and compiled while he walks over.
-    if (!this.arms && this.person && this.car?.ready) this.arms = new DriverArms(this.car.renderer, this.person, this.car.model);
+    if (!this.arms && this.person && this.car?.ready &&
+        (this.driving || this.position.distanceToSquared(this.car.position)<24**2 ||
+         this.car.fleetCars.some(c=>c.position.distanceToSquared(this.position)<24**2))) this.arms = new DriverArms(this.car.renderer, this.person, this.car.model);
     if (this.driving) return this.ride(dt, input);
     this.ship.updateMatrixWorld(true);
     if (this.state === "ladderDown" || this.state === "ladderUp") return this.climb(dt);

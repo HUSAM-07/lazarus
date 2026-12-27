@@ -57,6 +57,36 @@ const material = new MeshStandardMaterial(), solids = new CitySolids(), service 
 forRoads(road => {if (connector(road)) service.push(road);});
 const ctx = {quality: "high", breathe: async () => {}};
 await survey.build(ctx, material, solids, service, []);
+// The complete spatial index remains available for collision while renderer
+// buffers follow the camera. Simulate a teleport with road jobs outstanding.
+const streaming=survey.group.userData;
+const checkBuffers=()=>{
+  for(const group of [survey.group,survey.reflection])group.traverse(m=>{
+    if(!m.isInstancedMesh)return;
+    assert.ok(m.count<=m.instanceMatrix.count,m.name+" has too few matrices");
+    if(m.instanceColor)assert.ok(m.count<=m.instanceColor.count,m.name+" has too few colours");
+  });
+};
+const downtown=new Vector3(0,7,270);
+survey.update(downtown,false);
+assert.ok(streaming.roadTiles>0 && streaming.roadTiles<streaming.tiles);
+assert.ok(streaming.residentFootprints>0 && streaming.residentFootprints<streaming.houses);
+const initial=streaming.roadTiles;
+checkBuffers();
+for(let k=0;k<streaming.tiles;k++)survey.streamStep();
+const arrived=streaming.roadTiles;
+assert.ok(arrived>initial);
+survey.update(new Vector3(-500,7,7100),true);
+checkBuffers();
+survey.update(new Vector3(50000,5000,50000),true);
+survey.streamStep();
+assert.equal(streaming.roadTiles,0);
+checkBuffers();
+survey.update(downtown,false);
+for(let k=0;k<streaming.tiles;k++)survey.streamStep();
+assert.equal(streaming.roadTiles,arrived);
+checkBuffers();
+console.log("GPU residency",streaming);
 const layer = await createParks(ctx, solids, survey, parks);
 assert.ok(layer.stats.parks > 1100 && layer.stats.mappedPaths > 3900 && layer.stats.trees > 6000);
 assert.ok(layer.stats.names > 80 && layer.stats.tiles < 380);
