@@ -4,7 +4,7 @@ import type { EarthCtx, EarthFrame, EarthModule } from "../types";
 import { Atmosphere, horizonY, skySlice, sunlightAt } from "./atmosphere";
 import { Dome, ENV_GLSL, SkyReflections } from "./dome";
 import { EARTH_CURVE_GLSL, EARTH_LIGHT_GLSL, earthUniforms, fillAt, SHADOW_LAYERS } from "./glsl";
-import { ShipShadow, StaticShadows, type ShadowPlan } from "./shadows";
+import { NEW_YORK_SHADOWS, ShipShadow, StaticShadows, type ShadowPlan } from "./shadows";
 
 /** Stands in the shader once sky light and reflections have the open air's values: patches that change them indoors go here. */
 export const INDIRECT_DONE = "/* earth: indirect light done */";
@@ -82,7 +82,7 @@ export interface EarthLight extends EarthModule {
   /** Pre-filtered sky at the camera's height, for the ship's envMap. Changes with altitude (same size and type: no recompile): read it every frame. */
   readonly env: Texture | null;
   /** Build the static shadow of terrain and `casters` (call once they exist). */
-  bakeShadows(ctx: EarthCtx, casters: Object3D[]): Promise<void>;
+  bakeShadows(ctx: EarthCtx, casters: Object3D[], fieldOnly?: boolean): Promise<void>;
   /** The same for a second region with maps of its own. They wait until `useRegion(true)`. */
   bakeRegion(ctx: EarthCtx, casters: Object3D[], plan: ShadowPlan): Promise<void>;
   /** Whose shadows every surface reads: the second region's, or New York's. */
@@ -126,7 +126,9 @@ export function createLight(): EarthLight {
       renderer = ctx.renderer;
       air = new Atmosphere(renderer);
       const fast=ctx.fastStart;
-      await air.bake(ctx.breathe,fast);
+      const background=Dome.create(renderer,ctx.breathe);
+      ship = new ShipShadow(renderer, u.eShipPos.value as Vector4);
+      await Promise.all([air.bake(ctx.breathe,fast),ship.compile(ctx.breathe)]);
       u.eSkyTex.value = air.sky.texture;
       u.eAirTex.value = air.haze.texture;
       const amb = u.eAmb.value as Vector3[];
@@ -134,20 +136,24 @@ export function createLight(): EarthLight {
       (u.eSkyColor.value as Vector3).copy(amb[0]).add(amb[2]);
       await reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe,fast);
       env = reflections.ground;
-      dome = await Dome.create(renderer, ctx.breathe);
+      dome = await background;
       await ctx.breathe();
-      ship = new ShipShadow(renderer, u.eShipPos.value as Vector4);
-      await ship.compile(ctx.breathe);
       u.eShipTex.value = ship.texture;
       // Same light set-up as the space scene (1 directional + 1 ambient): the ship's shaders don't recompile.
       // The sky's light comes from the environment map, so the ambient lamp is only a floor.
       ctx.scene.environment = reflections.ground;
       ctx.scene.add(lamp, lamp.target, new AmbientLight(0x9db8e0, 0.06), dome.group);
     },
-    async bakeShadows(ctx, casters) {
-      shadows ??= new StaticShadows(ctx.renderer, size(ctx));
-      home = { shadows, rects: blank(), texels: blank() };
-      await shadows.bake(ctx, casters, home.rects, home.texels);
+    async bakeShadows(ctx, casters, fieldOnly = false) {
+      // The field is graded flat. Keep its sun map bound while the final
+      // terrain and city strips bake, then swap all uniforms together.
+      const next = new StaticShadows(ctx.renderer, size(ctx), fieldOnly ? {...NEW_YORK_SHADOWS,flat:true} : NEW_YORK_SHADOWS);
+      const maps = { shadows: next, rects: blank(), texels: blank() };
+      try { await next.bake(ctx, casters, maps.rects, maps.texels); }
+      catch (error) { next.dispose(); throw error; }
+      shadows?.dispose();
+      shadows = next;
+      home = maps;
       show();
     },
     async bakeRegion(ctx, casters, plan) {

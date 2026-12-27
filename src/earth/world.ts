@@ -10,9 +10,11 @@ import { createNature } from "./nature";
 import { TimesSquare } from "./square";
 import { SolidHub } from "./solids";
 import { createStreet } from "./street";
+import { arrivalGround } from "./terrain/arrival";
 import { createTerrain } from "./terrain";
 import type { EarthCtx, EarthFrame, EarthModule, HeightField } from "./types";
 import { createWater } from "./water";
+import { districtCode } from "./dubai/stream";
 import type { DubaiNavigation } from "./dubai/navigation";
 import type { CrossingGround } from "./crossing/ground";
 import type { Under } from "./crossing/globe";
@@ -39,12 +41,20 @@ export class EarthWorld {
   // Construction queries for New York must never use Dubai collisions, even
   // if the return flight starts while the player is still over the Gulf.
   private readonly homeSolids = new SolidHub();
-  private sky = new Map<EarthModule, Promise<void>>();
+  private jobs = new Map<EarthModule, Promise<void>>();
+  private installed = new Set<EarthModule>();
+  private buildingHome=false;
+  private fieldJob?: Promise<void>;
+  private transit?: Promise<void>;
+  private apron?: ReturnType<typeof arrivalGround>;
+  fieldReady = false;
   readonly ground = new Ground(this.terrain, this.solids);
   readonly gulfSolids = new SolidHub();
   inDubai = false;
   private gulf: EarthModule[] = [];
   private preparingGulf?: Promise<void>;
+  private resumeGulf?: ()=>void;
+  private demandGulf?: ()=>void;
   private gulfHeight?: HeightField;
   dubaiDistrict?: ReturnType<typeof import("./dubai").createDubai>;
   dubaiMap?: HTMLCanvasElement;
@@ -86,27 +96,105 @@ export class EarthWorld {
   // in-flight promises too, including a region change during loading.
   private initPart(m: EarthModule, ctx: EarthCtx) {
     const shared = m === this.light || m === this.clouds;
-    const existing = this.sky.get(m);
+    const existing = this.jobs.get(m);
     if (existing) return existing;
     const job = (async () => {
       await m.init(ctx);
       if (m.object) {
-        if (!shared && this.inDubai) m.object.visible = false;
+        if (this.fieldReady && !shared) {
+          await this.compileObject(m.object);
+          await ctx.breathe();
+        }
+        if (!shared && (this.inDubai || this.aloft >= 1)) m.object.visible = false;
         this.scene.add(m.object);
       }
       if (m.solids) this.homeSolids.add(m.solids);
+      this.installed.add(m);
+      if (m === this.terrain) {
+        this.apron?.dispose();
+        this.apron = undefined;
+      }
     })();
-    if (shared) {
-      this.sky.set(m, job);
-      void job.catch(() => this.sky.delete(m));
-    }
+    this.jobs.set(m, job);
+    void job.catch(() => this.jobs.delete(m));
     return job;
+  }
+
+  private compileObject(object:Object3D){
+    const prev=this.renderer.getRenderTarget();
+    try{
+      if(this.renderTarget)this.renderer.setRenderTarget(this.renderTarget());
+      return this.renderer.compileAsync(object,this.camera,this.scene).then(()=>{});
+    }finally{this.renderer.setRenderTarget(prev);}
+  }
+
+  private startupContext():EarthCtx {
+    let started=performance.now();
+    return {
+      renderer:this.renderer,scene:this.scene,camera:this.camera,quality:this.quality,
+      height:this.terrain,solids:this.homeSolids,fastStart:()=>this.hurry,
+      breathe:async()=>{
+        if(performance.now()-started<(this.hurry?22:7))return;
+        await new Promise<void>(resolve=>this.hurry?setTimeout(resolve,0):requestAnimationFrame(()=>resolve()));
+        started=performance.now();
+      },
+    };
+  }
+
+  private hangarHold?:Promise<void>;
+  private resumeHangar?:()=>void;
+
+  // Stop speculative airport lighting and mesh work at the next yield
+  // if Dubai wins. Reuse the same job for a later return flight.
+  pauseHangar(){
+    if(this.fieldJob || this.buildingHome || this.installed.has(this.airport) || !this.jobs.has(this.airport))return;
+    this.hangarHold??=new Promise<void>(r=>{this.resumeHangar=r;});
+  }
+  private releaseHangar(){
+    this.resumeHangar?.();
+    this.hangarHold=this.resumeHangar=undefined;
+  }
+  prepareHangar(){
+    const ctx=this.startupContext(),yieldTime=ctx.breathe;
+    ctx.breathe=async()=>{
+      if(this.hangarHold)await this.hangarHold;
+      await yieldTime();
+    };
+    return this.initPart(this.airport,ctx);
+  }
+
+  prepareSky(){
+    const ctx=this.startupContext();
+    // These passes are independent of the region's height or geometry.
+    ctx.fastStart=()=>true;
+    return Promise.all([this.light,this.clouds].filter(m=>!this.skip.has(m.name)).map(m=>this.initPart(m,ctx)));
+  }
+
+  /** Direct starts use the exact airfield. No terrain readback, road graph
+   * or downtown geometry is needed to move around the hangar or fly. */
+  prepareField(){
+    this.releaseHangar();
+    return this.fieldJob ??= (async()=>{
+      const ctx=this.startupContext();
+      await Promise.all([this.prepareSky(),this.initPart(this.airport,ctx)]);
+      this.apron=arrivalGround(this.terrain);
+      this.airport.object!.add(this.apron.mesh);
+      await Promise.all([
+        this.compileObject(this.airport.object!),
+        this.light.bakeShadows(ctx,this.airport.shadowCasters(),true),
+      ]);
+      this.fieldReady=true;
+      performance.mark("earth:field");
+    })();
   }
 
   /** Build everything, a few milliseconds at a time (`eager`: flat out, for a loading screen). */
   async build(eager = false) {
+    this.buildingHome=true;
+    this.releaseHangar();
+    if(this.fieldJob)await this.fieldJob;
     let sliceStart = performance.now();
-    const budget = eager ? 60 : 7;
+    const budget = eager ? 60 : this.fieldReady ? 5 : 7;
     const ctx: EarthCtx = {
       renderer: this.renderer,
       scene: this.scene,
@@ -159,10 +247,15 @@ export class EarthWorld {
   }
 
   private background(ctx:EarthCtx):EarthCtx {
-    let started=performance.now();
+    let started=performance.now(), previous=0, budget=2.5;
     return {...ctx,fastStart:()=>false,breathe:async()=>{
-      if(performance.now()-started<2.5)return;
-      await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+      if(performance.now()-started<budget)return;
+      const now=await new Promise<number>(r=>requestAnimationFrame(r));
+      // Stay under a quarter of a display interval, and back off after a
+      // missed frame. A 120 Hz panel gets shorter batches than a 60 Hz one.
+      const dt=now-previous;
+      budget=dt>21 ? 1.5 : Math.min(4,dt*.24,budget+.25);
+      previous=now;
       started=performance.now();
     }};
   }
@@ -171,20 +264,35 @@ export class EarthWorld {
     return this.modules.filter((m) => !this.skip.has(m.name)).flatMap((m) => m.shadowCasters?.() ?? []);
   }
 
-  /** Build the second region only for a flight that visits it. Keep both local coordinate frames small. */
-  prepareDubai() {
-    return this.preparingGulf ??= this.buildDubai().catch(error => {
-      this.preparingGulf = undefined;
-      throw error;
-    });
+  // On a new desktop visit the compact district can use idle menu time.
+  // A different selection parks that work before any more expensive batches.
+  pauseDubai(){
+    if(this.demandGulf)this.pausedGulf=true;
+  }
+  private pausedGulf=false;
+  async prepareDubai(speculative=false,deferTransit=false) {
+    if (!speculative) {
+      this.pausedGulf=false;
+      this.resumeGulf?.();
+      this.demandGulf?.();
+      this.resumeGulf=this.demandGulf=undefined;
+    }
+    if(!this.preparingGulf){
+      const demand=speculative ? new Promise<void>(r=>{this.demandGulf=r;}) : undefined;
+      this.preparingGulf=this.buildDubai(demand).catch(error=>{
+        this.preparingGulf=undefined;
+        throw error;
+      });
+    }
+    await this.preparingGulf;
+    if(!deferTransit && !speculative)await this.transit;
   }
 
-  private async buildDubai() {
-    const [{ createDubai, paintDubai, DubaiNavigation, DUBAI_SHADOWS }, { createDubaiLandmarks }] = await Promise.all([
-      import("./dubai"), import("./dubai/landmarks"),
-    ]);
+  private async buildDubai(demand?:Promise<void>) {
+    const [{ createDubai, paintDubai, DubaiNavigation, DUBAI_SHADOWS }, { createDubaiLandmarks }] = await districtCode();
     performance.mark('earth:gulf');
-    const district = createDubai(), landmarks = createDubaiLandmarks();
+    if(this.pausedGulf)await new Promise<void>(r=>{this.resumeGulf=r;});
+    const district = createDubai(demand), landmarks = createDubaiLandmarks();
     const terrain = this.terrain;
     const height: HeightField = {
       region: "dubai",
@@ -196,46 +304,40 @@ export class EarthWorld {
       forestAt: () => 0,
     };
     let started = performance.now();
+    let waiting:Promise<void>|undefined;
     const ctx: EarthCtx = {
       renderer: this.renderer, scene: this.scene, camera: this.camera, quality: this.quality,
       solids: this.gulfSolids, fastStart:()=>this.hurry, height,
       breathe: async () => {
-        if (performance.now() - started < (this.hurry ? 18 : 6)) return;
+        if(this.pausedGulf)await (waiting??=new Promise<void>(r=>{this.resumeGulf=r;}));
+        if (performance.now() - started < (this.hurry ? 24 : 8)) return;
         await new Promise<void>(resolve => this.hurry ? setTimeout(resolve, 0) : requestAnimationFrame(() => resolve()));
         started = performance.now();
       },
     };
     const modules = [district, landmarks];
     try {
-      const sky = () => Promise.all([this.light,this.clouds]
-        .filter(m=>!this.skip.has(m.name)).map(m=>this.initPart(m,ctx)));
-      const assemble = async () => {
-        for (const part of modules) await part.init(ctx);
-      };
-      await Promise.all([sky(), assemble()]);
-      performance.mark('earth:assembled');
-      // Compile the variant used by the HDR composer. Restore the target
-      // synchronously since the menu can render while the driver works.
-      const prev = this.renderer.getRenderTarget();
-      const compile = () => {
-        try {
-          if (this.renderTarget) this.renderer.setRenderTarget(this.renderTarget());
-          return modules.map(part => this.renderer.compileAsync(part.object, this.camera, this.scene));
-        } finally {
-          this.renderer.setRenderTarget(prev);
-        }
-      };
-      const programs = compile();
-      performance.mark('earth:compile');
-      await this.light.bakeRegion(ctx, modules.flatMap((m) => m.shadowCasters?.() ?? []), DUBAI_SHADOWS);
-      performance.mark('earth:bake');
+      const sky=this.prepareSky();
+      // Flat Gulf shadows depend on the geometry alone. Submit that bake
+      // while the shared atmosphere finishes, then compile against its lights.
+      const geometry=Promise.all(modules.map(part=>part.init(ctx)));
+      const bake=geometry.then(async()=>{
+        await this.light.bakeRegion(ctx,modules.flatMap(m=>m.shadowCasters?.()??[]),DUBAI_SHADOWS);
+        performance.mark("earth:bake");
+      });
+      const programs=Promise.all([geometry,sky]).then(async()=>{
+        performance.mark("earth:assembled");
+        const jobs=modules.map(part=>this.compileObject(part.object));
+        performance.mark("earth:compile");
+        await Promise.all(jobs);
+      });
+      await Promise.all([bake,programs]);
       const chart = document.createElement("canvas");
       chart.width = chart.height = 2048;
       const pen = chart.getContext("2d")!;
       pen.setTransform(2048/32000, 0, 0, 2048/32000, 1024, 1024);
       await paintDubai(pen,district.survey);
       await ctx.breathe();
-      await Promise.all(programs);
       this.neighbours = district.neighbours;
       this.dubaiDistrict = district;
       this.dubaiRoads = new DubaiNavigation(district.survey);
@@ -251,18 +353,24 @@ export class EarthWorld {
     }
     this.gulfHeight = height;
     this.gulf = modules;
+    if(district.finishTransit){
+      const stage=this.background(ctx);
+      const buildTransit=district.finishTransit;
+      this.transit=(async()=>{
+        // A New York selection must not start a second, unused traffic
+        // simulation once the speculative district has finished building.
+        if(demand)await demand;
+        await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
+        await buildTransit({...stage,breathe:()=>this.hurry?ctx.breathe():stage.breathe()},obj=>this.compileObject(obj));
+      })();
+      void this.transit.catch(error=>console.warn("Dubai transport unavailable",error));
+    }
     if (district.finishDetail) {
       performance.mark("dubai:skyline");
       const background=this.background(ctx);
-      const prepare=async (object:Object3D)=>{
-        const prev=this.renderer.getRenderTarget();
-        try {
-          if(this.renderTarget)this.renderer.setRenderTarget(this.renderTarget());
-          return this.renderer.compileAsync(object,this.camera,this.scene).then(()=>{});
-        }finally{this.renderer.setRenderTarget(prev);}
-      };
-      void district.finishDetail(background, casters => this.light.bakeRegion(background,
-        [...casters, ...(landmarks.shadowCasters?.() ?? [])], DUBAI_SHADOWS),prepare).then(async () => {
+      const finish=district.finishDetail;
+      void Promise.resolve(this.transit).then(()=>finish(background, casters => this.light.bakeRegion(background,
+        [...casters, ...(landmarks.shadowCasters?.() ?? [])], DUBAI_SHADOWS),object=>this.compileObject(object))).then(async () => {
         if (district.finishDetail || !this.dubaiMap) return;
         this.dubaiRoads!.survey = district.survey;
         // Paint into a spare surface so U and the dashboard never see half a map.
@@ -362,15 +470,11 @@ export class EarthWorld {
       this.clouds.update(f);
       return;
     }
-    if (!this.terrain.object?.visible) {
-      this.light.update(f);
-      this.clouds.update(f);
-      return;
-    }
-    for (const m of this.modules) m.update(f);
+    for (const m of this.modules) if (this.ready || this.installed.has(m)) m.update(f);
   }
 
   dispose() {
+    this.apron?.dispose();
     for (const m of this.gulf) m.dispose();
     for (const m of this.modules) m.dispose();
   }

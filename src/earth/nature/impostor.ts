@@ -2,6 +2,7 @@ import {
   Color, DoubleSide, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RedFormat, RGBAFormat, RGFormat, Scene,
   ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from "three";
+import { nextFrame } from "../light/gpu";
 import { drawTo, texturePass } from "../water/gpu";
 import type { TreeModel } from "./trees";
 
@@ -85,7 +86,7 @@ export function leafUniforms(m: TreeModel, leaves: Texture) {
 }
 
 /** Photograph every model. `frame`: pixels per photograph. Returns the atlases: colour + cover, normal, openness (half the size: it is smooth). */
-export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[], leaves: Texture, frame: number, breathe: () => Promise<void>) {
+export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[], leaves: Texture, frame: number, breathe: () => Promise<void>, fast?:()=>boolean) {
   const side = frame * FRAMES;
   const shot = new WebGLRenderTarget(side, side, { count: 2, samples: 4, type: UnsignedByteType, format: RGBAFormat, colorSpace: NoColorSpace, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
   const atlas = (side: number, format: typeof RGBAFormat | typeof RGFormat | typeof RedFormat) =>
@@ -167,6 +168,9 @@ export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[]
       }
       renderer.setRenderTarget(was);
       renderer.autoClear = auto;
+      // Generating the atlas is GPU-bound. A CPU timer alone can submit
+      // all 384 views in one frame and block the pilot's next draw.
+      if(!fast?.())await nextFrame();
       await breathe();
     }
     for (const [i, target] of [albedo, normal, open].entries()) {

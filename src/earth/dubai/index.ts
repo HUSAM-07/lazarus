@@ -37,7 +37,8 @@ function skyline(encoded:string){
   return new Survey(decodeSurvey(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)).buffer));
 }
 type FinishDetail=(ctx:EarthCtx,bake:(casters:Object3D[])=>Promise<void>,warm:(object:Object3D)=>Promise<void>)=>Promise<void>;
-export function createDubai():EarthModule&{finishDetail?:FinishDetail;releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
+type Transit=(ctx:EarthCtx,warm:(object:Object3D)=>Promise<void>)=>Promise<void>;
+export function createDubai(demand?:Promise<void>):EarthModule&{finishTransit?:Transit;finishDetail?:FinishDetail;releaseResidents():void;heightAt(x:number,z:number):number;/** The bare ground, without the streets laid on it. */terrainAt(x:number,z:number):number;solids:Solids;object:Group;neighbours:Neighbours;motors:Motors;metro?:Metro;parks?:Awaited<ReturnType<typeof createParks>>;workday?:Workday;patrol?:Rover;buggy?:Rover;gateBoardingPrompt:typeof gateBoardingPrompt;paintHighways:typeof paintHighways;survey?:Survey;launch?:Launch;airliner?:Airliner;venues?:ReturnType<typeof createVenues>}{
   const object=new Group(),buildings=new CitySolids(),cars:SolidBox[]=[],casters:Object3D[]=[];object.name="Dubai metropolitan coast";
   const terrainAt=(x:number,z:number)=>Math.max(mainlandHeight(x,z),dubaiIslandHeight(x,z));
   const neighbours=new Neighbours(),motors=new Motors();
@@ -46,7 +47,7 @@ export function createDubai():EarthModule&{finishDetail?:FinishDetail;releaseRes
   let workday:Workday|undefined,metro:Metro|undefined,patrol:Rover|undefined,buggy:Rover|undefined,express:Awaited<ReturnType<typeof motorways>>|undefined;
   let launch:Launch|undefined,airliner:Airliner|undefined,venues:ReturnType<typeof createVenues>|undefined;
   let survey:Survey|undefined,plan:CanvasTexture<HTMLCanvasElement|ImageBitmap>|undefined;
-  let finishDetail:FinishDetail|undefined,activeGrid=buildings,disposed=false;
+  let finishTransit:Transit|undefined,finishDetail:FinishDetail|undefined,activeGrid=buildings,disposed=false;
   let arcade:ReturnType<typeof arcades>|undefined;
   let stores:ReturnType<typeof retail>|undefined;
   let level:((x:number,z:number)=>number)|undefined,planting:Planting|undefined;
@@ -64,12 +65,14 @@ export function createDubai():EarthModule&{finishDetail?:FinishDetail;releaseRes
   return {
     name:"Dubai",object,solids,neighbours,motors,
     get workday(){return workday;},get parks(){return parks;},get metro(){return metro;},get patrol(){return patrol;},get buggy(){return buggy;},gateBoardingPrompt,paintHighways,
+    get finishTransit(){return finishTransit;},
     get finishDetail(){return finishDetail;},
     get launch(){return launch;},get airliner(){return airliner;},get survey(){return survey;},get venues(){return venues;},
     terrainAt,
     heightAt(x,z){return Math.max(terrainAt(x,z),level?.(x,z)??-Infinity);},
     async init(ctx:EarthCtx){
-      const data=Promise.all([loadAtlas(),loadParks()]);
+      const fullData=()=>Promise.all([loadAtlas(),loadParks()]);
+      const data=demand ? demand.then(fullData) : fullData();
       const canvas=document.createElement("canvas");
       const local=import.meta.env.VITE_DUBAI_SKYLINE;
       const scale=local ? .032 : ctx.quality==="low" ? .064 : .128;
@@ -97,15 +100,30 @@ export function createDubai():EarthModule&{finishDetail?:FinishDetail;releaseRes
       object.add(quay.group);casters.push(...quay.casters);
       for(const source of quay.casters)district.reflection.add(source.clone(false));
       performance.mark("earth:quay");
-      express=await motorways(ctx);object.add(express.group);casters.push(...express.casters);
-      await ctx.breathe();metro=await Metro.create(ctx,buildings,district.roads,survey);
-      object.add(metro.group);casters.push(...metro.casters);await ctx.breathe();
-      workday=await Workday.create(ctx,buildings,metro);
-      object.add(workday.group);casters.push(...workday.casters);await ctx.breathe();
       const terrain=await ground;
       object.add(terrain.mesh);terrainUpdate=terrain.update;
-      performance.mark("earth:transport");
-      const extras=[...quay.casters,...workday.casters,...venues.casters,...metro.reflectionSources];
+      const extras:Object3D[]=[...quay.casters,...venues.casters];
+      // The streets, stores, residents and waterfront are independent of
+      // rail and highway geometry. Direct transit starts still wait for it.
+      finishTransit=async (stage,warm)=>{
+        const roads=await motorways(stage);
+        await stage.breathe();
+        const rail=await Metro.create(stage,buildings,district.roads,survey);
+        await stage.breathe();
+        const workers=await Workday.create(stage,buildings,rail);
+        for(const part of [roads,rail,workers]){
+          await warm(part.group);
+          await stage.breathe();
+        }
+        if(disposed){roads.dispose();rail.dispose();workers.dispose();return;}
+        express=roads;metro=rail;workday=workers;
+        object.add(roads.group,rail.group,workers.group);
+        casters.push(...roads.casters,...rail.casters,...workers.casters);
+        extras.push(...workers.casters,...rail.reflectionSources);
+        finishTransit=undefined;
+        performance.mark("earth:transport");
+      };
+      if(ready)await finishTransit(ctx,async()=>{});
       function attachParks(layer:NonNullable<typeof parks>){
         parks=layer;
         venues!.addParkWalks(layer.routes);

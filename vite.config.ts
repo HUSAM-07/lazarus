@@ -31,7 +31,13 @@ function skyline(raw:Buffer) {
 }
 
 function packedSurvey(): Plugin {
-  let source:Buffer, fileName:string;
+  const pieces = new Map<string, Buffer>();
+  function split(name:string, data:Buffer){
+    const size=512*1024;
+    const base="assets/"+name+"-"+createHash("sha256").update(data).digest("hex").slice(0,16);
+    for(let i=0;i*size<data.length;i++)pieces.set(base+"-"+i+".bin",data.subarray(i*size,(i+1)*size));
+    return {base,size,bytes:data.length};
+  }
   return {
     name: "packed-dubai-survey",
     apply: "build",
@@ -39,16 +45,67 @@ function packedSurvey(): Plugin {
       const raw = readFileSync("public/earth/dubai-atlas.bin");
       const packed = transformAtlas(Uint8Array.from(raw).buffer, false);
       if (!raw.equals(Buffer.from(transformAtlas(packed,true)))) throw Error("Dubai survey round trip");
-      source = gzipSync(new Uint8Array(packed),{level:7});
-      fileName = "assets/dubai-survey-" + createHash("sha256").update(source).digest("hex").slice(0,16) + ".bin";
+      const survey=split("dubai-survey",gzipSync(new Uint8Array(packed),{level:7}));
       return { define: {
+        "import.meta.env.VITE_LAND_PARTS":JSON.stringify(split("ny-land",readFileSync("public/earth/land.bin"))),
+        "import.meta.env.VITE_CAR_PARTS":JSON.stringify(split("car-model",readFileSync("public/earth/car.bin"))),
         "import.meta.env.VITE_PILOT_PREVIEW":JSON.stringify(await packPilot(readFileSync("public/earth/cast/8.bin"))),
-        "import.meta.env.VITE_DUBAI_SURVEY":JSON.stringify(fileName),
+        "import.meta.env.VITE_DUBAI_SURVEY":JSON.stringify(survey),
         "import.meta.env.VITE_DUBAI_SKYLINE":JSON.stringify(skyline(raw)),
       } };
     },
+    // Discover lazy region dependencies in the first HTML response. The
+    // landing page stays independent and reduced-data visits opt out.
+    transformIndexHtml: {
+      order:"post",
+      handler(html,ctx){
+        if(!ctx.bundle)return html;
+        if(ctx.path==="/index.html"){
+          // A deliberate Play gesture is the first opportunity to start
+          // transfers. No scene runs on the landing page.
+          const entry=Object.values(ctx.bundle).find(c=>c.type==="chunk"&&c.isEntry&&c.name==="play");
+          if(entry?.type!=="chunk")return html;
+          const urls=["/play/",...[entry.fileName,...entry.imports].map(file=>"/"+file)];
+          return [{tag:"script",injectTo:"body",children:`
+            if(!navigator.connection?.saveData){
+              let started=false;
+              function preparePlay(){
+                if(started||document.hidden)return;
+                started=true;
+                for(const url of ${JSON.stringify(urls)}){
+                  const hint=document.createElement("link");
+                  hint.rel="prefetch";hint.href=url;document.head.append(hint);
+                }
+              }
+              for(const link of document.querySelectorAll("a.play")){
+                for(const event of ["pointerenter","focus","touchstart"])
+                  link.addEventListener(event,preparePlay,{once:true,passive:true});
+              }
+            }`}];
+        }
+        if(ctx.path!=="/play/index.html")return html;
+        const files=new Set<string>();
+        const include=(file:string)=>{
+          const chunk=ctx.bundle![file];
+          if(!chunk || chunk.type!=="chunk" || files.has(file) || chunk.isEntry || html.includes('href="/'+file+'"'))return;
+          files.add(file);
+          chunk.imports.forEach(include);
+        };
+        for(const chunk of Object.values(ctx.bundle))
+          if(chunk.type==="chunk" && ["session","dubai","landmarks"].includes(chunk.name))include(chunk.fileName);
+        if(!files.size)return html;
+        return [{tag:"script",injectTo:"head",children:`
+          if(!document.hidden && !navigator.connection?.saveData){
+            for(const file of ${JSON.stringify([...files])}){
+              const link=document.createElement("link");
+              link.rel="modulepreload";link.crossOrigin="anonymous";
+              link.fetchPriority="low";link.href="/"+file;document.head.append(link);
+            }
+          }`}];
+      }
+    },
     generateBundle() {
-      this.emitFile({type:"asset",fileName,source});
+      for(const [fileName,source] of pieces)this.emitFile({type:"asset",fileName,source});
     },
   };
 }

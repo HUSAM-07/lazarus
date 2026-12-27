@@ -1,4 +1,4 @@
-import { streamAsset } from "../engine/streamAsset";
+import { streamAsset, streamParts } from "../engine/streamAsset";
 
 /**
  * Arrays in a file, small: numbers are rounded to a `step`, each stored as its difference from what its neighbours in the grid
@@ -81,9 +81,8 @@ function each(n: number, stride: number, row: number, f: (i: number, k: number, 
 
 /** Fetch and unpack. */
 export async function loadPack(url: string) {
-  // Retry stalled transfers without putting a time limit on large but
-  // healthy downloads. Both workers still have their procedural fallback.
-  const file=await streamAsset(url);
+  const parts=url.endsWith("/land.bin") ? import.meta.env.VITE_LAND_PARTS : import.meta.env.VITE_CAR_PARTS;
+  const file=parts ? await streamParts(parts,new URL(import.meta.env.BASE_URL,url).href) : await streamAsset(url);
   const prefix=new Uint8Array(await file.slice(0,2).arrayBuffer());
   const bytes=prefix[0]===0x1f && prefix[1]===0x8b
     ?await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()

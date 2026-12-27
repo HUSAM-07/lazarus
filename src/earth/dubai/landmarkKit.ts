@@ -1,5 +1,5 @@
 import {cityProbe,localGlass} from "./reflections";
-import {BufferGeometry,Color,DoubleSide,Float32BufferAttribute,Mesh,MeshStandardMaterial} from "three";
+import {BufferGeometry,Color,DoubleSide,BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Mesh,MeshStandardMaterial} from "three";
 import {INDIRECT_DONE,withEarthLight} from "../light";
 import type {Point} from "./landmarkIslands";
 
@@ -120,7 +120,12 @@ export function average(p:P2[]):P2{
 
 /** Bake an entire precinct into one indexed draw, including all colours, mullions and materials. */
 export class Batch {
-  private pos:number[]=[];private norm:number[]=[];private colour:number[]=[];private surface:number[]=[];private tile:number[]=[];private index:number[]=[];
+  // A single vertex stream instead of five expanding arrays of doubles.
+  // Keep every component at the original GPU precision, including tile UVs.
+  private vertices=new Float32Array(12*128);
+  private index=new Uint32Array(192);
+  private count=0;
+  private indices=0;
   private colours=new Map<number,Color>();
   face(points:Point[],s:Tint,out?:Point){
     const [a,b,c]=points;
@@ -130,12 +135,31 @@ export class Batch {
     nx/=l;ny/=l;nz/=l;const flip=!!out&&nx*out[0]+ny*out[1]+nz*out[2]<0;
     if(flip){nx=-nx;ny=-ny;nz=-nz;}
     let col=this.colours.get(s.colour);if(!col){col=new Color(s.colour);this.colours.set(s.colour,col);}
-    const start=this.pos.length/3,slab=Math.abs(ny)>.85,t=Math.hypot(nx,nz)||1;
-    for(const [x,y,z] of points){
-      this.pos.push(x,y,z);this.norm.push(nx,ny,nz);this.colour.push(col.r,col.g,col.b);
-      this.surface.push(s.finish);this.tile.push(slab?x:(x*nz-z*nx)/t,slab?z:y);
+    const start=this.count,slab=Math.abs(ny)>.85,t=Math.hypot(nx,nz)||1;
+    this.count+=points.length;
+    if(this.count*12>this.vertices.length){
+      const larger=new Float32Array(Math.max(this.vertices.length*2,this.count*12));
+      larger.set(this.vertices);this.vertices=larger;
     }
-    for(let i=1;i<points.length-1;i++)this.index.push(start,start+(flip?i+1:i),start+(flip?i:i+1));
+    const count=this.indices+(points.length-2)*3;
+    if(count>this.index.length){
+      const larger=new Uint32Array(Math.max(this.index.length*2,count));
+      larger.set(this.index);this.index=larger;
+    }
+    const buffer=this.vertices;
+    let p=start*12;
+    for(let i=0;i<points.length;i++){
+      const point=points[i],x=point[0],y=point[1],z=point[2];
+      buffer[p++]=x;buffer[p++]=y;buffer[p++]=z;
+      buffer[p++]=nx;buffer[p++]=ny;buffer[p++]=nz;
+      buffer[p++]=col.r;buffer[p++]=col.g;buffer[p++]=col.b;
+      buffer[p++]=s.finish;buffer[p++]=slab?x:(x*nz-z*nx)/t;buffer[p++]=slab?z:y;
+    }
+    for(let i=1;i<points.length-1;i++){
+      this.index[this.indices++]=start;
+      this.index[this.indices++]=start+(flip?i+1:i);
+      this.index[this.indices++]=start+(flip?i:i+1);
+    }
   }
   top(plan:P2[],y:number,s:Tint){
     // An airport slab several kilometres across needs interior vertices to follow the planet curve.
@@ -193,8 +217,12 @@ export class Batch {
   }
   mesh(name:string,material:MeshStandardMaterial){
     const g=new BufferGeometry();
-    for(const [key,data,stride] of [["position",this.pos,3],["normal",this.norm,3],["color",this.colour,3],["aFinish",this.surface,1],["aTile",this.tile,2]] as const)g.setAttribute(key,new Float32BufferAttribute(data,stride));
-    g.setIndex(this.index);g.computeBoundingSphere();
+    const data=new InterleavedBuffer(this.vertices.slice(0,this.count*12),12);
+    for(const [key,offset,stride] of [["position",0,3],["normal",3,3],["color",6,3],["aFinish",9,1],["aTile",10,2]] as const)
+      g.setAttribute(key,new InterleavedBufferAttribute(data,stride,offset));
+    const ids=this.index.subarray(0,this.indices);
+    g.setIndex(new BufferAttribute(this.count>65535?ids.slice():new Uint16Array(ids),1));
+    g.computeBoundingSphere();
     const m=new Mesh(g,material);m.name=name;return m;
   }
 }

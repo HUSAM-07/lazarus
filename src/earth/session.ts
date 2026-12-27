@@ -276,19 +276,24 @@ export class EarthSession {
   }
 
   /** A direct Gulf start has no prerequisite visit to New York. */
-  async prepareDubai(){
+  async prepareDubai(deferTransit=false){
     // Arrival never waits for the optional driver's cockpit or car download.
     void this.prepareFleet().catch(error=>console.warn("Car unavailable",error));
-    await this.world.prepareDubai();
+    await this.world.prepareDubai(false,deferTransit);
   }
 
   /** Start building the world in the background (safe to call every frame). */
-  prepare() {
+  prepare(fromField = false) {
+    if(this.built)return this.built;
     const breathe = () => new Promise<void>((r) => (this.world.hurry ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
-    this.built ??= Promise.all([this.world.build(),this.prepareFleet()])
+    const start=fromField ? this.world.prepareField().then(async()=>{
+      // Let the first flight frame reach the screen before submitting erosion.
+      await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
+    }) : Promise.resolve();
+    this.built = start.then(()=>Promise.all([this.world.build(),this.prepareFleet()]))
       .then(() => this.car.init(breathe)) // needs the city's plan
       .then(() => {
-        if (!this.world.inDubai) this.helicopter.reset();
+        if (!this.world.inDubai && !this.active) this.helicopter.reset();
         this.helicopter.setDestination(this.world.square.rooftop);
         this.helicopter.passengers.setDestination(this.world.square.rooftop, this.world.street.crosswalks);
         const people = this.world.street.people;
@@ -300,6 +305,12 @@ export class EarthSession {
         if (people) {
           people.stallOpen = i => this.world.square.stallOpen(i);
           people.regulars.onExchange = (a, b) => { if (this.audibleSteps) this.dialogue.exchange(a, b, this.walk); };
+        }
+        if(this.world.fieldReady && this.active && !this.world.inDubai){
+          // Each module was compiled before installation. Warming the entire
+          // scene again would interrupt an in-progress flight.
+          this.warmed=true;
+          return;
         }
         return this.warm();
       });
@@ -592,6 +603,7 @@ export class EarthSession {
     air.gearDown = belly.gearTarget > 0.5;
     // Out for a walk: the ship stands on its gear, locked.
     const roof = this.world.square.rooftop;
+    if(!dubai && roof.available && !this.helicopter.cruiseAltitude)this.helicopter.setDestination(roof);
     const ride = !dubai && roof.advance(live ? dt : 0,this.walk.state === "walking" ? this.walk.position : undefined);
     if (ride) {
       // Follow camera smoothing operates in the moving cabin frame, so the eye stays below its ceiling.
@@ -630,7 +642,7 @@ export class EarthSession {
     }
     else if (live && this.cargo.flightReady) {
       air.time = time; // so she floats on the same waves that are drawn
-      if (!(this.walkStart || this.startExcursion) || !tele.landed) air.update(dt, input);
+      if (!(this.walkStart || this.startExcursion || this.startInTransport) || !tele.landed) air.update(dt, input);
       if (this.startExcursion && district && tele.landed) {
         const highway = this.startExcursion === "e11";
         const vehicle = district[this.startExcursion === "e11" ? "patrol" : this.startExcursion];
@@ -766,7 +778,7 @@ export class EarthSession {
     if (dubai && view === "driving") this.car.navigate(this.map.drivingGoal(air.position));
     const ahead = view === "walking" ? this.walk.astro.camHeading : this.mapAhead.set(0, 0, -1).applyQuaternion(view === "driving" ? this.car.quaternion : rotorcraft?.quaternion ?? air.quaternion);
     const listener = view === "walking" ? this.walk.position : view === "driving" ? this.car.position : rideVehicle?.position ?? rotorcraft?.position ?? air.position;
-    if (live) this.map.update(dt, view, listener, rideVehicle?.heading ?? Math.atan2(ahead.x, -ahead.z), rideVehicle?.agl ?? rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available ? roof.center : undefined);
+    if (live) this.map.update(dt, view, listener, rideVehicle?.heading ?? Math.atan2(ahead.x, -ahead.z), rideVehicle?.agl ?? rotorcraft?.agl ?? tele.agl, BARISTA, this.car, air.position, this.world.square.cafeOpen, this.residents, this.helicopter.flight.position, !!rotorcraft, roof.available || (!this.world.ready && !roof.center.y) ? roof.center : undefined);
     else this.map.hide();
 
     const x = this.hudExtra;

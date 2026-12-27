@@ -30,6 +30,7 @@ import { WORLD } from "../config";
  * The trick: this group re-centres on the camera every frame, so you can fly
  * forever and never get closer to the stars — that's what sells "space".
  */
+export const bakedSkies=new WeakMap<WebGLRenderer,ReturnType<typeof createSky>>();
 export function createSky() {
   const group = new Group();
   const D = WORLD.skyDistance;
@@ -206,6 +207,7 @@ export function createSky() {
             gl_FragColor = vec4(textureCube(uSky, vDir).rgb, 1.0);
           }`,
       });
+      if(size>=1024)bakedSkies.set(renderer,this);
     },
     update(camera: Camera, time: number) {
       group.position.copy(camera.position);

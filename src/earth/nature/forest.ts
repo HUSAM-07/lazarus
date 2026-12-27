@@ -349,7 +349,7 @@ export async function createForest(ctx: EarthCtx, models: TreeModel[], leaves: T
   const high = ctx.quality === "high";
   const reach = high ? REACH : REACH_LOW, frame = high ? 120 : 96;
   const mesh = high ? new Vector2(68, 74) : new Vector2(50, 56), closeTo = high ? 34 : 20;
-  const atlas = await bakeImpostors(ctx.renderer, models, leaves, frame, ctx.breathe);
+  const atlas = await bakeImpostors(ctx.renderer, models, leaves, frame, ctx.breathe,ctx.fastStart);
   const object = new Group();
   const defines: Record<string, string | number> = high ? { CUT: "0.04" } : { CUT: "0.5", PLAIN: 1 };
   const px = { value: 1000 }, ground = (ctx.height as Terrain).ground as Mesh<BufferGeometry, ShaderMaterial> | null;

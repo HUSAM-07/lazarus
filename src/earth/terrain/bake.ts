@@ -445,11 +445,11 @@ export class Baker {
     r.setRenderTarget(was);
     r.autoClear = auto;
   }
-  /** Wait until the GPU has done what it was given, and let a frame through. */
-  private async settle(readback=false) {
-    // GL already orders dependent passes. During a direct visit, fence only
-    // the readbacks that actually need CPU access. Flying keeps the old pacing.
-    if (!readback && this.fast?.()) return this.breathe();
+  private submitted=0;
+  /** Bound the GPU queue during flight. Large allocations get their own
+   * fence, small draws can share one. Always drain before CPU readback. */
+  private async settle(readback=false,large=false) {
+    if (!readback && (this.fast?.() || (!large && ++this.submitted%3!==0))) return this.breathe();
     const gl = this.renderer.getContext() as WebGL2RenderingContext, sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const t0 = performance.now();
@@ -504,11 +504,11 @@ export class Baker {
     // Uploads (6–16 MB each) and allocations one at a time.
     for (const t of [base, flow, far, farFlow, plan, farPlan, kind, farKind, shore, noShore]) {
       this.renderer.initTexture(t.value);
-      await this.settle();
+      await this.settle(false,true);
     }
     for (const t of [a, b, fa, fb, rough, ...Object.values(to)]) {
       this.renderer.initRenderTarget(t);
-      await this.settle();
+      await this.settle(false,true);
     }
     this.draw(start, a, S);
     await this.settle();
@@ -535,7 +535,7 @@ export class Baker {
         this.draw(wear, b, S, 0, rows);
         [a, b] = [b, a];
       }
-      await this.settle();
+      await this.settle(false,true);
       const now = performance.now(), ms = now - last;
       last = now;
       batch = ms > 24 ? Math.max(1, batch - 1) : ms < 13 ? Math.min(6, batch + 1) : batch;

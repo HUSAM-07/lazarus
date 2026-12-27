@@ -2,7 +2,7 @@ import {
   AdditiveBlending, CubeCamera, Group, Mesh, Points, PMREMGenerator, Quaternion, Scene, ShaderMaterial, Vector3, type CubeTexture, type Texture, type WebGLCubeRenderTarget, type WebGLRenderer,
 } from "three";
 import { WORLD } from "../../config";
-import { createSky } from "../../world/sky";
+import { bakedSkies, createSky } from "../../world/sky";
 import { EARTH } from "../layout";
 import { horizonY, skySlice } from "./atmosphere";
 import { earthUniforms, SKY_GLSL } from "./glsl";
@@ -37,7 +37,7 @@ export class Dome {
   private starUniforms = { ...this.uniforms, uTime: { value: 0 }, uPixel: { value: 1 } };
 
   /** `space`: the stars and nebula you came from, already baked. They're turned so that their sun is ours. */
-  private constructor(space: ReturnType<typeof createSky>) {
+  private constructor(space: ReturnType<typeof createSky>,private shared=false) {
     const turn = new Quaternion().setFromUnitVectors(WORLD.sunDirection, EARTH.sun);
     this.uniforms.uSpace.value = (space.backdrop.material as ShaderMaterial).uniforms.uSky.value;
     const back = turn.clone().invert();
@@ -114,11 +114,17 @@ export class Dome {
     this.stars.frustumCulled = false;
     this.stars.renderOrder = -1000;
     this.group.add(dome, this.stars);
-    (points.material as ShaderMaterial).dispose();
-    space.backdrop.geometry.dispose();
+    if(!shared){
+      (points.material as ShaderMaterial).dispose();
+      space.backdrop.geometry.dispose();
+    }
   }
 
   static async create(renderer: WebGLRenderer, breathe: () => Promise<void>): Promise<Dome> {
+    // The flight menu has already rendered the same stars and nebula at
+    // twice the resolution. Only standalone Earth viewers need a new sky.
+    const existing=bakedSkies.get(renderer);
+    if(existing)return new Dome(existing,true);
     const space = createSky();
     await breathe();
     await compiled(renderer, breathe, [space.backdrop.material as ShaderMaterial]);
@@ -142,8 +148,10 @@ export class Dome {
 
   dispose() {
     this.group.traverse((o) => ((o as Mesh).material as ShaderMaterial | undefined)?.dispose());
-    this.stars.geometry.dispose();
-    this.uniforms.uSpace.value?.dispose();
+    if(!this.shared){
+      this.stars.geometry.dispose();
+      this.uniforms.uSpace.value?.dispose();
+    }
   }
 }
 

@@ -171,7 +171,7 @@ export class Helicopter {
       if (!this.sound && bus) this.sound = rotorSound(bus.ctx,bus.out);
       this.sound?.update(f.rotor,f.collective,this.inside);
     } else if (this.sound) { this.sound.stop(); this.sound = undefined; }
-    this.guidance.textContent = this.roof?.available ? approachCue(f,this.roof.center,this.cruiseAltitude) : "Times Square helipad unavailable";
+    this.guidance.textContent = this.roof?.available ? approachCue(f,this.roof.center,this.cruiseAltitude) : this.roof ? "Times Square helipad unavailable" : "Times Square · preparing approach";
     this.instruments.textContent = `BLACK HAWK    ${Math.round(f.position.y)} m MSL    ${Math.round(f.agl)} m AGL    ${Math.round(Math.hypot(f.velocity.x,f.velocity.z)*3.6)} km/h    ${f.cruiseTrim ? "CRUISE" : f.assist ? "HOVER ASSIST" : "MANUAL"}    ${f.velocity.y.toFixed(1)} m/s ↑    Rotor ${Math.round(f.rotor*100)}%    Collective ${Math.round(f.collective*100)}%`;
     const combatReady = !f.grounded && f.engineOn;
     this.combat.hidden = !combatReady;

@@ -74,19 +74,25 @@ import type { EarthSession } from "./earth/session";
 import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
 import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
-import {startGrid,releaseGrid} from "./earth/dubai/stream";
+import {startWeather} from "./earth/clouds/prepare";
+import {startGrid,releaseGrid,districtCode} from "./earth/dubai/stream";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 // Discover the flight and district modules while the procedural space menu
 // boots. The initial menu gives the player first choice of which city to prepare.
 const regionKey="lazarus.last-region";
 const connection=(navigator as Navigator & {connection?:{saveData?:boolean;effectiveType?:string}}).connection;
-const mayPrepare=!connection?.saveData && !/[23]g/.test(connection?.effectiveType??"");
+const mayPrepare=!connection?.saveData;
+const fastLink=mayPrepare && !/[23]g/.test(connection?.effectiveType??"");
 let lastRegion:string|null=null;
 try { lastRegion=localStorage.getItem(regionKey); } catch { /* Storage is optional. */ }
-const districtCode=()=>Promise.all([import("./earth/dubai"),import("./earth/dubai/landmarks")]);
+let session:Promise<typeof import("./earth/session")>|undefined;
+function earthCode(){
+  return session??=import("./earth/session").catch(error=>{session=undefined;throw error;});
+}
 if(import.meta.env.PROD && mayPrepare && !document.hidden){
-  void import("./earth/session").catch(()=>{});
+  void startWeather();
+  void earthCode().catch(()=>{});
   if(lastRegion!=="new-york"){
     void districtCode().catch(()=>{});
     void startGrid();
@@ -397,14 +403,15 @@ function boot() {
       out.y -= ((out.x - from.x) ** 2 + (out.z - from.z) ** 2) / (2 * EARTH.curveRadius);
     },
   };
-  function loadEarth(directDubai = false) {
+  function loadEarth(start:"home"|"field"|"dubai"|"menu"="home") {
+    const field=start==="field", directDubai=start==="dubai" || start==="menu";
     if (earthSide) {
-      if (!directDubai) void earthSide.prepare();
+      if (!directDubai) void earthSide.prepare(field);
       return;
     }
     if (earthLoading) return;
     earthLoading = true;
-    void import("./earth/session").then((m) => {
+    void earthCode().then((m) => {
       earthSide = new m.EarthSession({
         renderer, camera, composer, space: scene, ship, chase, hudRoot, quality, crew: crewHooks,
         shipEnv: () => (quality === "high" ? { texture: reflections.texture, intensity: 1 } : { texture: env.texture, intensity: 0.7 }),
@@ -422,7 +429,15 @@ function boot() {
         },
         left: leaveForSpace,
       });
-      if (!directDubai) void earthSide.prepare();
+      if (!directDubai) void earthSide.prepare(field);
+      else if (start==="menu") {
+        const world=earthSide.world;
+        void world.prepareSky().catch(()=>{});
+        if(mode==="menu" && fastLink){
+          if(!lastRegion)void world.prepareHangar().catch(()=>{});
+          if(lastRegion!=="new-york")void world.prepareDubai(!lastRegion).catch(()=>{});
+        }
+      }
       else if (mode === "menu") void earthSide.prepareDubai().catch(() => {}); // retry on click
     }).catch((e) => {
       // Offline, or the site was updated while this page was open and the old files are gone. Keep trying; say so.
@@ -768,7 +783,7 @@ function boot() {
     // The session and district modules are on the critical path. On a slow
     // connection, starting the survey first can starve the session module.
     // District.init starts the large data transfers once the code is ready.
-    loadEarth(true);
+    loadEarth("dubai");
     void districtCode().catch(() => {});
     void startGrid();
   }
@@ -787,16 +802,16 @@ function boot() {
     clearTimeout(hint);
     hint=window.setTimeout(()=>{
       if(mode!=="menu"||!button.matches(":hover, :focus")||document.hidden)return;
-      if(button.matches(nyButtons))loadEarth();
+      if(button.matches(nyButtons))loadEarth(button.matches("[data-mission]")?"home":"field");
       else primeDubai();
     },80);
   }
   for(const type of ["pointerover","focusin"])document.addEventListener(type,hintCity);
-  if(mayPrepare && lastRegion){
+  if(fastLink && lastRegion){
     setTimeout(()=>{
       if(document.hidden||mode!=="menu"||earthLoading||earthSide)return;
       if(lastRegion==="dubai")primeDubai();
-      else if(lastRegion==="new-york")loadEarth();
+      else if(lastRegion==="new-york")loadEarth("field");
     },200);
   }
 
@@ -813,14 +828,20 @@ function boot() {
     earthSide?.leave();
     spacePayload(0);
     const directDubai = intercity && id !== "intercity";
-    if (directDubai) preloadDubai();
-    else if(!requestedDubai)releaseGrid();
+    if (directDubai) {
+      earthSide?.world.pauseHangar();
+      preloadDubai();
+    }
+    else {
+      earthSide?.world.pauseDubai();
+      if(!requestedDubai)releaseGrid();
+    }
     try {
       if (directDubai) localStorage.setItem(regionKey, "dubai");
       else if(def.earth || rooftopStart || intercity)localStorage.setItem(regionKey,"new-york");
       else localStorage.removeItem(regionKey);
     } catch { /* Keep playing without a saved preference. */ }
-    if (def.earth || rooftopStart || intercity) loadEarth(directDubai);
+    if (def.earth || rooftopStart || intercity) loadEarth(directDubai?"dubai":rooftopStart || id==="intercity"?"field":"home");
     homeward = 0;
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
@@ -920,14 +941,17 @@ function boot() {
     let gulfReady = false;
     const step = () => {
       if (homeward !== turn) return; // another mission, or back to the menu
-      loadEarth(dubai); // again after a failed download
+      const airfield=rooftopStart || currentId==="intercity";
+      loadEarth(dubai?"dubai":airfield?"field":"home"); // again after a failed download
       const w = earthSide?.world;
       if (w) w.hurry = true;
-      fadeEl.textContent = `${dubai ? "Dubai" : "New York"} · ${Math.round((w?.progress ?? 0) * (dubai ? 85 : 100))} %${performance.now() - t0 > 20000 ? " · Esc for the menu" : ""}`;
-      if (!earthSide || (!dubai && !earthSide.ready)) return void setTimeout(step, 40);
+      const status=dubai?"Dubai · Preparing the Gulf coast":airfield?"New York · Preparing Idlewild":`New York · ${Math.round((w?.progress??0)*100)} %`;
+      fadeEl.textContent = status+(performance.now()-t0>20000?" · Esc for the menu":"");
+      if (!earthSide || (!dubai && !earthSide.ready && !(airfield && w?.fieldReady))) return void setTimeout(step, 12);
       if (dubai && !gulfReady) {
-        fadeEl.textContent = "Dubai · Preparing the Gulf coast";
-        void earthSide.prepareDubai().then(() => {gulfReady=true;step();}).catch(error => {
+        // Only spawn points on a route need the transit simulation up front.
+        const route=currentId==="metro" || currentId==="workday" || ride==="e11" || ride==="patrol";
+        void earthSide.prepareDubai(!route).then(() => {gulfReady=true;step();}).catch(error => {
           if (homeward !== turn) return;
           console.error(error);
           toMenu();
@@ -949,7 +973,8 @@ function boot() {
           earthSide.startExcursion = ride;
         } else overDubai();
       } else goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
-      earthSide!.startInTransport = rooftopStart;
+      if(rooftopStart)earthSide.air.settleOnPad();
+      earthSide.startInTransport = rooftopStart;
       shipPrev.copy(craft.position);
       mode = "flying";
       lockGrace = 1.5;
@@ -1340,6 +1365,12 @@ function boot() {
     Promise.race([compiled, new Promise((r) => setTimeout(r, 1500))]).then(done, done);
   }
   warm([rangerModel.root]);
+  // Both destinations use the same atmosphere and animated player. Let
+  // their preparation overlap the very first menu frames.
+  if(import.meta.env.PROD && mayPrepare && !document.hidden && matchMedia("(pointer:fine)").matches) {
+    if(lastRegion==="new-york" && fastLink)loadEarth("field");
+    else loadEarth("menu");
+  }
 
   /** Dev: CPU-side frames over 34 ms (two missed vsyncs), with what was happening: shader compiles show up here. */
   const hitches: [string, number][] = [];
@@ -2272,13 +2303,5 @@ function boot() {
     hud.hideLoading();
     if (mode === "menu" && !devActive && menus.current === null) menus.show("menu");
     frame(t);
-    // A new profile has no favourite yet. If the player pauses on the
-    // desktop city menu, use that time for Dubai. An immediate choice,
-    // changing screens, reduced-data mode or a background tab wins.
-    if(import.meta.env.PROD && mayPrepare && !lastRegion && matchMedia("(pointer:fine)").matches){
-      setTimeout(()=>{
-        if(mode==="menu" && menus.current==="menu" && !earthLoading && !earthSide && !document.hidden)primeDubai();
-      },750);
-    }
   });
 }

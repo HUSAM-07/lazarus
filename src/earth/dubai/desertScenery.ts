@@ -144,35 +144,38 @@ export async function desertScenery(ctx:EarthCtx) {
   }
   const lowBrush=edge.mesh("Trailhead ghaf and scrub",material);
   group.add(lowBrush);
-  const tiles:{mesh:Mesh;x:number;z:number}[]=[];
-  for(let j=0;j<18;j++){
-    for(let i=0;i<16;i++){
-      const x=12700+i*size,z=-1020+j*size;
-      const a=new Batch(),n=6+Math.floor(noise(i,j,197)*8);
-      for(let k=0;k<n;k++){
-        const seed=i*569+j*499+k*13;
-        const px=x+size*noise(i*31+k,j,5),pz=z+size*noise(i,j*23+k,9);
-        const y=at(px,pz),sl=Math.hypot(at(px+3,pz)-at(px-3,pz),at(px,pz+3)-at(px,pz-3))/6;
-        if(sl>.24||px<12875||nearTrail(px,pz)||Math.hypot(px-DESERT_CAMP.x,pz-DESERT_CAMP.z)<30)continue;
-        if(k===0 && y>13 && y<39 && sl<.11 && noise(i,j,103)>.44)ghaf(a,px,pz,y,.58+.28*noise(seed,k),seed);
-        else if(k%3===0){
-          for(let a0=0;a0<4;a0++){
-            const xx=px+(noise(seed,a0,33)-.5)*7,zz=pz+(noise(seed,a0,64)-.5)*5;
-            rock(a,xx,zz,at(xx,zz),.095+.39*noise(seed,a0,57),seed+a0);
-          }
-        }else{
-          for(let a0=0;a0<5;a0++){
-            const xx=px+(noise(seed,a0,34)-.5)*12,zz=pz+(noise(seed,a0,11)-.5)*8;
-            scrub(a,xx,zz,at(xx,zz),.27+.72*noise(seed,a0,15),seed+a0);
-          }
+  // The coast cannot see any of these 288 shrub and rock batches. Keep
+  // the original deterministic geometry, and build only the approach ring.
+  const tiles=Array.from({length:18*16},(_,id)=>({
+    i:id%16,j:Math.floor(id/16),mesh:undefined as Mesh|undefined,empty:false,
+  }));
+  function generate(i:number,j:number){
+    const x=12700+i*size,z=-1020+j*size;
+    const a=new Batch(),n=6+Math.floor(noise(i,j,197)*8);
+    for(let k=0;k<n;k++){
+      const seed=i*569+j*499+k*13;
+      const px=x+size*noise(i*31+k,j,5),pz=z+size*noise(i,j*23+k,9);
+      const y=at(px,pz),sl=Math.hypot(at(px+3,pz)-at(px-3,pz),at(px,pz+3)-at(px,pz-3))/6;
+      if(sl>.24||px<12875||nearTrail(px,pz)||Math.hypot(px-DESERT_CAMP.x,pz-DESERT_CAMP.z)<30)continue;
+      if(k===0 && y>13 && y<39 && sl<.11 && noise(i,j,103)>.44)ghaf(a,px,pz,y,.58+.28*noise(seed,k),seed);
+      else if(k%3===0){
+        for(let a0=0;a0<4;a0++){
+          const xx=px+(noise(seed,a0,33)-.5)*7,zz=pz+(noise(seed,a0,64)-.5)*5;
+          rock(a,xx,zz,at(xx,zz),.095+.39*noise(seed,a0,57),seed+a0);
+        }
+      }else{
+        for(let a0=0;a0<5;a0++){
+          const xx=px+(noise(seed,a0,34)-.5)*12,zz=pz+(noise(seed,a0,11)-.5)*8;
+          scrub(a,xx,zz,at(xx,zz),.27+.72*noise(seed,a0,15),seed+a0);
         }
       }
-      const mesh=a.mesh("Interdune shrubs and sandstone",material);
-      if(!mesh.geometry.getAttribute("position").count){mesh.geometry.dispose();continue;}
-      mesh.matrixAutoUpdate=false;
-      group.add(mesh);tiles.push({mesh,x:x+size*.5,z:z+size*.5});
-      if((i&3)===3)await ctx.breathe();
     }
+    const mesh=a.mesh("Interdune shrubs and sandstone",material);
+
+    if(!mesh.geometry.getAttribute("position").count){mesh.geometry.dispose();return;}
+    mesh.matrixAutoUpdate=false;
+    group.add(mesh);
+    return mesh;
   }
   return {group,update(p:Vector3){
     const local=p.x>11600&&p.x<19000&&p.z>-2900&&p.z<6800&&p.y<1600;
@@ -180,10 +183,24 @@ export async function desertScenery(ctx:EarthCtx) {
     if(!local)return;
     lowBrush.visible=(p.x-12740)**2+(p.z-1632)**2<860**2;
     const reach=ctx.quality==="low"?660:990;
-    for(const a of tiles){
-      const d=(p.x-a.x)**2+(p.z-a.z)**2+(.8*p.y)**2;
-      a.mesh.visible=d<reach**2;
-    }
+    const until=performance.now()+1.4;
+    // Only allocate ahead of the camera and keep an extra band behind
+    // it, so a U-turn cannot rebuild the same bushes every frame.
+    do{
+      let nearest:typeof tiles[number]|undefined,best=(reach+570)**2;
+      for(const a of tiles){
+        const d=(p.x-12700-(a.i+.5)*size)**2+(p.z+1020-(a.j+.5)*size)**2+(.8*p.y)**2;
+        if(a.mesh){
+          if(d>(reach+1100)**2){
+            a.mesh.removeFromParent();a.mesh.geometry.dispose();a.mesh=undefined;
+          }else a.mesh.visible=d<reach**2;
+        }else if(!a.empty&&d<best){best=d;nearest=a;}
+      }
+      if(!nearest)break;
+      nearest.mesh=generate(nearest.i,nearest.j);
+      if(nearest.mesh)nearest.mesh.visible=best<reach**2;
+      else nearest.empty=true;
+    }while(performance.now()<until);
     trail.visible=p.x<16100&&p.z>400&&p.z<4500&&p.y<1100;
     dust.visible=p.x>12640&&p.x<16100&&p.z>1100&&p.z<3800&&p.y<175;
   }};

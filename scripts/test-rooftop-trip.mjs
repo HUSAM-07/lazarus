@@ -9,7 +9,7 @@ import {open,sleep} from "./chrome.mjs";
 const out=process.env.TEST_OUT??join(tmpdir(),"lazarus-rooftop-trip");
 mkdirSync(out,{recursive:true});
 const warp=Number(process.env.GAME_WARP??8);
-const page=await open((process.env.GAME_URL??"http://localhost:5198")+"/?bench&warp="+warp,{width:1440,height:900,maxSeconds:warp===1?730:320});
+const page=await open((process.env.GAME_URL??"http://localhost:5198")+"/play/?bench&warp="+warp,{width:1440,height:900,maxSeconds:warp===1?730:320});
 const tap=async k=>{await page.ev('__saad.input.press('+JSON.stringify(k)+')');await sleep(110);await page.ev('__saad.input.release('+JSON.stringify(k)+')');};
 const shot=name=>page.shot(join(out,name+".png"));
 const until=(expr,sec=25)=>page.until(expr,sec);
@@ -83,9 +83,10 @@ try {
   for(const type of ["mousePressed","mouseReleased"])await page.send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,...button});
   await until("window.__saad.earthSide?.walk.state==='helicopter'",145);
   await page.ev("Object.assign(window,{e:__saad.earthSide,h:__saad.earthSide.helicopter,w:__saad.earthSide.walk});window.f=h.flight;window.pad=e.world.square.rooftop");
-  assert.ok(await page.ev("pad.available && pad.center.y>100"),"physical Times Square roof available");
+  // The flight controls must work while downtown is still streaming.
   await page.ev("__saad.input.press('ArrowUp')");await until("f.position.x>6825");await page.ev("__saad.input.release('ArrowUp')");
   await until("f.safeExit");await tap("KeyR");await until("f.rotor>.89");
+  await until("pad.available && pad.center.y>100 && h.cruiseAltitude>100",60);
   await shot("idlewild-cockpit");await page.ev("("+fly.toString()+")()");
   const start=Date.now(),wallLimit=warp===1?590:165;
   let samples,skyline=false;

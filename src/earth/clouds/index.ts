@@ -8,7 +8,8 @@ import { earthUniforms } from "../light";
 import type { EarthCtx, EarthFrame, EarthModule } from "../types";
 import { bakeNoise } from "./bake";
 import { COMPOSITE_FRAG, FULL_VERT, marchFrag, RESOLVE_FRAG, SHADOW_FRAG, SHAPE } from "./shaders";
-import { bakeBlueNoise, bakeCells, bakeRegion, CELL_RES, DECK, REGION_RES, smooth } from "./weather";
+import {startWeather} from "./prepare";
+import { cellTexture, regionTexture, blueTexture, bakeBlueNoise, bakeCells, bakeRegion, CELL_RES, DECK, REGION_RES, smooth } from "./weather";
 
 export interface EarthClouds extends EarthModule {
   /** 0..1: how much of the deck shows. At 0 nothing is marched. */
@@ -78,15 +79,16 @@ class CloudPass extends Pass {
     this.composite = make(COMPOSITE_FRAG);
     this.shadow = make(SHADOW_FRAG);
     const r = ctx.renderer;
+    const programs=[];
     for (const [m, rt] of [[this.march, this.marchRT], [this.resolve, this.hist[0]], [this.composite, this.marchRT], [this.shadow, this.shadowRT[0]]] as const) {
       this.fullscreenMaterial = m;
       const prev = r.getRenderTarget();
       r.setRenderTarget(rt);
       const done = r.compileAsync(this.scene, this.eye);
       r.setRenderTarget(prev);
-      await done;
-      await ctx.breathe();
+      programs.push(done);
     }
+    await Promise.all(programs);
     this.built = true;
   }
 
@@ -231,8 +233,12 @@ export function createClouds(): EarthClouds {
     set fade(v) { if (pass) pass.u.uFade.value = v; },
     async init(ctx) {
       pass = new CloudPass(ctx.camera, ctx.quality === "low");
-      const c = await bakeCells(ctx.breathe), g = await bakeRegion(ctx.breathe), blue = await bakeBlueNoise(ctx.breathe);
-      const n = await bakeNoise(ctx.renderer, ctx.breathe,ctx.fastStart);
+      const [maps,n]=await Promise.all([
+        startWeather(),bakeNoise(ctx.renderer,ctx.breathe,ctx.fastStart),pass.build(ctx),
+      ]);
+      const c=cellTexture(maps?.[0]??await bakeCells(ctx.breathe));
+      const g=regionTexture(maps?.[1]??await bakeRegion(ctx.breathe));
+      const blue=blueTexture(maps?.[2]??await bakeBlueNoise(ctx.breathe));
       const u = pass.u;
       u.tCells.value = c.tex;
       u.tRegion.value = g.tex;
@@ -242,7 +248,6 @@ export function createClouds(): EarthClouds {
       u.tCirrus.value = n.cirrus.texture;
       (cells = c.data), (regions = g.data), (noise = n.cpu);
       owned.push(c.tex, g.tex, blue, n.base, n.detail, n.cirrus);
-      await pass.build(ctx);
       passes.push(pass);
     },
     update(f: EarthFrame) {

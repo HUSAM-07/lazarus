@@ -1,7 +1,18 @@
-import {streamAsset} from "../../engine/streamAsset";
+import {streamAsset,streamParts} from "../../engine/streamAsset";
 import {transformAtlas} from "./atlasPack";
 import type {coastGrid} from "./coastGrid";
 import type {ParkData} from "./parks";
+
+// Reuse evaluated modules as well as response bytes. Re-importing them
+// can cost another task behind a busy first menu frame.
+type DistrictModules=[typeof import("./index"),typeof import("./landmarks")];
+let code:Promise<DistrictModules>|undefined;
+export function districtCode(){
+  return code??=Promise.all([import("./index"),import("./landmarks")]).catch(error=>{
+    code=undefined;
+    throw error;
+  });
+}
 
 type Grid=Awaited<ReturnType<typeof coastGrid>>;
 let grid:Promise<Grid|null>|undefined;
@@ -32,8 +43,8 @@ export function releaseGrid(){grid=undefined;}
 
 let greenery:Promise<ParkData|null>|undefined;
 export function loadParks():Promise<ParkData|null>{
-  return greenery??=fetch(import.meta.env.BASE_URL+"earth/dubai-parks.json",{signal:AbortSignal.timeout(13000)})
-    .then(r=>r.ok?r.json():null)
+  return greenery??=streamAsset(import.meta.env.BASE_URL+"earth/dubai-parks.json")
+    .then(r=>r.text()).then(JSON.parse)
     .then(data=>data?.version===1&&Array.isArray(data.parks)?data:null)
     .catch(()=>null);
 }
@@ -44,7 +55,7 @@ async function surveyBytes(){
   const asset=import.meta.env.VITE_DUBAI_SURVEY;
   if(asset && typeof DecompressionStream!=="undefined"){
     try{
-      const file=await streamAsset(import.meta.env.BASE_URL+asset);
+      const file=await streamParts(asset,import.meta.env.BASE_URL);
       const raw=await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       return transformAtlas(raw,true);
     }catch{ /* A stale edge or missing asset can still use the original database. */ }
@@ -54,8 +65,8 @@ async function surveyBytes(){
 }
 
 async function load(){
-  const cover=fetch(import.meta.env.BASE_URL+"earth/dubai-land.bin",{signal:AbortSignal.timeout(15000)})
-    .then(r=>r.ok?r.arrayBuffer():undefined).catch(()=>undefined);
+  const cover=streamAsset(import.meta.env.BASE_URL+"earth/dubai-land.bin")
+    .then(file=>file.arrayBuffer()).catch(()=>undefined);
   return decodeSurvey(await surveyBytes(),await cover);
 }
 export function decodeSurvey(buffer:ArrayBuffer,cover?:ArrayBuffer){

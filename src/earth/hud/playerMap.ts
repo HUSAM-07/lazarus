@@ -159,6 +159,11 @@ export class PlayerMap {
   hide() { this.root.hidden = true; this.since = 1; }
 
   update(dt: number, view: View, p: P2, heading: number, altitude: number, cafe: P2, car: Car, ship: P2, cafeOpen: boolean, residents: readonly MapResident[] = [], helicopter?: P2, flyingHelicopter = false, roof?: P2) {
+    // Dynamic destinations follow the residents in the list. When the
+    // street simulation arrives mid-flight keep the chosen pin, even if
+    // its numeric index has moved.
+    if (!this.gulf && this.target >= destinations.length + this.residents.length)
+      this.target += residents.length - this.residents.length;
     this.residents = residents;
     if (this.gulf && view !== this.lastView) {
       // On the first frame of ramp descent it is the ship that owns the exit position.

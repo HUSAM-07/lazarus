@@ -106,7 +106,10 @@ export async function bakeCells(breathe: () => Promise<void>) {
     await breathe();
   }
   for (let i = 0; i < a.length; i++) data[i * 2 + 1] = a[i];
-  const tex = new DataTexture(data, n, n, RGFormat, UnsignedByteType);
+  return data;
+}
+export function cellTexture(data:Uint8Array<ArrayBuffer>){
+  const tex = new DataTexture(data, CELL_RES, CELL_RES, RGFormat, UnsignedByteType);
   tex.wrapS = tex.wrapT = RepeatWrapping;
   tex.magFilter = LinearFilter;
   tex.minFilter = LinearMipmapLinearFilter;
@@ -125,7 +128,10 @@ export async function bakeRegion(breathe: () => Promise<void>) {
     }
     if ((y & 7) === 7) await breathe();
   }
-  const tex = new DataTexture(data, n, n, RGFormat, UnsignedByteType);
+  return data;
+}
+export function regionTexture(data:Uint8Array<ArrayBuffer>){
+  const tex = new DataTexture(data, REGION_RES, REGION_RES, RGFormat, UnsignedByteType);
   tex.magFilter = tex.minFilter = LinearFilter;
   tex.needsUpdate = true;
   return { data, tex };
@@ -150,7 +156,10 @@ export async function bakeBlueNoise(breathe: () => Promise<void>) {
     for (let j = -R, k = 0; j <= R; j++) for (let i = -R; i <= R; i++, k++) energy[((y + j + n) % n) * n + ((x + i + n) % n)] += kernel[k];
     if ((r & 255) === 255) await breathe();
   }
-  const tex = new DataTexture(rank, n, n, RedFormat, UnsignedByteType);
+  return rank;
+}
+export function blueTexture(rank:Uint8Array<ArrayBuffer>){
+  const tex = new DataTexture(rank, 64, 64, RedFormat, UnsignedByteType);
   tex.wrapS = tex.wrapT = RepeatWrapping;
   tex.magFilter = tex.minFilter = NearestFilter;
   tex.needsUpdate = true;

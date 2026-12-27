@@ -3,7 +3,7 @@ import {open,sleep} from "./chrome.mjs";
 import {mkdirSync,writeFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const [id="burj",dir]=process.argv.slice(2);
-const ny=id==='rooftop';
+const ny=id==='rooftop'||id==='intercity';
 if(dir)mkdirSync(dir,{recursive:true});
 const p=await open("about:blank",{width:1366,height:820,maxSeconds:230});
 const shot=async name=>{if(dir){const b=await p.shot(dir+"/"+name+".png");if(name==="street")assert.ok(b>4,name);}};
@@ -36,10 +36,28 @@ try{
   if(process.env.DELAY_MAP)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const fast=window.fetch;
     window.fetch=async (resource,options)=>{
-      if(String(resource).includes("dubai-survey-"))await new Promise(r=>setTimeout(r,${Number(process.env.DELAY_MAP)}));
+      if(String(resource).includes("dubai-survey-")&&!window.delayedMap){
+        window.delayedMap=true;
+        await new Promise(r=>setTimeout(r,${Number(process.env.DELAY_MAP)}));
+      }
       return fast(resource,options);
     };
   `});
+  if(process.env.TRICKLE)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const original=window.fetch;
+    window.fetch=(resource,options)=>{
+      if(!String(resource).includes("dubai-survey-") || window.trickle)return original(resource,options);
+      window.trickle=performance.now();
+      const bytes=new ReadableStream({start(controller){
+        const interval=setInterval(()=>controller.enqueue(Uint8Array.of(1)),200);
+        options.signal.addEventListener("abort",()=>{
+          window.limit=performance.now()-window.trickle;
+          clearInterval(interval);
+          controller.error(options.signal.reason);
+        },{once:true});
+      }});
+      return Promise.resolve(new Response(bytes));
+    };`});
   if(process.env.STALL_MAP)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const nativeMap=window.fetch;
     window.fetch=(resource,options)=>{
@@ -81,6 +99,7 @@ try{
       frames.push(performance.now()-start);
       if(!seen && (${ny} || document.querySelector(".gulf-credit")?.hidden===false) && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
       if(seen&&!drawn && (${ny} || document.querySelector(".player-map")?.hidden===false) &&
+          (${id!=="rooftop"} || document.querySelector("#hud").classList.contains("away")) &&
           (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away")))drawn=performance.now()-start;
       if(frames.length<12000)requestAnimationFrame(tick);
     });
@@ -98,6 +117,8 @@ try{
   if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
   await sleep(900);await shot("one-second");
   await sleep(5200);
+  if(ny)await p.until('performance.getEntriesByName("earth:shadows").length>0',80);
+  if(ny)await sleep(1200);
   if(process.env.DELAY_MAP||process.env.STALL_MAP||process.env.CHECK_DETAIL)await p.until('performance.getEntriesByName("dubai:detail").length>0',95);
   await shot("street");
   const report=await p.ev(`(()=>{
@@ -110,7 +131,7 @@ try{
   if(process.env.STALL_MAP)assert.ok(await p.ev("window.retriedMap"),"Stalled survey was not cancelled");
   if(process.env.DELAY_MAP||process.env.STALL_MAP){
     assert.ok(report.marks.some(([key])=>key==="dubai:skyline"));
-    assert.ok(report.drawn<report.entries.find(([file])=>file.startsWith("dubai-survey-"))[2],"Waited for late map");
+    assert.ok(report.drawn<Math.max(...report.entries.filter(([file])=>file.startsWith("dubai-survey-")).map(e=>e[2])),"Waited for late map");
   }
   if(process.env.PROFILE)console.log(report.marks,report.entries.filter(e=>e[3]>80000||e[2]-e[1]>500));
   console.log(report.heavy.slice(0,16),report.stats);
@@ -129,7 +150,16 @@ try{
     assert.ok(report.stats.max<100,"At least one 100ms hitch while streaming");
   }
   if(process.env.FALLBACK)assert.ok(fetched("dubai-atlas.bin"),"Missing map fallback");
-  if(process.env.CHECK_DETAIL)assert.ok(report.entries.some(([file,,,size])=>file.startsWith("dubai-survey-")&&size>2000000),"Full survey missing");
+  if(process.env.CHECK_DETAIL){
+    const pieces=new Map();
+    for(const [file,,,size] of detail)if(file.startsWith("dubai-survey-")&&size>0)pieces.set(file.split("?")[0],size);
+    assert.ok(pieces.size>1&&[...pieces.values()].reduce((a,b)=>a+b,0)>2000000,"Full survey missing");
+    if(process.env.TRICKLE){
+      const limit=await p.ev("window.limit");
+      assert.ok(limit>4000&&limit<6000,"A trickle kept the download alive");
+      assert.ok(detail.some(([file])=>file.includes("recovery=1")),"No independent retry");
+    }
+  }
   if(ny){
     assert.ok(!report.entries.some(([file])=>file.startsWith("dubai-survey-")),"Unrequested Dubai survey");
     assert.ok(report.marks.some(([name])=>name==="earth:street"));
