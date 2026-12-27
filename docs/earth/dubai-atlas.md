@@ -2,6 +2,8 @@
 
 Use **Explore Dubai** for the spaceship approach, or **New York to Dubai** for the automatic crossing. The A380 is a separate local flight around Dubai. The game menu also offers direct starts on foot and in vehicles.
 
+In third person on foot, hold **P** for a close-up of your character. During a conversation the camera frames the other person instead. Release **P** to go back to the normal view. **V** switches between first and third person. The camera checks for walls and falls back to the regular view if there is too little space. Swimming, boarding and flight keep their own controls.
+
 | Start | Things to try |
 |---|---|
 | DXB gates | Walk forward to A3 and use F to board the A380. In the terminal U selects a gate or the exit. Check departure details at A1, A2 or A4 with F. The departures are scripted. |

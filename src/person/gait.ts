@@ -98,6 +98,8 @@ export class Mover {
   readonly flexR = new Vector4();
   /** Deflection of the unpinned hair tips, in metres before skinning. */
   readonly hairFlex = new Vector3();
+  /** Brows, mouth corners and breathing effort drive the skin and brow cards together. */
+  readonly expression = new Vector3();
   /** Lids, 0 open .. 1 shut. */
   blink = 0;
   private feet: [Foot, Foot];
@@ -157,6 +159,10 @@ export class Mover {
       this.mix = 1;
       this.gaitK = this.runK = this.lean = this.crouch = this.crouchV = this.bank = 0;
       this.hairFlex.set(0, 0, 0);
+      this.expression.set(0, 0, 0);
+      this.blinkAt = t + 1.7 + Math.random() * 2.3;
+      this.blinkT = -1;
+      this.blink = 0;
     }
     if (p.mode !== this.mode) {
       // Walk ↔ run ↔ idle blend through their own parameters; the rest need a cross-fade.
@@ -193,6 +199,13 @@ export class Mover {
     this.crouchV = (frequency * (swing * c - height * s) - damping * landed) * decay;
 
     this.look(p, dt, t);
+    // Anticipation in the brow leads a turn. Recover gradually after exertion.
+    const effort = p.mode === "swim" || p.mode === "climb" ? .72 : this.runK * this.gaitK;
+    const face = this.expression;
+    face.z += (effort - face.z) * ease(effort > face.z ? 3.2 : .66);
+    const alert = min(1, .55 * abs(p.turn) + abs(this.eyeYaw) + .5 * abs(p.steer));
+    face.x += (.19 * sin(1.56 * t) + .68 * alert - .48 * face.z - .21 * this.blink - face.x) * ease(7);
+    face.y += (.22 + .22 * sin(.71 * t) * cos(1.13 * t) - .42 * face.z - face.y) * ease(4);
     if (seated) this.seat(p, t);
     else if (p.mode === "swim") this.swim();
     else if (p.mode === "climb") this.climb();
@@ -594,7 +607,7 @@ export class Mover {
     Q5.copy(Q1).invert().multiply(Q4); // head relative to the chest
     b.neck.quaternion.identity().slerp(Q5, 0.45);
     b.head.quaternion.copy(b.neck.quaternion).invert().multiply(Q5);
-    b.jaw.rotation.set(0, 0, 0);
+    b.jaw.rotation.set(this.expression.z * .019 * (1 + .5 * sin(this.time * 3.1)), 0, 0);
     for (const c of ["L", "R"] as const) b[`eye${c}`].rotation.set(this.eyePitch, this.eyeYaw + (c === "L" ? -0.012 : 0.012), 0, "YXZ");
 
     if (this.mix < 1) {

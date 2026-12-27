@@ -108,7 +108,7 @@ export function propsMat(){return new ShaderMaterial({side:DoubleSide,uniforms:{
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`});}
-interface Loop {i:number;j:number;cx:number;cz:number;seed:number;path:LocalTrafficPath;cars:LocalCar[];last:number;}
+interface Loop {firstWalker:number;i:number;j:number;cx:number;cz:number;seed:number;path:LocalTrafficPath;cars:LocalCar[];last:number;}
 export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const group=new Group(),mat=propsMat(),low=ctx.quality==="low",dummy=new Object3D();
   const signals=new DubaiSignals(roads),signalArt=createSignalArt(signals);
@@ -123,14 +123,7 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   const simplerFigure=figure(true);
   const locals=new Crowd(low ? simplerFigure : figure(false),figureMaterial(low),neighbours.actors.length,{...DUBAI_PERSON,...motionLayout},"Dubai regulars");
   group.add(locals.mesh);
-  const visitors=dubaiVisitors(group,low,simplerFigure,neighbours);
   const pedestrians=new Crowd(body(1).geometry(),peopleMaterial(low),low?48:94,PERSON,"People on Dubai pavements");group.add(pedestrians.mesh);
-  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),footprints(),cars.instanceMatrix.count+pedestrians.most+3*locals.most+visitors.cap);
-  contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
-  function contact(x:number,z:number,angle:number,w:number,d:number){
-    if(contacts.count>=contacts.instanceMatrix.count)return;
-    dummy.position.set(x,6.18,z);dummy.scale.set(w,1,d);dummy.rotation.set(0,angle,0);dummy.updateMatrix();contacts.setMatrixAt(contacts.count++,dummy.matrix);
-  }
   const detailed=typeof document!=="undefined"?gulfVehicles(group,low):undefined;
   const palette=Array.from({length:128},(_,k)=>k<25?new Color(.85,.69,.46):new Color(...coatOf(0,k/128,false)));
   let carCount=0;
@@ -141,7 +134,15 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
   for(let j=-66;j<67;j++)for(let i=-9;i<21;i++){
     const a=streetZ(j),b=streetZ(j+1),x=streetX(i,a),xx=streetX(i,b),cx=(x+xx+BLOCK)/2,cz=(a+b)/2;
     if(has(x,a,xx,b)&&has(x+BLOCK,a,xx+BLOCK,b)&&has(x,a,x+BLOCK,a)&&has(xx,b,xx+BLOCK,b))
-      loops.push({i,j,cx,cz,seed:noise(i,j,87),path:createLocalTrafficPath(i,j,signals),cars:[],last:-Infinity});
+      loops.push({firstWalker:loops.length*12,i,j,cx,cz,seed:noise(i,j,87),path:createLocalTrafficPath(i,j,signals),cars:[],last:-Infinity});
+  }
+  const crossingStart=loops.length*12;
+  const visitors=dubaiVisitors(group,low,simplerFigure,neighbours,crossingStart+2*signals.sites.length);
+  const contacts=new InstancedMesh(new PlaneGeometry(1,1).rotateX(-Math.PI/2),footprints(),cars.instanceMatrix.count+pedestrians.most+3*locals.most+visitors.cap);
+  contacts.count=0;contacts.frustumCulled=false;contacts.name="Dubai vehicle and pedestrian contact shadows";contacts.renderOrder=1;group.add(contacts);
+  function contact(x:number,z:number,angle:number,w:number,d:number){
+    if(contacts.count>=contacts.instanceMatrix.count)return;
+    dummy.position.set(x,6.18,z);dummy.scale.set(w,1,d);dummy.rotation.set(0,angle,0);dummy.updateMatrix();contacts.setMatrixAt(contacts.count++,dummy.matrix);
   }
   group.userData.trafficRoutes=loops.length;group.userData.trafficCap=cars.instanceMatrix.count;group.userData.pedestrianCap=pedestrians.most;
   group.userData.signalSites=signals.sites.map(({x,z,midblock})=>({x,z,midblock}));
@@ -219,7 +220,8 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
     visitors.open(f);
     visitors.aroundShops(f,contact);
     // Locals use the protected walking interval. Their whole crossing fits before vehicles receive green.
-    if(p.y<70)for(const site of signals.sites){
+    if(p.y<70)for(let index=0;index<signals.sites.length;index++){
+      const site=signals.sites[index];
       if(Math.hypot(p.x-site.x,p.z-site.z)>110)continue;
       const leg=site.approaches[0],u=signalTime(site,f.time),w=leg.road.wide+1.55;
       for(const side of [-1,1]){
@@ -230,9 +232,16 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
         const q=along(leg,leg.zebra+side*.59+land+exit,side*w*(1-2*progress));
         const across=u>=start&&u<end, moving=across||land>0||exit>0;
         const dx=across?leg.dz*side:leg.dx*(exit>0?1:-1),dz=across?-leg.dx*side:leg.dz*(exit>0?1:-1);
+        const yaw=Math.atan2(-dz,dx),seed=noise(index,97,side);
+        const y=Math.abs(w*(1-2*progress))<leg.road.wide?ROAD+.02:6.15;
+        const slot=crossingStart+index*2+(side===1?1:0);
+        if(visitors.street(f,q.x,q.z,yaw,seed,slot,y,moving)){
+          contact(q.x,q.z,yaw,.78,.52);
+          continue;
+        }
         const a=pedestrians.next();if(a<0)break;
-        const data=pedestrians.data, yaw=Math.atan2(-dz,dx),seed=site.offset/70+(side+1)*.13;
-        data[a]=q.x;data[a+1]=Math.abs(w*(1-2*progress))<leg.road.wide?ROAD+.02:6.15;data[a+2]=q.z;
+        const data=pedestrians.data;
+        data[a]=q.x;data[a+1]=y;data[a+2]=q.z;
         data[a+3]=yaw;data[a+4]=f.time*5.4;data[a+5]=moving?.83:0;data[a+6]=seed;data[a+7]=side<0?1:0;
         contact(q.x,q.z,yaw,.78,.52);
       }
@@ -275,6 +284,10 @@ export function streetLife(ctx:EarthCtx,roads:Road[],neighbours:Neighbours){
         cornerAt(loop,phase,offset);
         if((at[0]-p.x)**2+(at[1]-p.z)**2>130**2)continue;
         if(nearCourt(at[0],at[1],35))continue;
+        if(visitors.street(f,at[0],at[1],at[2],seed,loop.firstWalker+k,6.145,true)){
+          contact(at[0]+.10,at[1]+.08,at[2],.82,.51);
+          continue;
+        }
         if(nearCourt(at[0],at[1],165)){
           const speed=Math.hypot(BLOCK,streetZ(loop.j+1)-streetZ(loop.j))*.65*(.0064+seed*.003);
           if(visitors.passing(f,at[0],at[1],at[2],seed,speed,28+Math.floor(seed*28)))

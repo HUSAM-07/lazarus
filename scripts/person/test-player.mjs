@@ -74,6 +74,8 @@ hair[0].material.onBeforeCompile(colour);
 depthMaterial("hair", colour.uniforms).onBeforeCompile(shadow);
 assert.match(colour.vertexShader, /transformed \+= uHairFlex \* tip/);
 assert.match(shadow.vertexShader, /transformed \+= uHairFlex \* tip/);
+for(const program of [colour,shadow])assert.match(program.vertexShader,/expressionOffset\(position\)/);
+assert.equal(colour.uniforms.uExpression.value,shadow.uniforms.uExpression.value);
 
 // Gait, gripping and seat transitions must stay finite even with long frames.
 const root = new Group(), bones = createBones(root), mover = new Mover(root, bones);
@@ -86,6 +88,7 @@ function step(mode, speed, frames, dt = 1/60) {
     mover.update(pose, dt);
     assert.ok(Object.values(bones).every(bone => bone.quaternion.toArray().every(Number.isFinite)));
     assert.ok(mover.hairFlex.length() < .005);
+    assert.ok(mover.expression.toArray().every(Number.isFinite));
   }
 }
 step("idle", 0, 40);
@@ -93,6 +96,9 @@ const relaxed = Math.abs(bones.idx2R.rotation.z);
 step("walk", 1.45, 130);
 step("run", 4, 80);
 assert.ok(Math.abs(bones.idx2R.rotation.z) > relaxed + .35);
+assert.ok(mover.expression.z>.8,"expression follows exertion");
+step("idle",0,180);
+assert.ok(mover.expression.z<.17,"breathing settles after running");
 for (const mode of ["swim", "climb", "air", "idle", "sit", "drive"]) step(mode, 0, 28, .1);
 assert.ok(Math.abs(bones.idx2R.rotation.z + GRIP.bend.idx[1]) < 1e-6);
 assert.ok(Math.abs(bones.idx2L.rotation.z - GRIP.bend.idx[1]) < 1e-6);

@@ -15,27 +15,39 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     await p.ev('i.press("'+code+'")');await sleep(125);
     await p.ev('i.release("'+code+'")');await sleep(115);
   };
+  const portrait=async name=>{
+    const normal=await p.ev('__saad.camera.fov');
+    await p.ev('i.press("KeyP")');
+    await sleep(265);
+    const lens=await p.ev('__saad.camera.fov');
+    assert.ok(lens<normal && lens>4,`portrait ${name} lens ${lens}, follow ${normal}`);
+    await snap(name+"-portrait");
+    await p.ev('i.release("KeyP")');
+    await sleep(325);
+  };
   const checkVoice=async(id,name)=>{
     await p.until("e.streetAudio?.voice?.buffer?.duration>20 && e.streetAudio.ctx.state==='running' && !!e.streetAudio.mouth",8);
     const result=await p.ev(`new Promise(resolve=>{
        const m=e.world.scene.getObjectByName("Dubai regulars");
        const a=m.geometry.getAttribute("aExpression"), id=e.world.neighbours.speaker.id;
-       const frames=[];let peak=0,min=1,other=0;
+       const gaze=m.geometry.getAttribute("aFocus");
+       const frames=[];let peak=0,min=1,other=0,x0=1,x1=-1;
        requestAnimationFrame(function sample(t){
          frames.push(t);
          for(let j=0;j<m.geometry.instanceCount;j++){
-           if(a.getX(j)===id){peak=Math.max(peak,a.getY(j));min=Math.min(min,a.getY(j));}
+           if(a.getX(j)===id){peak=Math.max(peak,a.getY(j));min=Math.min(min,a.getY(j));x0=Math.min(x0,gaze.getX(j));x1=Math.max(x1,gaze.getX(j));}
            else other=Math.max(other,a.getY(j));
          }
          const elapsed=t-frames[0];
          if(elapsed<1400)requestAnimationFrame(sample);
-         else resolve({id,peak,min,other,atlas:m.material.uniforms.uDubaiPortraitReady.value,
+         else resolve({id,peak,min,other,fixation:x1-x0,atlas:m.material.uniforms.uDubaiPortraitReady.value,
            fps:Math.round(1000*(frames.length-1)/elapsed),cache:e.streetAudio.locals.size});
        });
      })`);
     console.log(name,result);
     assert.equal(result.id,id);
     assert.equal(result.atlas,1);
+    assert.ok(result.fixation>0 && result.fixation<=.65,"speaker has a bounded, changing gaze");
     assert.equal(await p.ev('e.world.scene.getObjectByName("Dubai regulars").material.uniforms.uWardrobeReady.value'),1);
     assert.ok(result.cache<=2 && result.peak-result.min>.16 && result.other<.09);
   };
@@ -75,6 +87,9 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
     })()`;
     await p.until(crowdReady,8);
     await snap("start");
+    if(await p.ev("w.astro.firstPerson"))await tap("KeyV");
+    await portrait("pilot");
+    assert.equal(await p.ev("__saad.camera.fov"),50);
     const z=area?7009:273;
     for(let k=0;k<2;k++){
       const id=area*4+k*2;
@@ -92,6 +107,7 @@ for(const district of (process.argv[2]?[process.argv[2]]:["burj","marina"])){
       await checkVoice(id,owner);
       await tap("Digit1");assert.notEqual(await words(),intro);
       await snap(owner);
+      await portrait(owner);
       await tap("Digit2");assert.ok((await words()).includes("Carrying"));
       await tap("KeyF");
       await p.until('document.querySelector(".player-map").innerText.includes("'+visitor+'")',3);

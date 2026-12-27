@@ -224,7 +224,7 @@ for (const low of [false, true]) {
   console.log(low ? "Low" : "High", triangles, "triangles per resident");
   g.dispose();
 }
-const motion = bodyMotion(), buf = new Float32Array(40);
+const motion = bodyMotion(), buf = new Float32Array(44);
 let worstSlide = 0, minSole = 1;
 for (const actor of new Neighbours().actors) {
   for (const jog of [0,1]) {

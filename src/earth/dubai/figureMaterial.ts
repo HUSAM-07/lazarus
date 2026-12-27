@@ -21,7 +21,7 @@ ${AIR_VERTEX}
 ${PAINT_GLSL}
 ${DUBAI_VERTEX_GLSL}
 ${varyings}
-attribute vec4 aPos, aSet, aLeft, aRight, aArmL, aArmR, aSpine, aBalance;
+attribute vec4 aPos, aSet, aLeft, aRight, aArmL, aArmR, aSpine, aBalance, aFocus;
 
 mat2 rot(float a) {
   float c=cos(a),s=sin(a);
@@ -45,9 +45,15 @@ void main(){
   #else
   bool apron=id==0 || id==6;
   #endif
-  bool hide=(bone==7. && !apron) || (bone==10. && id!=0 && id!=5);
+  #ifdef DUBAI_VISITOR
+  bool loose=id==3 || id==5;
+  #else
+  bool loose=id==3;
+  #endif
+  bool hide=(bone==7. && !apron) || (bone==10. && id!=0 && id!=5 && !loose);
   vExpression=vec4(aExpression.yzw,aLook.w);
-  vGaze=clamp(aLook.x*2.6,-1.,1.);
+  vGaze=aFocus.xy;
+  vView=vec2(0.);
   vPart=vec3(float(id),bone,slot);
   vBase=slot==4. ? uDubaiHair[id].rgb : uDubaiSkin[id].rgb;
   vP=position;
@@ -70,28 +76,64 @@ void main(){
     p.z+=aSpine.z*smoothstep(.1,.89,position.y);
   }else{
     if(head){
+      if(bone==5. && position.y>1.52 && aUv.y>.94){
+        vHairUV.y-=1.+shapeDubaiHair(p,id,true);
+      }else if(bone==5.)vHairUV.y=-1.;
       poseResidentHead(p,bone,id);
+      // Re-use the bun rings for shoulder-length styles. Top anchored under
+      // the crown, free ends swinging behind the head a fraction of a beat.
+      if(bone==10. && loose){
+        float f=aUv.y-4., a=aUv.x*6.2831853;
+        float wave=sin(7.*a+13.*f)*sin(9.*f+3.*a);
+        // A crescent section cups the nape. The top ring tucks under the
+        // scalp, and short inner layers curl in under the outer length.
+        float s=sin(a),c=cos(a), tip=1.-smoothstep(0.,.22,f);
+        float fall=1.-f, flare=sin(fall*2.2);
+        float taper=(.96+.062*flare-.58*smoothstep(.62,1.,f))*(1.+.032*wave);
+        float lengthHair=id==5?.237:.264;
+        float width=id==5?.093:.092;
+        p.x=-.087+.069*s*s*taper+.043*c*taper-.005*fall+.005*wave;
+        p.x+=.046*smoothstep(.55,1.,f);
+        p.z=-width*s*taper*(1.-tip*.12)+.004*wave;
+        p.y=1.733-fall*(lengthHair+.012*wave+.008*sin(a*3.+2.))+.014*tip;
+        // Sweep hair clear of the ear, especially around the lobe.
+        p.x-=.042*s*s*s*s*exp(-pow(abs((p.y-1.63)/.045),2.));
+        p.z+=.014*fall*motion*sin(aSet.x-.93);
+        p.x+=.008*fall*motion*sin(2.*aSet.x+.12);
+        n=normalize(vec3(c*.80,f*f-.19-tip*.36,-s*(1.-.79*c)));
+        vP=p;
+      }
       if(bone==11.){
         if(slot==13.)p.y-=.0058*pow(clamp(aExpression.y,0.,1.),1.35);
         p.z*=1.-.12*aExpression.z;
       }
       // The neck flares towards the trapezius, under the shirt collar.
       float neck=1.-smoothstep(1.456,1.526,position.y);
-      p.z*=1.+neck*(.195+.69*(wide-1.));
+      p.z*=1.+neck*(.133+.68*(wide-1.));
       p.x+=.007*neck;
       // Let the gathered hair and tips trail the change of direction.
       if(bone==6.||bone==10.){
-        float freeTip=bone==10.?1.:(aUv.y>=2.?1.:smoothstep(.5,1.,aUv.y));
+        float freeTip=bone==10.?1.:smoothstep(.18,.94,aUv.y>=2.?aUv.y-2.:aUv.y);
         p.y+=freeTip*motion*.0025*sin(aSet.x*2.-.95);
         p.z+=freeTip*(aSpine.y*.018+aBalance.z*.25);
       }
       float attention=aLook.z;
-      float glance=(.15-.14*attention)*sin(eTime*.72+aSet.z*37.)+aLook.x;
-      mat2 yaw=rot(glance-aSpine.y*.8);
+      float glance=(.116-.11*attention)*sin(eTime*.72+aSet.z*37.)+.78*aLook.x;
+      float headTurn=smoothstep(1.437,1.538,position.y);
+      mat2 tilt=rot(aFocus.z*headTurn);
+      p.yz=vec2(1.54,0.)+tilt*(p.yz-vec2(1.54,0.));
+      n.yz=tilt*n.yz;
+      if(bone==5.){
+        vec3 toEye=cameraPosition-aPos.xyz-vec3(0.,(1.638-aSpine.x)*uDubaiSkin[id].w,0.);
+        toEye*=inversesqrt(max(.0001,dot(toEye,toEye)));
+        vec2 viewDir=rot(aPos.w-glance-.14*aSpine.y)*toEye.xz;
+        vView=vec2(-viewDir.y,toEye.y-.81*aLook.y);
+      }
+      mat2 yaw=rot((glance-aSpine.y*.86)*headTurn);
       p.xz=yaw*p.xz;
       n.xz=yaw*n.xz;
       float down=aSet.w==1.?-.23:aSet.w==4.?-.115:0.;
-      bend(p,n,vec2(-.02,1.5),aLook.y+down*(1.-attention)-aSpine.w*.69);
+      bend(p,n,vec2(-.02,1.5),(.81*aLook.y+down*(1.-attention)-aSpine.w*.74+aFocus.w)*headTurn);
     }else if(arm){
       vec4 angles=bone==3.?aArmL:aArmR;
       // Rotate the palms out during speech. Each finger uncurls around its root.
@@ -147,6 +189,9 @@ void main(){
         p.x-=hem*.175*max(0.,-legAngle)*(1.-smoothstep(-.12,.03,p.x));
       }
     }
+    // Bring the collar and shoulder caps up to the base of the neck.
+    // Blend down the upper arm so the elbow hinge and hands stay put.
+    if(!head)p.y+=.029*smoothstep(1.12,1.415,position.y);
     float upper=arm?1.:smoothstep(.91,1.32,p.y);
     mat2 twist=rot(aSpine.y*upper);
     p.xz=twist*p.xz;
@@ -162,11 +207,16 @@ void main(){
   p.xz=world*p.xz;
   vWp=aPos.xyz+(hide?vec3(0.):p);
   air(vWp);
-  gl_Position=cityClip(vWp);
+  // Subtract the two large world coordinates before adding millimetre-scale
+  // facial offsets. The normal city path quantises lips and lashes at the Marina.
+  vec3 delta=(aPos.xyz-cameraPosition)+(hide?vec3(0.):p);
+  delta.y-=dot(delta.xz,delta.xz)*eCurve;
+  gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*delta,1.);
 }
 `;
 
 const fragmentShader = /* glsl */ `
+uniform vec4 uDubaiHair[8];
 ${CITY_FRAGMENT}
 ${AIR_FRAGMENT}
 ${DUBAI_FRAGMENT_GLSL}
@@ -247,13 +297,13 @@ void main(){
   int id=int(vPart.x);
   float bone=vPart.y,slot=vPart.z, pixel=length(fwidth(p));
   float detail=1.-smoothstep(.004,.015,pixel);
-  float sheen=.065,roughness=.54;
+  float sheen=.065,roughness=.54,reflection=0.;
   float ao=mix(.62,1.,smoothstep(.03,1.2,p.y));
   vec3 a=vBase;
   bool skin=slot==2.||slot==7.;
   if(bone==7. && p.x<-.005)discard;
   if(bone==11.){
-    a=slot==11.?vec3(.037,.0088,.010):slot==12.?vec3(.43,.384,.32):vec3(.134,.035,.041);
+    a=slot==11.?vec3(.037,.0088,.010):slot==12.?vec3(.35,.292,.246):vec3(.134,.035,.041);
     // Light crosses the thin enamel edge. Keep the creases between incisors
     // soft at conversation distance instead of winking in and out at one pixel.
     if(slot==12.)n=normalize(n-.23*v);
@@ -283,12 +333,23 @@ void main(){
     if(p.y>1.39)ao*=1.-.43*(1.-smoothstep(.04,.13,length(p.xz)));
   }else if(skin){
     if(bone==5.){
-      a=dubaiFace(p,a,id,1.-smoothstep(.009,.022,pixel));
+      a=dubaiFace(p,a,id,1.-smoothstep(.009,.022,pixel),reflection);
+      if(vHairUV.y>-.026){
+        float roots=vHairUV.y;
+        vec2 coord=vec2(atan(p.z,p.x+.015)*153.+roots*118.,p.y*86.);
+        float strand=fnoise(coord,pixel*801.);
+        float tuft=fnoise(coord*.38,pixel*360.);
+        float cover=smoothstep(-.007,.011,roots+.009*(strand-.5)+.009*(tuft-.5));
+        vec3 rootShade=id==4?vec3(.121,.107,.097):uDubaiHair[id].rgb;
+        rootShade*=.43+.62*strand+.35*tuft;
+        a*=.74+.26*(1.-smoothstep(-.024,.004,roots));
+        a=mix(a,rootShade,cover);
+      }
       // Occlusion beneath the chin and reflected light above the collar.
       float throat=1.-smoothstep(1.498,1.544,p.y);
       float shadow=throat*smoothstep(-.019,.026,p.x);
       a*=mix(vec3(1.),vec3(.84,.92,1.),throat);
-      a*=1.-shadow*(.23+.25*smoothstep(1.455,1.508,p.y));
+      a*=1.-shadow*(.24+.29*smoothstep(1.455,1.508,p.y));
       ao*=.78+.22*smoothstep(1.47,1.56,p.y);
     }else{
       float knuckle=1.-smoothstep(.0,.019,abs(p.y-.773));
@@ -302,15 +363,40 @@ void main(){
       n=normalize(n+vec3(.034*fold*crease,.042*detail*(grain-.5),0.));
       if(slot==7.)a=mix(a,vec3(.61,.36,.282),.42);
     }
-    sheen=bone==5.?.092:.119;
+    sheen=bone==5.?.135:.119;
+    if(bone==5. && detail>0.){
+      // Oily nose bridge, lips and brow, matte around beard and jaw.
+      float central=1.-smoothstep(.007,.041,abs(p.z));
+      float lip=central*(1.-smoothstep(.004,.012,abs(p.y-1.562)));
+      float oil=central*smoothstep(1.576,1.620,p.y);
+      float ear=smoothstep(.069,.078,abs(p.z))*(1.-smoothstep(.011,.031,abs(p.x+.008)));
+      vec2 q=vec2(p.y,p.z+.53*p.x)*vec2(501.,437.);
+      float grain=fnoise(q,pixel*476.)-.5;
+      roughness=.59-.115*oil-.132*lip+.12*grain;
+      sheen+=detail*(.24*oil+.31*lip+.055*ear);
+      float pore=fnoise(q.yx*1.77,pixel*812.)-.5;
+      n=normalize(n+vec3(grain,pore,grain-pore)*.115*detail);
+    }
   }else if(slot==4.){
-    // Feather the first few millimetres of the hair line into the skin.
+    // Feather the first visible millimetres of the hair line into the skin.
     // Use the actual strand coordinate so the irregular edge follows the head.
-    float clumps=sin(vHairUV.x*6.2831853*67.)*.5+.5;
-    if(vHairUV.y<.024*clumps*detail)discard;
+    if(vHairUV.y<.16 && detail>0. && p.x>.029){
+      float angle=atan(p.z,p.x+.015);
+      float tuft=vnoise(vec2(angle*85.+p.y*33.,p.y*75.));
+      float strand=fnoise(vec2(angle*199.+tuft*4.,p.y*91.),pixel*622.);
+      if(vHairUV.y < detail*(.011+.063*strand+.026*tuft))discard;
+    }
+    if(bone==10. && vHairUV.y<4.17 && p.y<1.57){
+      float taper=vnoise(vec2(atan(p.z,p.x+.07)*63.,p.y*25.));
+      if(vHairUV.y<4.+.111*taper)discard;
+    }
     a=dubaiHair(p,a,id,detail,pixel,vHairUV);
-    roughness=.63;
-    sheen=.22;
+    if(bone==10. && p.y<1.67){
+      float under=1.-smoothstep(-.077,-.019,p.x);
+      a*=mix(.39+.61*under,1.,smoothstep(1.58,1.67,p.y));
+    }
+    roughness=.57;
+    sheen=.085;
   }else if(slot==3.||slot==8.){
     a=id==7||id==3?vec3(.51,.47,.38):id==2||id==4?vec3(.105,.049,.028):vec3(.029,.031,.034);
     if(p.y<.027||slot==8.)a=id==2||id==4?vec3(.025):vec3(.59,.555,.49);
@@ -326,8 +412,24 @@ void main(){
   }
   float sun=sunAt(vWp),nl=dot(n,eSunDir);
   vec3 col=a*(lit(n,vWp,ao,sun)+eAmbient(vec3(0.,1.,0.))*.084*ao);
-  if(bone==11.&&slot==12.)col=mix(col,a*(eAmbient(vec3(0.,1.,0.))*.50+.28),.68);
-  if(skin)col+=a*vec3(1.,.62,.43)*eSunAt(vWp.y)*sun*.031*smoothstep(-.41,.05,nl)*(1.-smoothstep(.03,.51,nl));
+  if(bone==11.&&slot==12.)col=mix(col,a*(eAmbient(vec3(0.,1.,0.))*.39+.22),.68);
+  if(skin){
+    float ear=bone==5.?smoothstep(.07,.08,abs(p.z))*(1.-smoothstep(.010,.034,abs(p.x+.008))):0.;
+    float soft=smoothstep(-.45,.08,nl)*(1.-smoothstep(.03,.56,nl));
+    col+=a*vec3(1.,.54,.39)*eSunAt(vWp.y)*sun*(.038*soft+.027*ear*max(-nl,0.));
+    col+=eAmbient(vec3(0.,1.,0.))*.34*reflection;
+  }
+  if(slot==4. && detail>0.){
+    // Shift the highlight across a combed lock as the viewer passes.
+    vec3 up=vec3(.023,1.,.04);
+    vec3 fibre=normalize(up-n*dot(up,n)+n*.09);
+    float flow=atan(p.z,p.x+.015)*103.+p.y*67.;
+    float ripple=fnoise(vec2(flow,p.y*112.),pixel*471.);
+    float x=dot(fibre,normalize(eSunDir-v))+.54*(ripple-.5);
+    float lobe=exp(-x*x*37.);
+    float rim=pow(1.-clamp(-dot(n,v),0.,1.),3.);
+    col+=sun*detail*eSunColor*(.0026*lobe*max(nl,.0)+.0032*rim*max(.0,-nl))*(.48+ripple);
+  }
   col+=sheen*(pow(1.-clamp(-dot(n,v),0.,1.),4.)*eAmbient(n)*.17+sunSpec(n,v,roughness,.04,sun));
   gl_FragColor=vec4(hazed(max(col,0.),vWp),1.);
 }

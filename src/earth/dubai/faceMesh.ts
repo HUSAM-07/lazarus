@@ -3,18 +3,19 @@ import type { Shape, V3 } from "../street/mesh";
 /** Skull sections from the underside of the jaw to the crown, facing +x. */
 const skull = [
   [1.396, -.014, .050, .060],
-  [1.432, -.020, .049, .052],
-  [1.461, -.023, .045, .047],
-  [1.478, -.022, .045, .046],
-  [1.493, -.017, .047, .047],
-  [1.503, -.007, .051, .050],
-  [1.516, .002, .059, .053],
-  [1.532, .004, .075, .060],
-  [1.550, -.003, .089, .066],
-  [1.573, -.006, .096, .072],
-  [1.600, -.005, .100, .076],
-  [1.633, -.007, .104, .076],
-  [1.660, -.005, .104, .073],
+  [1.432, -.024, .052, .049],
+  [1.461, -.025, .051, .044],
+  [1.478, -.024, .051, .043],
+  [1.493, -.021, .052, .042],
+  [1.505, -.016, .056, .043],
+  [1.514, -.004, .067, .044],
+  [1.522, .003, .081, .045],
+  [1.536, .002, .085, .052],
+  [1.551, -.003, .091, .059],
+  [1.573, -.006, .097, .066],
+  [1.600, -.005, .099, .071],
+  [1.633, -.007, .104, .074],
+  [1.660, -.005, .104, .074],
   [1.689, -.009, .102, .073],
   [1.713, -.012, .094, .068],
   [1.734, -.014, .073, .060],
@@ -43,28 +44,38 @@ function section(y: number) {
 function skullPoint(y: number, angle: number): V3 {
   const [center, depth, width] = section(y);
   const facing = Math.cos(angle), lateral = Math.sin(angle);
-  const jawAngle = .0044 * feature(y, facing, 1.551, -.24, .025, .44);
+  // Round the angle of the mandible behind the cheeks. The chin projects
+  // separately from the throat, leaving a distinct underside to the jaw.
+  const jawAngle = .0019 * feature(y, facing, 1.555, .06, .024, .44);
   const neckTendon = .0037 * feature(y, facing, 1.467, .42 + (1.468 - y) * 8, .055, .22);
   const z = -lateral * (width + jawAngle + neckTendon);
   let x = center + depth * facing;
+  x += .006 * feature(y, facing, 1.472, .98, .018, .13);
+  x += .016 * feature(y, facing, 1.540, -1, .038, .33);
+  x -= .003 * feature(y, facing, 1.519, .58, .021, .31);
   if (facing > 0) {
     const side = Math.abs(z), front = facing ** 1.4;
     x += front * (
-      .019 * feature(y, z, 1.624, 0, .031, .011) + // bridge
-      .027 * feature(y, z, 1.601, 0, .011, .012) + // nose tip
-      .009 * feature(y, side, 1.595, .013, .008, .006) -
-      .004 * feature(y, side, 1.593, .009, .004, .004) - // nostril
-      .009 * feature(y, side, 1.637, .033, .017, .016) + // orbit
-      .004 * feature(y, side, 1.638, .033, .005, .010) + // cornea
-      .002 * feature(y, side, 1.644, .033, .002, .014) + // upper lid
-      .002 * feature(y, side, 1.632, .034, .0025, .016) +
+      .011 * feature(y, z, 1.620, 0, .028, .0125) + // bridge
+      .0175 * feature(y, z, 1.601, 0, .0118, .010) + // nasal dome
+      .013 * feature(y, side, 1.596, .012, .0085, .0067) +
+      .006 * feature(y, z, 1.592, 0, .006, .004) -
+      .005 * feature(y, side, 1.592, .009, .0037, .004) -
+      .011 * feature(y, side, 1.637, .033, .017, .019) + // orbit
+      .0062 * feature(y, side, 1.638, .035, .0072, .014) +
+      .0022 * feature(y, side, 1.644, .033, .0026, .014) +
+      .0021 * feature(y, side, 1.632, .034, .0026, .016) -
+      .0016 * feature(y, side, 1.626, .031, .003, .018) +
       .005 * feature(y, side, 1.656, .035, .009, .024) +
-      .007 * feature(y, side, 1.610, .047, .023, .023) + // cheekbone
+      .008 * feature(y, side, 1.610, .047, .023, .023) + // cheekbone
+      .004 * feature(y, side, 1.585, .041, .022, .016) -
+      .002 * feature(y, side, 1.575, .025 + (1.575-y)*.55, .016, .004) +
       .005 * feature(y, z, 1.570, 0, .0085, .029) +
       .007 * feature(y, z, 1.555, 0, .008, .026) -
       .002 * feature(y, z, 1.562, 0, .0035, .025) + // lip seam
       .002 * feature(y, side, 1.582, .006, .012, .003) + // philtral columns
-      .004 * feature(y, z, 1.524, 0, .015, .031)
+      .006 * feature(y, z, 1.527, 0, .012, .029) -
+      .003 * feature(y, z, 1.545, 0, .005, .015)
     );
   }
   return [x, y, z];
@@ -72,14 +83,18 @@ function skullPoint(y: number, angle: number): V3 {
 
 /** Denser rings at the eyes, jaw and lips keep silhouettes and mouth motion smooth. */
 export function residentSkull(s: Shape, low: boolean): void {
-  const sides = low ? 30 : 54;
+  const sides = low ? 30 : 58;
   const heights = low
     ? [1.396, 1.471, 1.486, 1.498, 1.511, 1.528, 1.539, 1.551, 1.559, 1.567, 1.575, 1.586, 1.594, 1.601, 1.611, 1.623, 1.633, 1.641, 1.653, 1.667, 1.690, 1.713, 1.742, 1.770]
-    : [1.396, 1.427, 1.453, 1.471, 1.483, 1.493, 1.503, 1.513, 1.523, 1.533, 1.542, 1.550, 1.555, 1.560, 1.565, 1.570, 1.576, 1.584, 1.590, 1.595, 1.601, 1.608, 1.616, 1.624, 1.630, 1.634, 1.638, 1.642, 1.646, 1.654, 1.664, 1.677, 1.692, 1.707, 1.724, 1.739, 1.755, 1.770];
-  s.skin(heights.map(y => Array.from({ length: sides }, (_, i) => {
+    : [1.396, 1.427, 1.453, 1.471, 1.483, 1.493, 1.503, 1.511, 1.516, 1.520, 1.525, 1.533, 1.542, 1.550, 1.555, 1.560, 1.565, 1.570, 1.576, 1.584, 1.589, 1.592, 1.596, 1.601, 1.605, 1.609, 1.616, 1.624, 1.630, 1.634, 1.638, 1.642, 1.645, 1.649, 1.654, 1.664, 1.677, 1.692, 1.707, 1.724, 1.739, 1.755, 1.770];
+  const angles=Array.from({length:sides},(_,i)=>{
     const a=i*2*Math.PI/sides;
-    return skullPoint(y,low?a:a-.27*Math.sin(a));
-  })));
+    return low?a:a-.485*Math.sin(a);
+  });
+  const edges=angles.map(hairline);
+  // Pass the root's signed distance down the forehead. No extra attribute.
+  s.skin(heights.map(y=>angles.map(a=>skullPoint(y,a))),
+    (j,i)=>[angles[i]/(2*Math.PI),1+heights[j]-edges[i]]);
 
   // The helix folds around the antihelix and the concha. A small separate
   // tragus shields the opening from the front, leaving the lobe rounded.
@@ -92,10 +107,10 @@ export function residentSkull(s: Shape, low: boolean): void {
   for (const d of [-1, 1]) {
     const points = d < 0 ? shell.slice().reverse() : shell;
     const ring = (scale: number, depth: number, front: number): V3[] =>
-      points.map(([x, y]) => [x * scale + front - .009, 1.625 + (y - 1.625) * scale,
-        d * (depth - .006 * ((y - 1.632) / .035) ** 2 + .09 * x)]);
-    s.skin([ring(.73, .067, 0), ring(1, .079, 0), ring(.82, .086, 0), ring(.69, .080, -.001),
-      ring(.45, .083, -.001), ring(.26, .077, .002), ring(.016, .076, .006)]);
+      points.map(([x, y]) => [x * scale * .87 + front - .009 - .22*(y-1.625), 1.625 + (y - 1.625) * scale,
+        d * (depth - .004 * ((y - 1.632) / .035) ** 2 - .09 * x)]);
+    s.skin([ring(.73, .062, 0), ring(1, .078, 0), ring(.84, .085, 0), ring(.69, .080, -.001),
+      ring(.49, .084, -.001), ring(.28, .077, .002), ring(.016, .077, .006)]);
     const tragus = (y: number, r: number) => Array.from({ length: low ? 4 : 6 }, (_, i): V3 => {
       const a = i * Math.PI * 2 / (low ? 4 : 6);
       return [.004 + Math.cos(a) * r, y, d * .079 - Math.sin(a) * r * .8];
@@ -134,18 +149,24 @@ export function residentMouth(s:Shape){
   ]);
 }
 
+function hairline(a: number) {
+  const forward = Math.cos(a);
+  const temple = Math.exp(-(((forward+.10)/.245)**2));
+  // Recess the temple above the ear, taper at the nape. Use the same
+  // elliptical sections as the head, including a buried ring at the root.
+  return 1.582 + .123 * Math.max(0, forward) ** .54 + .074 * temple;
+}
 function scalp(a: number, f: number): V3 {
   const forward = Math.cos(a), lateral = Math.sin(a);
-  const temple = Math.max(0, 1 - Math.abs(forward + .04) / .44) ** 1.5;
-  const edge = 1.574 + .144 * Math.max(0, forward) ** .63 + .070 * temple;
+  const edge=hairline(a);
   const y = edge + f * (1.769 - edge);
   const [x, , z] = skullPoint(y, a);
-  const bulk = .0035 + .0045 * Math.sin(f * Math.PI * .86);
+  const bulk = -.0046 + .0082 * Math.min(1,f/.106) + .0025*Math.sin(f*Math.PI);
   return [x + forward * bulk, y + .005 * f, z - lateral * bulk];
 }
 
 export function residentHair(s: Shape, low: boolean): void {
-  const sides = low ? 30 : 64;
+  const sides = low ? 30 : 56;
   const bands = low ? [0, .08, .32, .57, .80, .96, 1] : [0, .04, .10, .19, .32, .47, .61, .74, .85, .93, .98, 1];
   const surface = bands.map(f => Array.from({ length: sides }, (_, i) => scalp(i * 2 * Math.PI / sides, f)));
   surface.push(Array.from({ length: sides }, (): V3 => [-.015, 1.776, 0]));
@@ -153,27 +174,34 @@ export function residentHair(s: Shape, low: boolean): void {
   // silhouette and scalp part while sharing the same draw and vertex buffer.
   s.skin(surface, (j, i) => [i / sides, bands[j] ?? 1.015]);
 
-  // Tapered ribbons where individual locks leave the silhouette.
-  const count = low ? 10 : 34;
-  for (let j = 0; j < count; j++) {
-    const a = j * Math.PI * 2 / count;
-    const base = j % 3 === 0 ? .27 : .49 + .14 * Math.sin(j * 6.9);
-    const lift = .003 + .0017 * Math.sin(j * 7.2);
-    const o = s.size;
-    for (let k = 0; k <= 3; k++) {
-      const t = k / 3, f = base + t * .29, sweep = a + t * t * .18 * Math.sin(j * 7.7);
-      const half = .065 * (1 - .91 * t);
-      for (const side of [-1, 1]) {
-        const angle = sweep + side * half, [x, y, z] = scalp(angle, f);
-        const puff = lift * Math.sin(t * Math.PI * .75);
-        const azimuth = (angle / (2 * Math.PI) + 1) % 1;
-        s.v([x + puff * Math.cos(angle), y + puff * 1.18, z - puff * Math.sin(angle)],
-          [Math.cos(angle) * .68, .73, -Math.sin(angle) * .68], azimuth, f + 2);
+  if(low)return;
+  // Rooted, tapered locks. Stay on the scalp arc through the whole bend
+  // instead of bridging the forehead with a straight line between two tips.
+  const count = 116;
+  for (let j=0; j<count; j++) {
+    const a = j*2.39996323;
+    // Keep the ribbons clear of the abrupt change of height over the ears.
+    const fringe = j%3 !== 0;
+    const root = fringe ? .018 : .14+.41*(.5+.5*Math.sin(j*8.63));
+    const length = (fringe?.20:.28)+.07*Math.sin(j*13.8);
+    const width = (fringe?.006:.013)*(1+.42*Math.sin(j*7.49));
+    const o=s.size;
+    for(let k=0;k<=4;k++){
+      const t=k*.25, f=root+t*length;
+      const drift=t*(.053*Math.sin(j*1.84)+.083*Math.sin(a))*Math.abs(Math.cos(a));
+      const half=width*(1-.96*t*t);
+      for(const side of [-1,1]){
+        const angle=a+drift+side*half, [x,y,z]=scalp(angle,f);
+        const lift=(.0020+.0013*Math.cos(j*9.03))*Math.sin(t*2.63);
+        const ca=Math.cos(angle),sa=Math.sin(angle);
+        const up=Math.min(.99,Math.max(0,(y-1.652)*8.3)), r=Math.sqrt(1-up*up);
+        s.v([x+ca*lift*r,y+lift*up,z-sa*lift*r],[ca*r,up,-sa*r],
+          (angle/(2*Math.PI)+1)%1,f+2);
       }
-      if (k > 0) {
-        const v = o + k * 2;
-        s.tri(v - 2, v - 1, v);
-        s.tri(v, v - 1, v + 1);
+      if(k){
+        const v=o+k*2;
+        s.tri(v-2,v-1,v);
+        s.tri(v,v-1,v+1);
       }
     }
   }

@@ -695,7 +695,7 @@ function boot() {
   const context = new ContextHud(document.getElementById("hud")!);
   const evaCam = new PerspectiveCamera(); // a camera, so lookAt() aims its −Z
   /** The camera followed the astronaut last frame (hand-overs to and from the ship's chase camera are cuts). */
-  let wasOnFoot = false;
+  let wasOnFoot = false, portraitActive = false;
   runner.onStage = (next) => {
     if (!next.quiet) hud.toast("New objective", next.objective);
     audio.chime(5);
@@ -1843,7 +1843,12 @@ function boot() {
       wasOnFoot = true; // stepping out eases, it doesn't cut
     } else if (e.walk.onFoot && mode !== "menu") {
       const speaker = e.world.inDubai ? e.world.neighbours?.speaker : undefined;
-      e.walk.cameraPose(evaCam, speaker);
+      const portrait = e.world.inDubai && input.down("KeyP") ? e.walk.portraitPose(evaCam, speaker) : undefined;
+      if (portrait === undefined) e.walk.cameraPose(evaCam, speaker);
+      // Cut across the character on entry and release. Track directly while
+      // held so a turn or a sprint can't carry the walker through the lens.
+      if (portraitActive || portrait !== undefined) wasOnFoot = false;
+      portraitActive = portrait !== undefined;
       // Match the over-shoulder framing to the actual distance after wall clipping.
       let lens = 50;
       if (e.world.inDubai && wasOnFoot && !e.walk.astro.firstPerson) {
@@ -1854,7 +1859,7 @@ function boot() {
         if (Math.abs(camera.fov - lens) > .04)
           lens += (camera.fov - lens) * Math.exp(-6 * dt);
       }
-      followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, lens);
+      followOnFoot(dt, e.walk.astro.firstPerson && e.walk.astro.swimming ? .05 : .3, portrait ?? lens);
     } else if (mode === "flying" || mode === "paused") {
       if (input.freeLook && mode === "flying") chase.lookAround(input.look.x, input.look.y);
       chase.update(mode === "paused" ? 0 : wasOnFoot ? 10 : dt, air);
@@ -2113,7 +2118,7 @@ function boot() {
       el.classList.toggle("on", name === goal);
     }
   }
-  KEYS.dubaiWalk = [...KEYS.walk, ["C", "Cinematic view"]];
+  KEYS.dubaiWalk = [...KEYS.walk, ["P", "Hold for close-up · 3rd person"], ["C", "Cinematic view"]];
   const ctxState: ContextState = { keys: [], prompt: null, suit: null, station: false };
   function contextState(altitude: number): ContextState {
     if (earthSide) (earthSide.map.mayCross = runner.isFreeFlight), (earthSide.map.leaving = earthSide.connection.phase === "climb");

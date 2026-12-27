@@ -74,13 +74,13 @@ export function createPerson(opts: PersonOptions = {}): Person {
   const earth = opts.earth ?? true, root = new Group(), bones = createBones(root), skeleton = new BodySkeleton(bones);
   root.name = "person";
   const look: Look = {
-    skin: opts.skin ?? new Color(0.56, 0.335, 0.23), blood: opts.blood ?? 1, hair: opts.hair ?? new Color(0.03, 0.0185, 0.0115),
-    stubble: opts.stubble ?? 0.62, freckles: opts.freckles ?? 0.35, iris: opts.iris ?? new Color(0.115, 0.1, 0.062),
+    skin: opts.skin ?? new Color(0.475, 0.249, 0.166), blood: opts.blood ?? 1, hair: opts.hair ?? new Color(0.016, 0.0105, 0.0085),
+    stubble: opts.stubble ?? 0.78, freckles: opts.freckles ?? 0.35, iris: opts.iris ?? new Color(0.114, 0.068, 0.032),
   };
   const cloth = opts.cloth ?? new Color(0.056, 0.074, 0.102);
   const shadow = new SelfShadow(), mats: MeshStandardMaterial[] = [], geos: BufferGeometry[] = [], heads: Object3D[] = [], hands: Object3D[] = [], bare = { value: 0 };
   const mover = new Mover(root, bones);
-  const flex = { uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR }, uHairFlex: { value: mover.hairFlex } };
+  const flex = { uExpression: { value: mover.expression }, uFlexL: { value: mover.flexL }, uFlexR: { value: mover.flexR }, uHairFlex: { value: mover.hairFlex } };
   const uniforms: Uniforms = { ...shadow.uniforms, ...flex, uBare: bare };
   let headOn = true, env: Texture | null = null, disposed = false, blinkTurn = 0.7;
   const eyes: { u: Uniforms; c: "L" | "R" }[] = [];
@@ -199,7 +199,12 @@ export function createPerson(opts: PersonOptions = {}): Person {
       const up = Math.max(0, bones.eyeL.rotation.x), down = Math.max(0, -bones.eyeL.rotation.x), lid = Math.min(1, mover.blink + down * 0.55 * (1 - mover.blink) + 0.05) - up * 0.35;
       // Lids turn down over the eye (−x), and follow it as it looks up and down.
       for (const c of ["L", "R"] as const) bones[`lid${c}`].rotation.x = -lid * blinkTurn;
-      for (const e of eyes) (e.u.uEye.value as Matrix3).setFromMatrix4(bones[`eye${e.c}`].matrix), (e.u.uBlink.value = Math.max(0, lid));
+      for (const e of eyes) {
+        const eye = bones[`eye${e.c}`];
+        eye.updateMatrix();
+        (e.u.uEye.value as Matrix3).setFromMatrix4(eye.matrix);
+        e.u.uBlink.value = Math.max(0, lid);
+      }
       for (const h of heads) h.visible = headOn && bones.neck.visible;
       shade();
     },

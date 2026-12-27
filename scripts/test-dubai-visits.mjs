@@ -235,6 +235,48 @@ try{
       await sleep(3900);
     }
     await shot(id);
+    if(id==="marina"){
+      const closeup=async label=>{
+        const portrait={code:"KeyP",key:"p",windowsVirtualKeyCode:80};
+        await p.send("Input.dispatchKeyEvent",{...portrait,type:"keyDown"});
+        await sleep(450);
+        const pace=await p.ev(`new Promise(resolve=>{
+          const times=[];let start,last;
+          requestAnimationFrame(function frame(now){
+            if(!start)start=now;else times.push(now-last);
+            last=now;
+            if(now-start<1800)return requestAnimationFrame(frame);
+            times.sort((a,b)=>a-b);
+            resolve({fps:Math.round(times.length*1000/(now-start)),p95:times[Math.floor(times.length*.95)],over34:times.filter(x=>x>34).length});
+          });
+        })`);
+        console.log(label,pace);
+        await shot(label);
+        await p.send("Input.dispatchKeyEvent",{...portrait,type:"keyUp"});
+        await sleep(300);
+      };
+      await closeup("pilot");
+      const forward={code:"KeyW",key:"w",windowsVirtualKeyCode:87};
+      await p.send("Input.dispatchKeyEvent",{...forward,type:"keyDown"});
+      await p.until('document.body.innerText.includes("Talk to Salim")',16);
+      await p.send("Input.dispatchKeyEvent",{...forward,type:"keyUp"});
+      await sleep(290);
+      await key("F");
+      const dialog='document.querySelector(".street-dialogue").innerText';
+      await p.until(dialog+'.includes("Salim")',5);
+      await sleep(500);
+      const before=await p.ev(dialog);
+      await shot("salim");
+      const reply={code:"Digit1",key:"1",windowsVirtualKeyCode:49};
+      await p.send("Input.dispatchKeyEvent",{...reply,type:"keyDown"});
+      await sleep(180);
+      await p.send("Input.dispatchKeyEvent",{...reply,type:"keyUp"});
+      await closeup("salim-portrait");
+      const next=await p.ev(dialog);
+      assert.notEqual(next,before);assert.match(next,/Salim/);
+      await shot("salim-response");console.log("Response",next.slice(0,105));
+      await key("F");
+    }
     if(id==="waterfront"){
       await key("U");await sleep(400);
       assert.match(await p.ev('document.querySelector(".player-map").innerText'),/Marina Mall terrace/);

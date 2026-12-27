@@ -10,7 +10,7 @@ const server=await createServer({
 
 try{
   const {figure}=await server.ssrLoadModule("/src/earth/dubai/figure.ts");
-  const {residentScale,visitorScale}=await server.ssrLoadModule("/src/earth/dubai/face.ts");
+  const {residentScale,visitorScale,dubaiSpeech,residentExpressions}=await server.ssrLoadModule("/src/earth/dubai/face.ts");
   const {bodyMotion}=await server.ssrLoadModule("/src/earth/dubai/motion.ts");
   const {STRIDE}=await server.ssrLoadModule("/src/earth/street/body.ts");
 
@@ -49,8 +49,36 @@ try{
     }
   });
 
+  await test("eye motion leads the head, lids close and only the speaker articulates",()=>{
+    const animate=bodyMotion(),express=residentExpressions(),row=new Float32Array(44);
+    const actor={id:0,walk:0,phase:0,stride:1.4};
+    for(const hz of [30,60,120]){
+      dubaiSpeech(0,.8,.5,.6);
+      let first=0,steady=0,blinks=0;
+      for(let i=0;i<6*hz;i++){
+        const time=i/hz;
+        for(const id of [0,1]){
+          express(row,8,id,time,1/hz,time>=1?.43:0,.07,id===0,.5,.2);
+          animate(row,16,actor,5,time,1/hz,id);
+          assert.ok(row.every(Number.isFinite));
+          assert.ok(Math.abs(row[40])<=.321 && Math.abs(row[41])<=.251);
+          if(id===1)assert.equal(row[9],0);
+          else {
+            if(i>hz)assert.ok(row[9]>.79);
+            if(time>=1&&time<1.3)first=Math.max(first,row[40]);
+            if(time>=3)steady=Math.max(steady,row[40]);
+            if(row[15]>.98)blinks++;
+          }
+        }
+      }
+      assert.ok(blinks>0);
+      assert.ok(first>steady,"gaze settles after a turn");
+    }
+    dubaiSpeech(-1,0,0,0);
+  });
+
   await test("walking and jogging shoes reach their targets and stay supported through stance",()=>{
-    const pose=new Float32Array(40),tau=2*Math.PI,segment=.417;
+    const pose=new Float32Array(44),tau=2*Math.PI,segment=.417;
     for(const scales of [residentScale,visitorScale]){
       const animate=bodyMotion(scales);
       for(const walk of [0,.35,1,1.4,2])for(const [id,scale] of scales.entries()){

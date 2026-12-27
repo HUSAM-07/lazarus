@@ -106,12 +106,15 @@ export function stepVisitors(people:Visitor[], time:number, dt:number, focus:Pic
   }
 }
 
-export function dubaiVisitors(group:Group, low:boolean, simplified:ReturnType<typeof figure>, neighbours:Neighbours) {
+export function dubaiVisitors(group:Group, low:boolean, simplified:ReturnType<typeof figure>, neighbours:Neighbours, extraWalkers:number) {
   const near = low ? undefined : new Crowd(figure(false),figureMaterial(false,true),6,{...DUBAI_PERSON,...motionLayout},"Dubai visitors near");
   const mid = new Crowd(simplified,figureMaterial(true,true),low?18:24,{...DUBAI_PERSON,...motionLayout},"Dubai visitors");
   if (near) group.add(near.mesh);
   group.add(mid.mesh);
-  const motion = bodyMotion(visitorScale,80);
+  const motion = bodyMotion(visitorScale,80+extraWalkers);
+  // Track the actual path for the crossing and street walkers. Their speed
+  // changes on corners, and their feet stop while the signal is red.
+  const history = new Float32Array(extraWalkers*5);
   const courts = COURTS.map((_,area)=>courtVisitors(area,low));
   const passer = {id:0,walk:1,phase:0,stride:STRIDE};
   const cameraDot = new Float64Array(3);
@@ -124,7 +127,7 @@ export function dubaiVisitors(group:Group, low:boolean, simplified:ReturnType<ty
     const projection=f.camera.projectionMatrix.elements;
     frustumCos=1/Math.hypot(1,1/projection[0],1/projection[5]);
   }
-  function add(f:EarthFrame,x:number,z:number,yaw:number,seed:number,gait:typeof passer,slot:number,turn=0) {
+  function add(f:EarthFrame,x:number,z:number,yaw:number,seed:number,gait:typeof passer,slot:number,turn=0,floor=6.131) {
     const cam=f.camera.position, dx=x-cam.x, dz=z-cam.z, dy=7-cam.y;
     const distance=dx*dx+dy*dy+dz*dz;
     if (distance>92**2) return false;
@@ -137,7 +140,7 @@ export function dubaiVisitors(group:Group, low:boolean, simplified:ReturnType<ty
     const o=batch.next();
     if (o<0) return false;
     const d=batch.data;
-    d[o]=x;d[o+1]=6.131;d[o+2]=z;d[o+3]=yaw;
+    d[o]=x;d[o+1]=floor;d[o+2]=z;d[o+3]=yaw;
     d[o+4]=gait.phase;d[o+5]=gait.walk;d[o+6]=seed;d[o+7]=0;
     const blink=wrap(f.time+seed*19,3.5+seed*4.2);
     d[o+8]=gait.id;d[o+9]=0;d[o+10]=0;d[o+11]=.022;
@@ -176,9 +179,27 @@ export function dubaiVisitors(group:Group, low:boolean, simplified:ReturnType<ty
     passer.phase=wrap((f.time*speed/passer.stride+seed)*tau,tau);
     return add(f,x,z,yaw,seed,passer,24+slot);
   }
+  function street(f:EarthFrame,x:number,z:number,yaw:number,seed:number,slot:number,floor:number,moving:boolean) {
+    const cam=f.camera.position;
+    if ((cam.x-x)**2+(cam.z-z)**2+(cam.y-floor-1)**2>(low?22:36)**2) return false;
+    const k=slot*5, elapsed=f.time-history[k+2];
+    const dist=Math.hypot(x-history[k],z-history[k+1]);
+    passer.id=Math.min(7,Math.floor(seed*8));
+    passer.stride=STRIDE*visitorScale[passer.id];
+    if (elapsed<0 || elapsed>.22 || dist>.79) {
+      passer.phase=seed*tau;
+      passer.walk=moving?1:0;
+    } else {
+      passer.phase=wrap(history[k+3]+dist*tau/passer.stride,tau);
+      passer.walk=history[k+4]+((moving?1:0)-history[k+4])*(1-Math.exp(-elapsed*16));
+    }
+    history[k]=x;history[k+1]=z;history[k+2]=f.time;
+    history[k+3]=passer.phase;history[k+4]=passer.walk;
+    return add(f,x,z,yaw,seed,passer,80+slot,0,floor);
+  }
   function flush() {
     near?.flush();
     mid.flush();
   }
-  return {open,aroundShops,passing,flush,cap:(near?.most??0)+mid.most};
+  return {open,aroundShops,passing,street,flush,cap:(near?.most??0)+mid.most};
 }

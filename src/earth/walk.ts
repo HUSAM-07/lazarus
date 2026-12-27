@@ -666,6 +666,28 @@ export class EarthWalk {
     if (limit<1) eye.set(a.x+dx*limit,R+y+dy*limit,a.z+dz*limit);
   };
 
+  /** Return the lens for a head-and-shoulders shot, or keep the usual view in tight spaces. */
+  portraitPose(cam: PerspectiveCamera, speaker?: {x:number; y:number; z:number; eyeHeight:number}) {
+    const a = this.astro, p = this.position;
+    if (this.state !== "walking" || a.firstPerson || a.swimming) return;
+    if (speaker) {
+      if (Math.hypot(speaker.x-p.x,speaker.z-p.z) <= .55) return;
+      this.cameraPose(cam, speaker);
+      this.tmp.set(speaker.x, speaker.y + speaker.eyeHeight - .078, speaker.z);
+    } else {
+      const {x,z} = a.facing;
+      cam.position.set(p.x+1.26*x-.14*z, R+p.y+1.67, p.z+1.26*z+.14*x);
+      this.clipCamera(cam.position);
+      cam.position.y -= R;
+      this.tmp.set(p.x, p.y+1.60, p.z);
+    }
+    const distance = cam.position.distanceTo(this.tmp);
+    if (distance < .56) return;
+    cam.up.set(0,1,0);
+    cam.lookAt(this.tmp);
+    return 2 * Math.atan(.266 / distance) * 180 / Math.PI;
+  }
+
   cameraPose(cam: PerspectiveCamera, speaker?: {x:number; y:number; z:number; eyeHeight:number}) {
     const a = this.astro;
     if (!a.firstPerson && (this.state === "ladderDown" || this.state === "ladderUp")) {

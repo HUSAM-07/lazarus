@@ -24,7 +24,10 @@ export function residentExpressions() {
     const i = id * 7;
     const voiced = talking && speech.id === id;
     const weight = talking ? 1 : .46 * nearby;
-    const nod = talking ? (.024 + .022 * pose[i + 5]) * Math.sin(time * 2.37 + id * 1.78) : 0;
+    // Let an accent in the recording carry through to a nod. Return to
+    // listening during pauses rather than nodding on a fixed metronome.
+    const accent = voiced ? Math.max(0, speech.open-pose[i+5]) : 0;
+    const nod = talking ? .012*Math.sin(time*1.81+id) - .082*accent + .016*pose[i+5] : 0;
     targets[0] = voiced ? speech.open : 0;
     targets[1] = voiced ? speech.round : 0;
     targets[2] = (voiced ? .41 * speech.smile : 0) + (talking ? warmth : .09 * nearby);
@@ -39,7 +42,10 @@ export function residentExpressions() {
     // An asymmetric blink lasts a fraction of a second. Vary the interval and occasionally double-blink.
     const t = time + id * .613, span = 4.0 + id * .196, cycle = Math.floor(t / span);
     const since = t - cycle * span - .62 - (.5 + .5 * Math.sin(cycle * 17.19 + id * 4.51)) * 1.55;
-    const blinkAt = (s: number) => unit(s / .062) * unit((.191 - s) / .129);
+    const blinkAt = (s: number) => {
+      const x = unit(s / .061) * unit((.215-s) / .127);
+      return x*x*(3-2*x);
+    };
     const blink = Math.max(blinkAt(since), (cycle + id) % 6 === 0 ? blinkAt(since - .255) : 0);
 
     data[offset] = id;

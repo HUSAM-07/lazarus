@@ -8,7 +8,7 @@ const LEG=.834;
 const REACH=LEG-.001;
 const saturate = (x:number) => Math.min(1,Math.max(0,x));
 const smooth = (x:number) => { const t=saturate(x); return t*t*(3-2*t); };
-export const motionLayout = { aLeft:4, aRight:4, aArmL:4, aArmR:4, aSpine:4, aBalance:4 };
+export const motionLayout = { aLeft:4, aRight:4, aArmL:4, aArmR:4, aSpine:4, aBalance:4, aFocus:4 };
 
 function footTarget(d:Float32Array,k:number,cycle:number,side:number,walk:number,run:number,stride:number){
   const support=.5-.11*run;
@@ -41,6 +41,8 @@ function solveFoot(d:Float32Array,k:number,drop:number){
 export function bodyMotion(scales: readonly number[] = residentScale, count = scales.length) {
   // Persist the arms between work, idle and conversation, including interrupted lines.
   const arms=new Float32Array(count*8);
+  // Last look direction and angular velocity per walker, shared between LODs.
+  const gaze=new Float32Array(count*4);
   return (d:Float32Array,o:number,a:Gait,pose:number,time:number,dt:number,slot=a.id)=>{
     const id=a.id,seed=slot*1.73, t=time+seed, scale=scales[id];
     const walk=saturate(a.walk),run=saturate(a.walk-1),ph=(a.phase%TAU+TAU)%TAU;
@@ -50,16 +52,17 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
     const rightDrop=footTarget(d,o+4,(cycle+.5)%1,1,walk,run,stride);
     // Let the pelvis lower at a long heel strike. Clamping the leg angle
     // alone lifted the planted shoe whenever its target was out of reach.
-    const stepDrop=.012+walk*(.014+.052*Math.cos(ph)**2+.020*run);
+    const stepDrop=.012+walk*(.012+.043*Math.cos(ph-.08)**2+.018*run);
     const drop=Math.max(stepDrop,leftDrop,rightDrop);
     solveFoot(d,o,drop);
     solveFoot(d,o+4,drop);
 
     const voice=d[o-7], speaking=pose===5;
     const beat=(.5+.5*Math.sin(1.76*t+.68*Math.sin(t*1.39)))**2;
-    const emphasis=beat*(.28+.72*voice);
+    const phrase = smooth((Math.sin(t*.91+id)*.54+.47));
+    const emphasis=beat*(.13+.87*voice)*(.44+.56*phrase);
     const fade=1-Math.exp(-dt*(walk>.5?19:8));
-    const swingBias=.86+.18*Math.sin(id*2.4+1.3);
+    const swingBias=.90+.17*Math.sin(id*2.4+1.3)+.028*Math.cos(t*1.74);
     for(let hand=0;hand<2;hand++){
       const right=hand===1, side=right?1:-1;
       const dominant=right!==(id===3||id===5);
@@ -68,9 +71,10 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
       let across=.046, palm=.19+.085*Math.cos(seed+side);
       if(speaking){
         if(dominant){
-          lift=.02+.5*emphasis;
+          lift=.02+.52*emphasis+.07*voice;
+          // A relaxed open palm for a longer answer, a smaller beat for a short one.
           elbow=.44+emphasis*1.14;
-          across=.04+.39*emphasis;
+          across=.04+.39*emphasis+.09*phrase;
           palm=.3+.61*emphasis;
         }else{
           elbow=.28+.55*(1-beat)*voice;
@@ -92,7 +96,7 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
       arms[k+2]+=(across-arms[k+2])*fade;
       arms[k+3]+=(palm-arms[k+3])*fade;
       // Opposite arm and leg swing together. The elbow leads the wrist on the return.
-      d[dest]=arms[k]*(1-walk)+walk*(side*Math.cos(ph-.13)*(.32+.22*run)*swingBias-.083-.16*run);
+      d[dest]=arms[k]*(1-walk)+walk*(side*Math.cos(ph-.13+.05*side)*(.32+.22*run)*swingBias-.083-.16*run);
       d[dest+1]=arms[k+1]*(1-walk)+walk*(.39+.082*swingBias+.18*side*Math.sin(ph-.32)+.79*run);
       d[dest+2]=arms[k+2]*(1-walk)+walk*(.06+.12*run);
       d[dest+3]=arms[k+3]*(1-walk)+walk*(.31-.17*run);
@@ -103,7 +107,30 @@ export function bodyMotion(scales: readonly number[] = residentScale, count = sc
     d[o+19]=-.045*walk-.137*run+.010*breath+.014*walk*Math.sin(2*ph-.85);
     d[o+20]=breath;
     d[o+21]=walk;
-    d[o+22]=Math.sin(t*.85)*.009;
+    // Shift onto a resting leg for a few seconds, then transfer weight.
+    const rest = Math.tanh(1.86*Math.sin(t*.51+.31*Math.sin(t*.87)));
+    d[o+22]=(1-walk)*(.012*rest+.003*breath)+walk*.006*Math.sin(ph-.42);
     d[o+23]=run;
+
+    // Change fixation at irregular intervals, then hold. Eyes lead a turn
+    // and settle as the head catches up, including during a conversation.
+    const k=slot*4, gazeTime=t*(1.41+.12*Math.cos(seed))+Math.sin(t*1.13)*.43;
+    const fix=Math.floor(gazeTime), amt=smooth((gazeTime-fix)*11);
+    const gazeX=(1-amt)*Math.sin(fix*4.56+seed)+amt*Math.sin((fix+1)*4.56+seed);
+    const gazeY=(1-amt)*Math.cos(fix*2.47)+amt*Math.cos((fix+1)*2.47);
+    const headX=d[o-4], headY=d[o-3], attention=saturate(d[o-2]);
+    const follow=1-Math.exp(-dt*14);
+    gaze[k]+=(headX-gaze[k])*follow;
+    gaze[k+1]+=(headY-gaze[k+1])*follow;
+    const glanceX=(headX-gaze[k])*.93+headX*.29+gazeX*(.117-.084*attention);
+    const glanceY=(headY-gaze[k+1])*.74+headY*.24+gazeY*(.045-.024*attention);
+    const settle=1-Math.exp(-dt*51);
+    gaze[k+2]+=(Math.max(-.32,Math.min(.32,glanceX))-gaze[k+2])*settle;
+    gaze[k+3]+=(Math.max(-.25,Math.min(.25,glanceY))-gaze[k+3])*settle;
+    d[o+24]=gaze[k+2];
+    d[o+25]=gaze[k+3];
+    d[o+26]=(.008+.023*attention)*Math.sin(.92*t+.4*breath)+.017*walk*Math.sin(ph-.37);
+    d[o+27]=walk*(.012+.008*run)*Math.sin(2*ph-.81)+(1-walk)*.008*breath;
+
   };
 }

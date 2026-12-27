@@ -26,7 +26,15 @@
 ## Sources
 Scheuermann, *Practical Real-Time Hair Rendering and Shading* (SIGGRAPH 2004); Penner, *Pre-Integrated Skin Shading* (SIGGRAPH 2011); d'Eon & Luebke, *GPU Gems 3* ch. 14; Macklin et al., *Small Steps in Physics Simulation* (SCA 2019); Mikkelsen, surface-gradient bumps; lip heights from [a study of men's lips](https://pubmed.ncbi.nlm.nih.gov/35290428/); Winter, *Biomechanics and Motor Control of Human Movement* (table 4.1, gait curves); Perry & Burnfield, *Gait Analysis*.
 
+## Dubai close-ups
+
+Dubai residents and visitors share a head mesh with a finer profile at the eyelids, lips and jaw. Scalp sections follow the underlying skull. The near mesh adds tapered locks and geometry inside the mouth. A single four-component instance attribute carries gaze, head tilt and the small nod at each step. The face uses the existing portrait and speech data, shaded irises and a moving corneal highlight. Each walker keeps their own gaze state across detail changes. Street and crossing walkers advance their step from distance travelled and ease to a halt when waiting. The detailed street crowd remains capped at six near and 24 intermediate figures, or 18 intermediate on low. Distant and overflow street walkers can use the simpler crowd.
+
+With the dev server on port 5198, run `node scripts/person/portraits.mjs <directory>` for eye-level checks of the pilot, residents and visitors across several angles, expressions and detail levels. Run `node scripts/person/dubai-shots.mjs <directory>` for whole-body poses. `SHOTS=<directory> node scripts/test-dubai-walk.mjs` exercises both shop districts, including the hold-P camera, gaze, speaking and hand-offs. Use `LOW=1` for low quality. The production check `GAME_URL=<origin> SHOTS=<directory> node scripts/test-dubai-visits.mjs waterfront marina` walks the promenade, frames the player and speaks to Salim through the regular controls.
+
 ## Player detail and checks
+
+The player uses a separate rig. The eyes use the current bone orientation for the lid shadow and corneal highlight. A change in direction lifts the brow and sustained exertion changes the jaw and mouth corners, easing back during recovery. Hair and eyebrows use the same offsets in the visible and shadow passes.
 
 The hand generator adds nail beds, pale free edges and palm and joint masks. The skin shader reads them in the hand region. The flight suit adds fine creases at bent joints, fading with distance. Free wrists and fingers relax with the gait and change grip on a ladder. Driving and flight controls retain their fitted grip. Hair tips respond to turns, steps and landing compression in both the colour and shadow passes.
 

@@ -224,14 +224,28 @@ vec3 pBump(vec3 n, vec3 vp, float h) {
 `;
 
 // ------------------------------------------------------------------ skin
+const FACE_MOTION = /* glsl */ `
+uniform vec3 uExpression;
+vec3 expressionOffset(vec3 p) {
+  if (p.y < 1.52 || p.z > -.037) return vec3(0.);
+  vec2 q = vec2(abs(p.x), p.y - ${HEAD_AT.y});
+  vec2 brow = (q - vec2(.029,.021)) / vec2(.026,.012);
+  vec2 corner = (q - vec2(.026,-.071)) / vec2(.017,.015);
+  float lift = uExpression.x * exp(-dot(brow,brow)) * (1. + sign(p.x)*.16);
+  float smile = uExpression.y * exp(-dot(corner,corner));
+  float breath = uExpression.z * (1.-smoothstep(.003,.019,q.x))
+                 * smoothstep(.072,.084,-q.y) * (1.-smoothstep(.10,.14,-q.y));
+  return vec3(sign(p.x)*.002*smile, .003*lift + .004*smile - .0015*breath, .001*smile + .0012*breath);
+}
+`;
 export interface Look { skin: Color; blood: number; hair: Color; stubble: number; freckles: number; iris: Color }
 export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
   const t = sharedTextures(), uniforms: Uniforms = { ...u, ...faceAtlas(), pNoise: { value: t.noise }, pScatter: { value: t.scatter }, uSkin: { value: look.skin }, uHair: { value: look.hair }, uTone: { value: new Vector3(look.blood, look.stubble, look.freckles) } };
   const m = new MeshStandardMaterial({ roughness: 0.5 });
   return join(m, `skin${earth ? "e" : ""}`, earth, {
     uniforms,
-    vPars: "attribute vec4 aA;\nattribute vec4 aB;\nattribute float aO;\nvarying vec4 vA;\nvarying vec4 vB;\nvarying float vO;\nvarying vec3 vRest;",
-    vBegin: "vA = aA; vB = aB; vO = aO; vRest = position;",
+    vPars: FACE_MOTION + "attribute vec4 aA;\nattribute vec4 aB;\nattribute float aO;\nvarying vec4 vA;\nvarying vec4 vB;\nvarying float vO;\nvarying vec3 vRest;",
+    vBegin: "vA = aA; vB = aB; vO = aO; vRest = position; transformed += expressionOffset(position);",
     fPars: /* glsl */ `
       uniform highp sampler3D pNoise;
       ${FACE_GLSL}
@@ -316,14 +330,28 @@ export function skinMaterial(earth: boolean, u: Uniforms, look: Look) {
       vec3 nailBed = uSkin * vec3(1.19, .94, .95) + .028;
       c = mix(c, nailBed, .72 * nail);
       c = mix(c, uSkin * vec3(1.22, 1.27, 1.29) + .17, .84 * nailEdge);
-      // Register the original portrait to the sculpt in millimetres. Leave the moving lids and lips to their geometry.
-      if (uFacesReady > 0.5 && isHead > 0.5 && mm.z < HEAD_Z - 18.0 && pPx < 6.0) {
-        vec2 uv = vec2(0.506 - mm.x * 0.00675, 0.273 - hy * 0.00665);
-        float face = smoothstep(18.0, 50.0, HEAD_Z - mm.z) * (1.0 - smoothstep(53.0, 73.0, hx))
-                   * smoothstep(-110.0, -92.0, hy) * (1.0 - smoothstep(31.0, 46.0, hy));
-        float eye = 1.0 - smoothstep(0.72, 1.2, length(vec2((hx - 31.5) / 23.0, hy / 13.0)));
-        float mouth = 1.0 - smoothstep(0.7, 1.18, length(vec2(mm.x / 33.0, (hy + 72.0) / 13.0)));
-        c = mix(c, portrait(1.0, uv), 0.70 * face * (1.0 - max(eye, mouth)) * (1.0 - scalp) * (1.0 - smoothstep(2.0, 6.0, pPx)));
+      // Register the portrait by the brow, nose and lip crease. The eyelid
+      // rim belongs to the mesh. Leave its moving edge clear of the portrait.
+      if (uFacesReady > .5 && isHead > .5 && mm.z < HEAD_Z-14. && pPx < 6.) {
+        float uvY = .282 - hy * mix(.00637,.00668,smoothstep(-72.,-38.,hy));
+        vec2 uv = vec2(.505 - mm.x * .00659, uvY);
+        float face = smoothstep(14.,55.,HEAD_Z-mm.z) * (1.-smoothstep(52.,74.,hx))
+                   * smoothstep(-114.,-91.,hy) * (1.-smoothstep(36.,59.,hy));
+        float eye = 1.-smoothstep(.76,1.18,length(vec2((hx-31.5)/20.,(hy+1.)/9.8)));
+        float mouth = 1.-smoothstep(.62,1.16,length(vec2(mm.x/34.,(hy+72.)/15.)));
+        vec3 photo = portrait(1.,uv);
+        // Retain the stubble and pores through the projected colour.
+        vec3 pigment = photo * (.95 + .17*(n2.r-.5) - .18*stroke);
+        float weight = face*(1.-eye)*(1.-scalp)*(1.-smoothstep(2.,6.,pPx));
+        c = mix(c,pigment,weight*mix(.74,.87,mouth));
+        float edge = 1.-smoothstep(.32,1.22 + .50*pPx,abs(hy+72.4+.95*cos(mm.x*.33)));
+        c *= 1.-mouth*edge*.44;
+        float socket = 1.-smoothstep(.51,1.32,length(vec2((hx-31.5)/21.,(hy-2.)/15.)));
+        float lash = 1.-smoothstep(.32,1.66+.29*pPx,abs(hy-5.+.019*(hx-32.)*(hx-32.)));
+        c *= mix(vec3(1.),vec3(.72,.58,.51),socket*.83);
+        c *= 1.-.56*lash*eye;
+        float beardZone = smoothstep(48.,81.,-hy)*smoothstep(16.,40.,hx)*(1.-smoothstep(103.,133.,-hy));
+        c *= 1.-beardZone*(.14+.28*stroke);
       }
       diffuseColor.rgb = c;
       // MSAA samples a triangle's edge from outside it: interpolated values may overshoot, and pow() of a negative is NaN.
@@ -462,8 +490,13 @@ export function suitMaterial(earth: boolean, u: Uniforms, cloth: Color, name: st
 
 // ------------------------------------------------------------------ hair
 const HAIR_V = {
-  vPars: "attribute vec4 aH;\nuniform vec3 uHairFlex;\nvarying vec4 vH;",
+  vPars: FACE_MOTION + "attribute vec4 aH;\nuniform vec3 uHairFlex;\nvarying vec4 vH;",
   vBegin: `vH = aH;
+    if (aH.w > .4 && aH.w < .7) transformed += expressionOffset(position);
+    // Stagger the roots along the temples so bundles overlap instead of
+    // cutting a straight edge into the forehead.
+    float hairline = (1.-smoothstep(-.068,-.024,position.z))*smoothstep(1.719,1.76,position.y);
+    transformed.y += hairline*(1.-step(.12,aH.w))*(aH.z-.44)*.0058*(1.-aH.x);
     float tip = aH.x * aH.x * (1.0 - step(.12, aH.w)) * smoothstep(1.71, 1.79, position.y);
     transformed += uHairFlex * tip * (.69 + .48 * aH.z);`,
 };
@@ -495,7 +528,7 @@ export function hairMaterial(earth: boolean, u: Uniforms, look: Look) {
       vec3 c = uHair * (0.58 + 0.84 * tone) * (0.86 + 0.28 * rnd) * mix(0.77, 1.36, along);
       // A few sun-bleached strands.
       c = mix(c, c * vec3(1.7, 1.5, 1.3), step(0.9, rnd) * pLock);
-      if (vH.w > 0.75) c *= 0.35;
+      if (vH.w > 0.75) c *= 0.29;
       else if (vH.w > 0.4) c *= 1.25;
       diffuseColor.rgb = c;
       pT = normalize(vTan);`,
@@ -546,7 +579,7 @@ export function eyeMaterial(earth: boolean, u: Uniforms, look: Look, lids: [numb
       pOcc = smoothstep(-0.8, 4.6, up) * smoothstep(-0.8, 2.0, lo) * smoothstep(-0.5, 3.0, min(X - ${fissure.x0.toFixed(2)}, ${fissure.x1.toFixed(2)} - X));
       pOcc = 0.2 + 0.8 * pOcc;
       float r0 = length(vE.xy);
-      vec3 sc = vec3(0.60, 0.545, 0.50);
+      vec3 sc = vec3(0.47, 0.434, 0.41);
       // White of the eye: never white; redder and yellower to the corners, a few threads of vein.
       float cor = smoothstep(5.5, 11.0, abs(vE.x));
       sc = mix(sc, vec3(0.55, 0.38, 0.32), cor * 0.6);
@@ -558,16 +591,16 @@ export function eyeMaterial(earth: boolean, u: Uniforms, look: Look, lids: [numb
         // Look through the cornea: bent at its surface, down to the iris 2.7 mm below.
         vec3 r = refract(-V, N, 1.0 / 1.336);
         vec3 q = vE + r * max(0.0, -10.6 - vE.z) / max(r.z, 0.35);
-        float ri = length(q.xy), an = atan(q.y, q.x), edge = 5.85;
+        float ri = length(q.xy), an = atan(q.y, q.x), edge = 6.01;
         float fib = texture(pNoise, vec3(an * 1.9, ri * 0.045, 0.2)).g * 0.6 + texture(pNoise, vec3(an * 5.1 + ri * 0.05, ri * 0.09, 0.7)).g * 0.4;
         float crypt = texture(pNoise, vec3(an * 0.8, ri * 0.13, 0.45)).r;
         vec3 ic = uIris * (0.35 + 1.5 * fib) * (0.75 + 0.6 * crypt);
         ic = mix(ic, uIris * vec3(1.9, 1.35, 0.75), smoothstep(3.3, 2.3, ri) * 0.55);          // the lighter collar round the pupil
         ic *= 1.0 - 0.78 * smoothstep(4.5, 5.75, ri);                                           // limbal ring
-        float pupil = smoothstep(1.62, 1.86, ri + 0.12 * (fib - 0.5));
+        float pupil = smoothstep(2.07, 2.40, ri + 0.12 * (fib - 0.5));
         ic *= pupil;
         pIris = 1.0 - smoothstep(edge - 0.35, edge + 0.55, ri);
-        c = mix(sc * (1.0 - 0.35 * smoothstep(7.2, 6.0, r0)), ic, pIris);
+        c = mix(sc * (0.65 + 0.35 * smoothstep(6.,7.2,r0)), ic, pIris);
       }
       diffuseColor.rgb = c;`,
     fRough: "roughnessFactor = mix(0.13, 0.045, pIris);",
@@ -583,12 +616,22 @@ export function eyeMaterial(earth: boolean, u: Uniforms, look: Look, lids: [numb
        vec3 wrap = mix(vec3(saturate(dotNL * 0.8 + 0.2)) * vec3(1.0, 0.94, 0.9), vec3(bowl * smoothstep(0.0, 0.25, dotNL)), pIris);
        reflectedLight.directDiffuse += directLight.color * wrap * pS * diffuseBRDF * ( 1.0 - F );`,
     ),
-    ao: /* glsl */ `
-      // The catchlight: the brightest patch of sky, high on one side, seen in the cornea. Without one an eye is dead.
-      { vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, w = normalize(up * 0.30 + vec3(-0.17, 0.0, 0.94)); float g = saturate(dot(geometryNormal, w)), win = smoothstep(0.9925, 0.9960, g);
-        reflectedLight.indirectSpecular += reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3(0.02)) * win * 2.6 * smoothstep(0.25, 0.6, pOcc) * step(0.5, 1.0 - step(6.2, length(vE.xy))); }
-      reflectedLight.indirectDiffuse *= pOcc * mix(vec3(1.0, 0.9, 0.86), vec3(1.0), pOcc);
-      reflectedLight.indirectSpecular *= smoothstep(0.2, 0.9, pOcc) * 1.5;`,
+    fEnd: /* glsl */ `
+      // The reflected window is independent of iris pigmentation, even above
+      // a black pupil. Use view space for the reflection, head space for lids.
+      vec3 skyUp = (viewMatrix * vec4(0.,1.,0.,0.)).xyz;
+      vec3 windowN = normalize(skyUp*.235 + vec3(-.18,0.,.96));
+      float glint = 1.-smoothstep(.049,.135,length(normal-windowN));
+      float streak = 1.-smoothstep(.0,.18,length((normal-windowN-vec3(.23,-.052,0.))*vec3(.67,3.,1.)));
+      float film = (1.-smoothstep(.07,.42,abs(lo-.29)))*smoothstep(-.3,2.5,up);
+      float lidShade = smoothstep(.0,3.8,up)*smoothstep(-.8,1.6,lo);
+      float clear = smoothstep(.12,.74,pOcc);
+      vec3 daylight = ${earth ? "eAmbient(normalize(vec3(0.,.86,.22))) * .31831" : "vec3(.38,.34,.31)"};
+      vec3 fill = daylight * c * (.11+.59*lidShade) * vec3(1.,.965,.95);
+      fill *= mix(.32,1.,smoothstep(-.6,2.3,up)) * (1.-.43*cor);
+      vec3 lens = daylight * (glint * 2.8 + streak*.37 + film*.29 +
+                  .084*smoothstep(-.28,.78,dot(normal,skyUp)));
+      outgoingLight = max(outgoingLight * mix(.14,.74,pOcc),fill) + lens * (.23+.77*clear);`,
   });
   // The lid line's tilt needs the head's up in view space.
   const inner = m.onBeforeCompile;
@@ -602,7 +645,15 @@ export function eyeMaterial(earth: boolean, u: Uniforms, look: Look, lids: [numb
 // ------------------------------------------------------------------ into the shadow map
 export function depthMaterial(kind: "skin" | "suit" | "hair", u: Uniforms) {
   const m = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
-  if (kind === "skin") return m;
+  if (kind === "skin") {
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uExpression = u.uExpression;
+      sh.vertexShader = must(must(sh.vertexShader, "#include <common>", "#include <common>\n" + FACE_MOTION),
+        "#include <begin_vertex>", "#include <begin_vertex>\ntransformed += expressionOffset(position);");
+    };
+    m.customProgramCacheKey = () => "person-depth-skin";
+    return m;
+  }
   if (kind === "hair") m.alphaTest = 0.5;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, { pLocks: { value: sharedTextures().locks } });
