@@ -2,7 +2,7 @@ import {
   Color, DoubleSide, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RedFormat, RGBAFormat, RGFormat, Scene,
   ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from "three";
-import { compiled, nextFrame } from "../light/gpu";
+import { compiled, nextFrame, screenTriangle } from "../light/gpu";
 import { drawTo, texturePass } from "../water/gpu";
 import type { TreeModel } from "./trees";
 
@@ -85,6 +85,25 @@ export function leafUniforms(m: TreeModel, leaves: Texture) {
   return { uLeaves: { value: leaves }, uDark: { value: new Vector3(...m.dark) }, uBright: { value: new Vector3(...m.bright) }, uYellow: { value: new Vector3(...m.yellow) } };
 }
 
+/** All six tree models share the camera program and supply their own uniforms. */
+export function treeCapture() {
+  return new ShaderMaterial({
+    glslVersion: GLSL3, side: DoubleSide, blending: NoBlending, alphaToCoverage: true,
+    vertexShader: "in vec4 aux; out vec2 vUv; out vec3 vN; out vec4 vAux; void main() { vUv = uv; vN = normal; vAux = aux; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
+    fragmentShader: /* glsl */ `
+      layout(location = 0) out vec4 outAlbedo; layout(location = 1) out vec4 outNormal;
+      in vec2 vUv; in vec3 vN; in vec4 vAux;
+      ${ALBEDO_GLSL.replaceAll("texture2D", "texture")}
+      void main() {
+        vec4 c = leafAlbedo(vUv, vAux);
+        if (c.a < 0.35) discard;
+        float a = clamp((c.a - 0.5) / max(fwidth(c.a), 0.001) + 0.5, 0.0, 1.0);
+        outAlbedo = vec4(sqrt(c.rgb), a);
+        outNormal = vec4(normalize(vN) * 0.5 + 0.5, vAux.x);
+      }`,
+  });
+}
+
 /** Photograph every model. `frame`: pixels per photograph. Returns the atlases: colour + cover, normal, openness (half the size: it is smooth). */
 export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[], leaves: Texture, frame: number, breathe: () => Promise<void>, fast?:()=>boolean) {
   const side = frame * FRAMES;
@@ -108,26 +127,10 @@ export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[]
   scene.add(mesh);
   const before = new Color();
   const done: ShaderMaterial[] = [];
-  await compiled(renderer, breathe, [copy]);
-  renderer.initTexture(leaves);
-  await breathe();
   for (let m = 0; m < models.length; m++) {
     const model = models[m], r = model.height * FRAME_RADIUS;
-    const material = new ShaderMaterial({
-      glslVersion: GLSL3, side: DoubleSide, blending: NoBlending, alphaToCoverage: true, uniforms: leafUniforms(model, leaves),
-      vertexShader: "in vec4 aux; out vec2 vUv; out vec3 vN; out vec4 vAux; void main() { vUv = uv; vN = normal; vAux = aux; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
-      fragmentShader: /* glsl */ `
-        layout(location = 0) out vec4 outAlbedo; layout(location = 1) out vec4 outNormal;
-        in vec2 vUv; in vec3 vN; in vec4 vAux;
-        ${ALBEDO_GLSL.replaceAll("texture2D", "texture")}
-        void main() {
-          vec4 c = leafAlbedo(vUv, vAux);
-          if (c.a < 0.35) discard;
-          float a = clamp((c.a - 0.5) / max(fwidth(c.a), 0.001) + 0.5, 0.0, 1.0);
-          outAlbedo = vec4(sqrt(c.rgb), a);
-          outNormal = vec4(normalize(vN) * 0.5 + 0.5, vAux.x);
-        }`,
-    });
+    const material = treeCapture();
+    material.uniforms = leafUniforms(model, leaves);
     mesh.geometry = model.close;
     mesh.material = material;
     camera.left = camera.bottom = -r;
@@ -135,12 +138,12 @@ export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[]
     camera.far = r * 4;
     camera.updateProjectionMatrix();
     if (m === 0) {
-      // The program is built for the target it draws into, on the driver's own thread; the first draw then finds it ready.
-      const was = renderer.getRenderTarget();
-      renderer.setRenderTarget(shot);
-      const ready = renderer.compileAsync(scene, camera);
-      renderer.setRenderTarget(was);
-      await ready;
+      // Fetch both programs' uniforms before the multisample targets
+      // and leaf texture are in the GPU queue. All six trees reuse them.
+      await compiled(renderer, breathe, [copy, material],
+        m => [new Mesh(m === copy ? screenTriangle : model.close, m)]);
+      renderer.initTexture(leaves);
+      await breathe();
     }
     // One row of photographs a slice; the renderer is handed back clean in between.
     for (let j = 0; j < FRAMES; j++) {

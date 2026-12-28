@@ -187,7 +187,10 @@ export class EarthWorld {
     return this.fieldJob ??= (async()=>{
       const ctx=this.startupContext();
       ctx.fastStart=()=>this.hurry || this.inMenu;
-      await Promise.all([this.prepareSky(),this.initPart(this.airport,ctx)]);
+      // A first uniform readback after the dense city and cover pass
+      // drains the GPU queue. Link the tree camera alongside the sky.
+      await Promise.all([this.prepareSky(),this.initPart(this.airport,ctx),
+        !this.skip.has(this.nature.name) && this.nature.prepareCapture(ctx)]);
       this.apron=arrivalGround(this.terrain);
       this.airport.object!.add(this.apron.mesh);
       await Promise.all([

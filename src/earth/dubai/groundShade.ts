@@ -39,7 +39,10 @@ export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string,flo
     const alpha=renderer.getClearAlpha();
     renderer.setRenderTarget(rt);renderer.setClearAlpha(0);renderer.clear(true,false,false);renderer.render(scene,new Camera());renderer.setClearAlpha(alpha);
   });
-  scene.clear();ink.dispose();
+  // Keep a reference to the one shared shader while the district is
+  // alive. Releasing its last material here forces a synchronous relink
+  // each time the next batch of palms or street lamps arrives.
+  scene.clear();
   const mat=new ShaderMaterial({...blend,uniforms:{...earthUniforms,frame:{value:frame},outline:{value:rt.texture}},vertexShader:`
     ${HEAD}
     uniform vec4 frame;varying vec2 at;varying vec3 wp;
@@ -58,7 +61,7 @@ export function outlines(renderer:WebGLRenderer,of:InstancedMesh,name:string,flo
     }`});
   const mesh=new InstancedMesh(new PlaneGeometry(1,1),mat,of.instanceMatrix.count);
   mesh.instanceMatrix=of.instanceMatrix;mesh.count=0;mesh.frustumCulled=false;mesh.renderOrder=1;mesh.name=name;
-  return {mesh,follow(){mesh.count=of.count;mesh.visible=of.count>0;},dispose(){rt.dispose();mat.dispose();mesh.geometry.dispose();}};
+  return {mesh,follow(){mesh.count=of.count;mesh.visible=of.count>0;},dispose(){ink.dispose();rt.dispose();mat.dispose();mesh.geometry.dispose();}};
 }
 
 /**

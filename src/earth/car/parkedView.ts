@@ -4,7 +4,7 @@ import type { CityParking } from "./parking";
 
 /** All vacant driveable coupes near the camera share one draw and the same closed-body geometry. */
 export class ParkedView {
-  readonly object: InstancedMesh;
+  readonly object: InstancedMesh<BufferGeometry, ShaderMaterial>;
   private dents: InstancedBufferAttribute;
   private matrix = new Matrix4();
   private frustum = new Frustum();
@@ -99,7 +99,7 @@ export class ParkedView {
   dispose() {
     this.object.removeFromParent();
     this.object.geometry.dispose();
-    (this.object.material as ShaderMaterial).dispose();
+    this.object.material.dispose();
     this.object.dispose();
   }
 }

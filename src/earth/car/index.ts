@@ -2,6 +2,7 @@ import { Vector3, type Object3D, type Scene, type PerspectiveCamera, type Quater
 import { createCarAudio } from "../../audio/car";
 import type { Input } from "../../engine/input";
 import { Ground } from "../ground";
+import { compiled } from "../light/gpu";
 import { DUBAI_SITES, DXB_CAR, GULF_CARS } from "../dubai/sites";
 import type { DubaiNavigation } from "../dubai/navigation";
 import { CAR_BAY, FIELD, HANGAR } from "../layout";
@@ -332,6 +333,9 @@ export function createCar(deps: CarDeps) {
         for(const distant of [false,true]){
           const shape=await model.makeParkedShape(breathe,distant);
           const view=new ParkedView(Math.max(CityParking.capacity,gulfParking.cars.length),shape,distant);
+          // The first parked coupe otherwise links its instanced paint
+          // during a visible frame. Both distances share this program.
+          if(!distant) await compiled(renderer,breathe,[view.object.material],()=>[view.object],deps.sharedScene);
           curbViews.push(view);
           (deps.sharedScene ?? street.object).add(view.object);
         }
