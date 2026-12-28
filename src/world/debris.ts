@@ -4,7 +4,6 @@ import {
   BufferGeometry,
   Euler,
   Group,
-  IcosahedronGeometry,
   InstancedMesh,
   Raycaster,
   Matrix4,
@@ -12,7 +11,7 @@ import {
   Quaternion,
   Vector3,
 } from "three";
-import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { rockSphere } from "./rockSphere";
 import { mulberry32, Simplex3 } from "../engine/noise";
 import { WORLD } from "../config";
 import { createRockMaterial, type RockMaterial } from "./rockMaterial";
@@ -27,10 +26,7 @@ import type { MoonShape } from "./moon";
 export function createShardGeometry(seed: number, detail: number, hotness: number): BufferGeometry {
   const rand = mulberry32(seed);
   const noise = new Simplex3(seed);
-  let geo: BufferGeometry = new IcosahedronGeometry(1, detail);
-  geo.deleteAttribute("normal");
-  geo.deleteAttribute("uv");
-  geo = mergeVertices(geo);
+  const geo = rockSphere(detail);
 
   const planes: { n: Vector3; d: number }[] = [];
   const cuts = 3 + Math.floor(rand() * 4);

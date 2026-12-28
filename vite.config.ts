@@ -65,7 +65,12 @@ function packedSurvey(): Plugin {
           // transfers. No scene runs on the landing page.
           const entry=Object.values(ctx.bundle).find(c=>c.type==="chunk"&&c.isEntry&&c.name==="play");
           if(entry?.type!=="chunk")return html;
-          const urls=["/play/",...[entry.fileName,...entry.imports].map(file=>"/"+file)];
+          const files=new Set([entry.fileName,...entry.imports]);
+          // A player reaching for Play can reuse these on the next page.
+          // Keep the landing page free of game code until that gesture.
+          for(const file of Object.keys(ctx.bundle))
+            if (/^assets\/(play-.*\.css|session-.*\.(js|css)|(?:dubai|landmarks)-.*\.js)$/.test(file)) files.add(file);
+          const urls=["/play/",...[...files].map(file=>"/"+file)];
           return [{tag:"script",injectTo:"body",children:`
             if(!navigator.connection?.saveData){
               let started=false;
@@ -94,14 +99,24 @@ function packedSurvey(): Plugin {
         for(const chunk of Object.values(ctx.bundle))
           if(chunk.type==="chunk" && ["session","dubai","landmarks"].includes(chunk.name))include(chunk.fileName);
         if(!files.size)return html;
-        return [{tag:"script",injectTo:"head",children:`
+        // Load the Earth stylesheet alongside the session. Otherwise the
+        // dynamic import waits for a second round trip after menu startup.
+        const css=Object.keys(ctx.bundle).filter(file=>/^assets\/session-.*\.css$/.test(file));
+        const hints = `<script>
           if(!document.hidden && !navigator.connection?.saveData){
+            for(const file of ${JSON.stringify(css)}){
+              const link=document.createElement("link");
+              link.rel="preload";link.as="style";link.crossOrigin="anonymous";
+              link.href="/"+file;document.head.append(link);
+            }
             for(const file of ${JSON.stringify([...files])}){
               const link=document.createElement("link");
               link.rel="modulepreload";link.crossOrigin="anonymous";
               link.fetchPriority="low";link.href="/"+file;document.head.append(link);
             }
-          }`}];
+          }</script>`;
+        // Keep charset first and avoid waiting on the entry stylesheet.
+        return html.replace('<script type="module"', hints+'\n    <script type="module"');
       }
     },
     generateBundle() {

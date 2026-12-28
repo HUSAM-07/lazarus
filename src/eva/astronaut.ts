@@ -157,6 +157,9 @@ export class Astronaut {
     this.walked = 0;
     this.plantT = -1;
     this.suit.rest();
+    // A first-person cut reads the neck before the next physics update.
+    // Put it at the spawn point now, including the local Earth offset.
+    this.orient(this.up);
     this.pose(0, 0);
   }
 

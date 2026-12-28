@@ -191,12 +191,15 @@ async function filtered(renderer: WebGLRenderer, gen: PMREMGenerator, scene: Sce
   return out;
 }
 
-/** Pre-filtered skies for reflections, one per altitude band, all baked up front: changing band is a pointer swap. */
+/** One pre-filtered sky per altitude band. A direct city start needs only
+ * the ground map. Prepare the flight maps one mip at a time on ascent. */
 export class SkyReflections {
   private maps: { from: number; rt: WebGLCubeRenderTarget }[] = [];
   private band = 0;
+  private climb?: () => Promise<void>;
+  private disposed = false;
 
-  async bake(renderer: WebGLRenderer, heights: number[], breathe: () => Promise<void>, fast?:()=>boolean) {
+  async bake(renderer: WebGLRenderer, heights: number[], breathe: () => Promise<void>, fast?:()=>boolean, surfaceStart = false) {
     const gen = new PMREMGenerator(renderer);
     const at = { value: new Vector3() };
     const mesh = new Mesh(screenTriangle, new ShaderMaterial({
@@ -209,12 +212,22 @@ export class SkyReflections {
     const scene = new Scene();
     scene.add(mesh);
     await compiled(renderer, breathe, [mesh.material]);
-    for (const h of heights) {
-      at.value.set(horizonY(h), skySlice(h), 0);
-      this.maps.push({ from: h, rt: await filtered(renderer, gen, scene, breathe, fast) });
+    try {
+      for (const h of heights) {
+        if(this.disposed) break;
+        at.value.set(horizonY(h), skySlice(h), 0);
+        const rt = await filtered(renderer, gen, scene, breathe, fast);
+        if(this.disposed) rt.dispose();
+        else this.maps.push({ from: h, rt });
+        if (surfaceStart && heights.length > 1) {
+          this.climb = () => this.bake(renderer, heights.slice(1), nextFrame);
+          break;
+        }
+      }
+    } finally {
+      gen.dispose();
+      mesh.material.dispose();
     }
-    gen.dispose();
-    mesh.material.dispose();
   }
 
   get ground(): Texture | null {
@@ -223,12 +236,19 @@ export class SkyReflections {
   /** The map for a height; a little stickiness so it doesn't flicker at a boundary. */
   at(height: number): Texture | null {
     if (!this.maps.length) return null;
+    if (this.climb && height > 45) {
+      const start = this.climb;
+      this.climb = undefined;
+      void start().catch(error=>console.warn("Altitude reflections unavailable",error));
+    }
     const mid = (i: number) => (i <= 0 ? -Infinity : i >= this.maps.length ? Infinity : Math.sqrt(Math.max(this.maps[i - 1].from, 200) * this.maps[i].from));
     while (height > mid(this.band + 1) * 1.05) this.band++;
     while (height < mid(this.band) * 0.95) this.band--;
     return this.maps[this.band].rt.texture;
   }
   dispose() {
+    this.disposed=true;
+    this.climb=undefined;
     for (const m of this.maps) m.rt.dispose();
     this.maps = [];
   }

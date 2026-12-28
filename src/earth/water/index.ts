@@ -61,7 +61,8 @@ export function createWater(city: City): EarthModule & { buildingChanged(id: num
       const high = ctx.quality === "high", renderer: WebGLRenderer = ctx.renderer;
       skylineDetail = high;
       ripples = createRipples(renderer, high ? 256 : 128, high ? 4 : 2);
-      noise = bakeNoise(renderer);
+      // Don't block a drive in progress on the first foam and wave shaders.
+      [noise] = await Promise.all([bakeNoise(renderer,ctx.breathe), ripples.warm(ctx.breathe)]);
       await ctx.breathe();
       await bakeShelter(ctx.height, ctx.breathe);
       const uniforms = {

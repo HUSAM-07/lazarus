@@ -104,7 +104,7 @@ export function createCar(deps: CarDeps) {
   let navigation: DubaiNavigation | undefined;
   const grip = (x: number, z: number) => inDubai() ? (x > 3950 ? .62 : 1) : roads.grip(x, z);
   const curbViews: ParkedView[] = [];
-  let roads = new Roads(null), chart: Chart | null = null, audio: ReturnType<typeof createCarAudio> | null = null;
+  let roads = new Roads(null), chart = new Chart(roads), audio: ReturnType<typeof createCarAudio> | null = null;
   // Its own radius of traffic, asked for by the body; and what a bump does to everybody.
   const traffic: Traffic | null = street ? { near: (x, z, r, out) => inDubai() ? 0 : street.near(x, z, r, out), hit: (id, speed) => (tele.struck++, street.hit(id, 6, speed)) } : null;
   model.traffic = street ?? null;
@@ -318,6 +318,11 @@ export function createCar(deps: CarDeps) {
     remember();
   }
 
+  // Give the hangar car its real pose before the first fleet swap or
+  // cargo pickup. Its rigid body stays authoritative as city data streams.
+  toHangar();
+  remember();
+
   // The shared car and parked fleet have no dependency on Manhattan's roads.
   let fleet:Promise<void>|undefined;
   function prepareFleet(breathe:()=>Promise<void>){
@@ -466,18 +471,10 @@ export function createCar(deps: CarDeps) {
       // active. Leave the current rigid body, navigation and camera alone.
       nyParking.init(street?.takeCurb ? street as ParkingStreet : undefined, {x:CAR_BAY.x,y:FIELD.elevation,z:CAR_BAY.z,angle:Math.PI});
       if (inDubai()) return;
-      toHangar();
-      remember();
+      // Also refresh the route of a car already driving out of Idlewild.
       screen.refresh();
-      telemetry(1);
-      chart.draw(document.createElement("canvas").getContext("2d")!, 0, 0, 64, 400, place, TIMES_SQUARE);
-      await breathe();
-      screen.update(1, tele, place, chart);
-      pose(0);
-      model.object.position.copy(body.position);
-      model.object.quaternion.copy(body.quaternion);
-      model.object.updateMatrixWorld(true);
-      ready = true;
+      since = 1;
+      telemetry(0);
     },
 
     /** Somebody is at the wheel: the camera comes over from where it is. */

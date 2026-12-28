@@ -205,7 +205,6 @@ export class StaticShadows {
       uniforms: { uRect: { value: new Vector4() }, uLean: { value: 0 } }, vertexShader: CASTER_VERT,
       fragmentShader: "varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }", side: DoubleSide, blending: NoBlending,
     });
-    await compiled(renderer, ctx.breathe, [start, sweep, store]);
     const batch = new BatchedMesh(1, 3, 0, caster);
     batch.addInstance(batch.addGeometry(screenTriangle));
     // Three also keys the depth shader on normals and per-instance
@@ -218,9 +217,10 @@ export class StaticShadows {
     const tinted=new InstancedMesh(normal,caster,1);
     tinted.setColorAt(0,new Color());
     try{
-      await compiled(renderer, ctx.breathe, [caster], m=>[
+      // Queue all variants before waiting on the driver for the first one.
+      await compiled(renderer, ctx.breathe, [start, sweep, store, caster], m=>m === caster ? [
         new Mesh(screenTriangle,m),new Mesh(normal,m),plain,lit,tinted,batch,
-      ]);
+      ] : [new Mesh(screenTriangle,m)]);
     }finally{
       plain.dispose();lit.dispose();tinted.dispose();normal.dispose();batch.dispose();
     }

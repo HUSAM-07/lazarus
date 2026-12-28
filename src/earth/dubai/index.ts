@@ -188,6 +188,7 @@ export function createDubai(demand?:Promise<void>):EarthModule&{prepareMirror:(s
       }
       performance.mark("earth:parks");
       probe=createCityProbe(ctx,district.casters,extras);
+      const capture = probe.prepare();
       patrol=new Rover(ctx,"patrol");buggy=new Rover(ctx,"buggy");
       object.add(patrol.group,buggy.group);await ctx.breathe();
       airliner=new Airliner(ctx);launch=new Launch(ctx);object.add(airliner.group,launch.group);await ctx.breathe();
@@ -195,6 +196,7 @@ export function createDubai(demand?:Promise<void>):EarthModule&{prepareMirror:(s
       stores=retail(district.addresses,ctx.quality==="low");object.add(stores.group);
       arcade=arcades(object,buildings,ctx.quality==="low");casters.push(...arcade.casters);await ctx.breathe();
       streets=streetLife(ctx,district.roads,neighbours);object.add(streets.group);await ctx.breathe();
+      await capture;
       performance.mark("earth:life");
       planting=new Planting(ctx.renderer,propsMat(),buildings,ctx.quality==="low");object.add(planting.group);await ctx.breathe();await planting.plant(district.streets.blocks,ctx.breathe);
     },

@@ -215,13 +215,19 @@ export class Batch {
       this.face([mid,a,tip],leaf,[0,1,0]);this.face([mid,tip,b],leaf,[0,1,0]);
     }
   }
+  pack(){
+    const ids=this.index.subarray(0,this.indices);
+    return {vertices:this.vertices.slice(0,this.count*12),indices:this.count>65535?ids.slice():new Uint16Array(ids)};
+  }
   mesh(name:string,material:MeshStandardMaterial){
+    return Batch.unpack(this.pack(), name, material);
+  }
+  static unpack(buffers:ReturnType<Batch["pack"]>,name:string,material:MeshStandardMaterial){
     const g=new BufferGeometry();
-    const data=new InterleavedBuffer(this.vertices.slice(0,this.count*12),12);
+    const data=new InterleavedBuffer(buffers.vertices,12);
     for(const [key,offset,stride] of [["position",0,3],["normal",3,3],["color",6,3],["aFinish",9,1],["aTile",10,2]] as const)
       g.setAttribute(key,new InterleavedBufferAttribute(data,stride,offset));
-    const ids=this.index.subarray(0,this.indices);
-    g.setIndex(new BufferAttribute(this.count>65535?ids.slice():new Uint16Array(ids),1));
+    g.setIndex(new BufferAttribute(buffers.indices,1));
     g.computeBoundingSphere();
     const m=new Mesh(g,material);m.name=name;return m;
   }

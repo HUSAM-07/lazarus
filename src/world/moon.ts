@@ -1,11 +1,9 @@
 import {
   BufferAttribute,
-  BufferGeometry,
-  IcosahedronGeometry,
   Mesh,
   Vector3,
 } from "three";
-import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { rockSphere } from "./rockSphere";
 import { mulberry32, Simplex3 } from "../engine/noise";
 import { WORLD } from "../config";
 import { createRockMaterial, type RockMaterial } from "./rockMaterial";
@@ -255,10 +253,7 @@ export const moonTint = () => new Simplex3(WORLD.seed + 99);
 
 export function createMoon(shape: MoonShape): { mesh: Mesh; material: RockMaterial } {
   // Icosphere = evenly spaced vertices (a UV sphere bunches them at the poles).
-  let geo: BufferGeometry = new IcosahedronGeometry(1, 96);
-  geo.deleteAttribute("normal");
-  geo.deleteAttribute("uv");
-  geo = mergeVertices(geo); // share vertices so normals are smooth
+  const geo = rockSphere(96);
 
   const pos = geo.getAttribute("position") as BufferAttribute;
   const count = pos.count;

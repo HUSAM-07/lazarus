@@ -25,7 +25,7 @@ const parkedBoxes = id => page.ev(`(() => {
   return boxes.slice(0,n).filter(b=>b.parkedCar!==undefined && Math.hypot(c.x-b.x,c.z-b.z)<.4).length;
 })()`);
 try {
-  await page.until("window.__saad?.earthSide?.tele.landed && __saad.earthSide.car?.ready", 90);
+  await page.until("window.__saad?.earthSide?.tele.landed && __saad.earthSide.ready && __saad.earthSide.car?.ready", 90);
   const fleet = await page.ev(`${car}.fleetCars.map(c=>({id:c.id,name:c.name,x:c.x,z:c.z}))`);
   console.log("Reserved curb locations", fleet);
   const square = fleet.find(c=>c.name==="Times Square GT"), first = fleet.find(c=>c.name==="Grand Central GT");

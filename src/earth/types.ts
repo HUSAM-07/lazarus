@@ -66,7 +66,9 @@ export interface EarthCtx {
    * `await ctx.breathe()` between slices of work; it resolves on a later task when over budget.
    */
   breathe(): Promise<void>;
-  /** True only behind an opaque loading screen. GPU passes can run in batches. */
+  /** Direct arrival from the menu, with no high-altitude approach. */
+  surfaceStart?: boolean;
+  /** While preparing the menu or a loading screen, GPU passes can run in batches. */
   fastStart?(): boolean;
 }
 

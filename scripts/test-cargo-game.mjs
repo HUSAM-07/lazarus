@@ -33,6 +33,8 @@ try {
   await local(3.5,0); await wait('w.prompt?.text==="Clamp wheels and raise car"'); await tap("KeyF");
   await wait('bay.flightReady && bay.attached && c.suspended',18); assert.equal(await page.ev("e.air.payloadKg"),1720);
   console.log("PASS drove hangar car over lip, parked, stepped clear, restrained 1,720 kg");
+  await wait('e.ready',90);
+  assert.ok(await page.ev('c.suspended && bay.attached && Math.abs(c.body.damage-.24)<.01'), "car stays on lift when streets finish");
   const other=await page.ev('c.fleetCars.find(v=>v.name==="Grand Central GT").id');
   await approach(other); await wait(`c.pickupNear(w.position)===${other} && w.prompt?.key==='G'`); await tap("KeyG");
   await wait(`w.state==="driving" && c.vehicleId===${other}`); await tap("KeyG"); await wait('w.state==="walking"');

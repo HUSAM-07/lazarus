@@ -1,6 +1,7 @@
 import { HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBAFormat, RepeatWrapping, UnsignedByteType, Vector4, WebGLRenderTarget, type WebGLRenderer } from "three";
 import { mulberry32 } from "../../engine/noise";
 import { EARTH } from "../layout";
+import { compiled } from "../light/gpu";
 import { drawTo, texturePass } from "./gpu";
 
 /**
@@ -82,6 +83,7 @@ export function createRipples(renderer: WebGLRenderer, size: number, anisotropy:
     return { tile: { size: edge, turn, variance, target } as Tile, material };
   });
   return {
+    warm: (breathe: () => Promise<void>) => compiled(renderer, breathe, passes.map(p => p.material)),
     tiles: passes.map((p) => p.tile),
     update(time: number) {
       for (const p of passes) {
@@ -96,7 +98,7 @@ export function createRipples(renderer: WebGLRenderer, size: number, anisotropy:
 }
 
 /** Tileable noise, baked once: R and G smooth fields, B foam lace, A fine grain. */
-export function bakeNoise(renderer: WebGLRenderer, size = 512) {
+export async function bakeNoise(renderer: WebGLRenderer, breathe: () => Promise<void>, size = 512) {
   const target = new WebGLRenderTarget(size, size, {
     type: UnsignedByteType, format: RGBAFormat, colorSpace: NoColorSpace, wrapS: RepeatWrapping, wrapT: RepeatWrapping,
     minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true, depthBuffer: false, anisotropy: 4,
@@ -138,6 +140,7 @@ void main() {
     clamp(lace, 0.0, 1.0) * 0.8 + 0.2 * fbm(64.0, 9.0, 2),
     fbm(48.0, 80.0, 3)), 0.0, 1.0);
 }`, {});
+  await compiled(renderer, breathe, [material]);
   drawTo(renderer, target, material);
   material.dispose();
   return target;

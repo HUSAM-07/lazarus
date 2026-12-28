@@ -135,9 +135,13 @@ export function createLight(): EarthLight {
       u.eSkyTex.value = air.sky.texture;
       u.eAirTex.value = air.haze.texture;
       const amb = u.eAmb.value as Vector3[];
-      await air.ambient(ctx.breathe, ENV_GLSL, { eSunDir: u.eSunDir, eAirAt: u.eAirAt, eSkyTex: u.eSkyTex }, amb);
+      // Both read the finished sky table. Start filtering the reflection
+      // maps while the driver returns the diffuse-light sample.
+      await Promise.all([
+        air.ambient(ctx.breathe, ENV_GLSL, { eSunDir: u.eSunDir, eAirAt: u.eAirAt, eSkyTex: u.eSkyTex }, amb),
+        reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe,fast,ctx.surfaceStart),
+      ]);
       (u.eSkyColor.value as Vector3).copy(amb[0]).add(amb[2]);
-      await reflections.bake(renderer, ctx.quality === "low" ? [0, 6000, 22000] : [0, 1500, 4500, 10000, 18000, 28000], ctx.breathe,fast);
       env = reflections.ground;
       dome = await background;
       await ctx.breathe();

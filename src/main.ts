@@ -75,7 +75,7 @@ import type { EarthStatus } from "./game/homecoming";
 import { EARTH, FIELD } from "./earth/layout";
 import {DXB_GATES_SPAWN,DXB_A380_GATE} from "./earth/dubai/gatePlan";
 import {startWeather} from "./earth/clouds/prepare";
-import {startGrid,releaseGrid,districtCode} from "./earth/dubai/stream";
+import {startGrid,releaseGrid,districtCode,startLandmarks} from "./earth/dubai/stream";
 import { COURTS, DXB, GULF_VISITS } from "./earth/dubai/sites";
 
 // Discover the flight and district modules while the procedural space menu
@@ -96,6 +96,7 @@ if(import.meta.env.PROD && mayPrepare && !document.hidden){
   if(lastRegion!=="new-york"){
     void districtCode().catch(()=>{});
     void startGrid();
+    if(fastLink && matchMedia("(pointer:fine)").matches)void startLandmarks();
   }
 }
 
@@ -103,7 +104,7 @@ const canvas = document.getElementById("game") as HTMLCanvasElement;
 const hud = new Hud();
 
 // Let the loading text paint before the heavy procedural generation runs.
-requestAnimationFrame(() => setTimeout(boot, 30));
+requestAnimationFrame(boot);
 
 /**
  * Game modes. Menus (title, mission select, briefing, settings) all happen in
@@ -432,6 +433,7 @@ function boot() {
       if (!directDubai) void earthSide.prepare(field);
       else if (start==="menu") {
         const world=earthSide.world;
+        world.inMenu = mode === "menu" && !homeward;
         void world.prepareSky().catch(()=>{});
         if(mode==="menu" && fastLink){
           if(!lastRegion)void world.prepareHangar().catch(()=>{});
@@ -802,10 +804,15 @@ function boot() {
     clearTimeout(hint);
     hint=window.setTimeout(()=>{
       if(mode!=="menu"||!button.matches(":hover, :focus")||document.hidden)return;
-      if(button.matches(nyButtons))loadEarth(button.matches("[data-mission]")?"home":"field");
+      if(button.matches(nyButtons))loadEarth("field");
       else primeDubai();
     },80);
   }
+  // City Lights starts on foot at Idlewild. Prepare just the pad while
+  // browsing the campaign. Leave the rest of New York until selection.
+  document.querySelector('#menu [data-action="missions"]')?.addEventListener("click",()=>{
+    if(fastLink && earthSide)void earthSide.previewField().catch(()=>{});
+  });
   for(const type of ["pointerover","focusin"])document.addEventListener(type,hintCity);
   if(fastLink && lastRegion){
     setTimeout(()=>{
@@ -816,6 +823,7 @@ function boot() {
   }
 
   function launch(id: string) {
+    if(earthSide)earthSide.world.inMenu=false;
     terrainPatch.reset();
     // Everything as it was: craters filled, Harbor rebuilt (the debris field restores in runner.start).
     scars.reset();
@@ -841,7 +849,7 @@ function boot() {
       else if(def.earth || rooftopStart || intercity)localStorage.setItem(regionKey,"new-york");
       else localStorage.removeItem(regionKey);
     } catch { /* Keep playing without a saved preference. */ }
-    if (def.earth || rooftopStart || intercity) loadEarth(directDubai?"dubai":rooftopStart || id==="intercity"?"field":"home");
+    if (def.earth || rooftopStart || intercity) loadEarth(directDubai?"dubai":rooftopStart || id==="intercity" || id==="m11"?"field":"home");
     homeward = 0;
     holdingOrbitEntry = false;
     entryDir.copy(earth.landing);
@@ -941,7 +949,7 @@ function boot() {
     let gulfReady = false;
     const step = () => {
       if (homeward !== turn) return; // another mission, or back to the menu
-      const airfield=rooftopStart || currentId==="intercity";
+      const airfield=rooftopStart || currentId==="intercity" || currentId==="m11";
       loadEarth(dubai?"dubai":airfield?"field":"home"); // again after a failed download
       const w = earthSide?.world;
       if (w) w.hurry = true;
@@ -973,19 +981,24 @@ function boot() {
           earthSide.startExcursion = ride;
         } else overDubai();
       } else goDown({ position: new Vector3(FIELD.pad.x, FIELD.elevation - feet + 0.05, FIELD.pad.z), velocity: new Vector3(), quaternion: new Quaternion().setFromAxisAngle(UP, Math.PI / 2), gear: true });
-      if(rooftopStart)earthSide.air.settleOnPad();
+      if(rooftopStart || currentId==="m11")earthSide.air.settleOnPad();
       earthSide.startInTransport = rooftopStart;
       shipPrev.copy(craft.position);
       mode = "flying";
       lockGrace = 1.5;
       hud.show(true);
       input.requestLock();
-      fade();
+      // Direct starts cut straight to the rendered view. Only actual
+      // orbital transitions need the longer whiteout and fade.
+      fadeEl.getAnimations().forEach(a => a.cancel());
+      wasOnFoot = portraitActive = false;
+      arriving = true;
       if (currentId === "intercity") earthSide.connection.start();
       else hud.toast(title, code, true);
     };
     step();
   }
+  let arriving = false;
   let wakes = 0;
   addEventListener("keydown", (e) => {
     if (homeward && e.code === "Escape") toMenu();
@@ -993,6 +1006,7 @@ function boot() {
 
   function toMenu() {
     homeward = 0;
+    arriving=false;
     if(earthSide)earthSide.world.hurry=false;
     fadeEl.classList.remove("wait");
     fadeEl.textContent = "";
@@ -1037,7 +1051,7 @@ function boot() {
       else menus.show("missions");
     },
     settingsChanged: applySettings,
-    briefing: (id) => void (missionById(id)?.earth && loadEarth()), // the world builds while you read
+    briefing: (id) => void (missionById(id)?.earth && loadEarth(id==="m11"?"field":"home")), // the world builds while you read
   });
   applySettings(save.settings);
 
@@ -1364,7 +1378,18 @@ function boot() {
     // Never hold the game for more than 1.5 s, whatever the driver does.
     Promise.race([compiled, new Promise((r) => setTimeout(r, 1500))]).then(done, done);
   }
-  warm([rangerModel.root]);
+  // Keep the menu interactive while the shared sky and the city compile.
+  // The opening artwork is already cached by the landing page. Don't run a
+  // six-sided orbit reflection and full post stack for a quick city pick.
+  let opening = import.meta.env.PROD, openingArt = opening;
+  if (opening) {
+    void composer.prepareFinishingPasses().catch(()=>{}); // can still link on first draw
+    canvas.classList.add("opening");
+    setTimeout(() => {
+      opening = false;
+      if (mode === "menu" && !homeward) warm([rangerModel.root]);
+    }, 1250);
+  } else warm([rangerModel.root]);
   // Both destinations use the same atmosphere and animated player. Let
   // their preparation overlap the very first menu frames.
   if(import.meta.env.PROD && mayPrepare && !document.hidden && matchMedia("(pointer:fine)").matches) {
@@ -1386,7 +1411,7 @@ function boot() {
     }
     if (adaptiveOn && (place === "space" || (adaptiveEarth && mode === "flying")) && warming === 0 && warp === 1) adaptive.sample(now - last);
     last = now;
-    if (warming > 0) return void requestAnimationFrame(frame);
+    if (!onEarth() && (warming > 0 || (opening && mode === "menu"))) return void requestAnimationFrame(frame);
     const t0 = import.meta.env.DEV ? performance.now() : 0;
     if (onEarth() !== (place === "earth")) {
       place = onEarth() ? "earth" : "space";
@@ -2037,6 +2062,14 @@ function boot() {
     }
     const unseen = !down && aboard.floating && !aboard.interior.seesOut(camera) ? outside() : null;
     composer.render(dt);
+    if (openingArt) {
+      canvas.classList.remove("opening");
+      openingArt = false;
+    }
+    if (down && arriving) {
+      arriving = false;
+      performance.mark("earth:first-render");
+    }
     if (unseen) for (const o of unseen) o.visible = true;
   }
 
@@ -2301,7 +2334,12 @@ function boot() {
   requestAnimationFrame((t) => {
     last = t;
     hud.hideLoading();
-    if (mode === "menu" && !devActive && menus.current === null) menus.show("menu");
-    frame(t);
+    if (mode === "menu" && !devActive && menus.current === null) {
+      menus.show("menu");
+      performance.mark("menu:interactive");
+    }
+    // Paint the working controls before the first reflection probe and
+    // composite pass. A direct Earth start can skip the orbit frame.
+    requestAnimationFrame(frame);
   });
 }

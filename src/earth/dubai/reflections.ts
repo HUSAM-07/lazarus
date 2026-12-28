@@ -2,6 +2,7 @@ import {
   Color, CubeCamera, DoubleSide, InstancedMesh, LinearFilter, Mesh, Scene,
   ShaderMaterial, Sphere, Vector3, WebGLCubeRenderTarget, type CubeTexture, type Object3D, type PerspectiveCamera,
 } from "three";
+import {compiled,screenTriangle} from "../light/gpu";
 import type {EarthCtx,EarthFrame} from "../types";
 
 // One probe shared by all windows. The camera reads only the last complete
@@ -101,6 +102,21 @@ export function createCityProbe(ctx:EarthCtx,buildings:readonly Mesh[],extras:Ob
   const mirror=new Scene(),bounds=new Sphere(),clear=new Color();
   const proxies=new Map<Mesh,Mesh>();
   const survey=captureMaterial("survey"),district=captureMaterial("district"),landmark=captureMaterial("landmark"),trees=captureMaterial("trees");
+  // Each capture program first appears from a different direction.
+  // Include the canopy and coloured building instances before their first
+  // cube face, even when the matching park is still downloading.
+  async function prepare(){
+    const g=screenTriangle.clone();
+    g.computeVertexNormals();
+    const canopy=new InstancedMesh(g,trees,1),towers=new InstancedMesh(g,survey,1);
+    towers.setColorAt(0,new Color());
+    try {
+      await compiled(r,ctx.breathe,[district,landmark,trees,survey],m=>
+        [m===trees?canopy:m===survey?towers:new Mesh(g,m)]);
+    } finally {
+      towers.dispose();canopy.dispose();g.dispose();
+    }
+  }
   let next=6,started=-Infinity,lastFrame=-1,landmarks:Object3D|undefined;
   function include(source:Object3D){
     if(!(source instanceof Mesh)||!source.visible)return;
@@ -177,7 +193,7 @@ export function createCityProbe(ctx:EarthCtx,buildings:readonly Mesh[],extras:Ob
     }
     next=6;started=-Infinity;
   }
-  return {update,retire,dispose(){
+  return {prepare,update,retire,dispose(){
     cityProbe.dMirror.value=null;cityProbe.dWeight.value=0;
     for(const m of proxies.values())if(m instanceof InstancedMesh)m.dispose();
     proxies.clear();mirror.clear();

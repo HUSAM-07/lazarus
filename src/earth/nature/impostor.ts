@@ -2,7 +2,7 @@ import {
   Color, DoubleSide, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera, RedFormat, RGBAFormat, RGFormat, Scene,
   ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from "three";
-import { nextFrame } from "../light/gpu";
+import { compiled, nextFrame } from "../light/gpu";
 import { drawTo, texturePass } from "../water/gpu";
 import type { TreeModel } from "./trees";
 
@@ -108,6 +108,7 @@ export async function bakeImpostors(renderer: WebGLRenderer, models: TreeModel[]
   scene.add(mesh);
   const before = new Color();
   const done: ShaderMaterial[] = [];
+  await compiled(renderer, breathe, [copy]);
   renderer.initTexture(leaves);
   await breathe();
   for (let m = 0; m < models.length; m++) {

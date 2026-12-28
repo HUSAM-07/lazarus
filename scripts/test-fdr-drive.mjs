@@ -71,7 +71,7 @@ function stage(direction) {
   c.placeAt(sx, sz, e.world.terrain.heightAt(sx,sz), dx*direction,dz*direction);
 }
 try {
-  await page.until("window.__saad?.earthSide?.tele.landed && __saad.earthSide.car.ready", 100);
+  await page.until("window.__saad?.earthSide?.tele.landed && __saad.earthSide.ready && __saad.earthSide.car.ready", 100);
   await page.ev("window.e=__saad.earthSide; window.w=e.walk; window.c=e.car");
   const report = await page.ev(`(${inspect})()`);
   assert.equal(report.length, 4);

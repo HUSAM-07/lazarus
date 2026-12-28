@@ -52,6 +52,7 @@ export class PlayerMap {
   private local = document.createElement("canvas");
   private regional?: AreaMap;
   private approach?: AreaMap;
+  private tileRoads?: Car["roads"];
   private tx = Infinity;
   private tz = Infinity;
   private span = 0;
@@ -223,7 +224,8 @@ export class PlayerMap {
       g.drawImage(m.canvas, 0, 0, size, size);
     } else {
       const tileSpan = metres * 2;
-      if (tileSpan !== this.span || Math.max(Math.abs(p.x - this.tx), Math.abs(p.z - this.tz)) > metres * 0.48) {
+      if (car.roads !== this.tileRoads || tileSpan !== this.span || Math.max(Math.abs(p.x - this.tx), Math.abs(p.z - this.tz)) > metres * 0.48) {
+        this.tileRoads = car.roads;
         this.tx = p.x; this.tz = p.z; this.span = tileSpan;
         car.roads.paint(this.local.getContext("2d")!, this.tx, this.tz, tileSpan);
       }

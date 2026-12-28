@@ -283,21 +283,41 @@ export class EarthSession {
 
   /** A direct Gulf start has no prerequisite visit to New York. */
   async prepareDubai(deferTransit=false){
-    // Arrival never waits for the optional driver's cockpit or car download.
-    void this.prepareFleet().catch(error=>console.warn("Car unavailable",error));
     await this.world.prepareDubai(false,deferTransit);
+    // The mesh worker already runs in parallel. Leave the shader queue to
+    // the street until it has a frame, then upload one car part per tick.
+    if (!this.fleet) requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      void this.prepareFleet().catch(error=>console.warn("Car unavailable",error));
+    }));
+  }
+
+  private pad?: Promise<void>;
+  previewField() {
+    if (this.built) return this.built;
+    return this.pad ??= this.world.prepareField().then(() => this.warm(true));
   }
 
   /** Start building the world in the background (safe to call every frame). */
   prepare(fromField = false) {
     if(this.built)return this.built;
     const breathe = () => new Promise<void>((r) => (this.world.hurry ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
-    const start=fromField ? this.world.prepareField().then(async()=>{
+    const start=fromField ? this.previewField().then(async()=>{
       // Let the first flight frame reach the screen before submitting erosion.
       await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
     }) : Promise.resolve();
-    this.built = start.then(()=>Promise.all([this.world.build(),this.prepareFleet()]))
-      .then(() => this.car.init(breathe)) // needs the city's plan
+    this.built = start.then(async()=>{
+      // The hangar car and the airport roads work immediately. Attach the
+      // full route graph and curb fleet as soon as the streets exist.
+      const fleet = this.prepareFleet();
+      let streets = false;
+      const attach = async () => {
+        streets = true;
+        await fleet;
+        await this.car.init(breathe);
+      };
+      await Promise.all([this.world.build(false, attach), fleet]);
+      if (!streets) await attach(); // dev runs with the street module disabled
+    })
       .then(() => {
         if (!this.world.inDubai && !this.active) this.helicopter.reset();
         this.helicopter.setDestination(this.world.square.rooftop);
@@ -324,7 +344,7 @@ export class EarthSession {
   }
 
   /** Compile everything the first frame needs, against the buffer it will be drawn to. */
-  private async warm() {
+  private async warm(fieldOnly = false) {
     const { renderer, camera, composer, ship } = this.host;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(composer.inputBuffer);
@@ -348,7 +368,7 @@ export class EarthSession {
     jobs.push(this.fx.warm(renderer, camera, this.world.scene) as Promise<never>);
     renderer.setRenderTarget(prev);
     await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 6000))]);
-    this.warmed = true;
+    if (!fieldOnly) this.warmed = true;
   }
   private warmed = false;
   get ready() {
@@ -441,7 +461,7 @@ export class EarthSession {
     hudRoot.classList.remove("away");
     this.hud.show(true);
     this.hudHidden = false;
-    this.reveal = at ? 0.4 : REVEAL;
+    this.reveal = at?.gear ? 0 : at ? 0.4 : REVEAL;
     this.exiting = false;
     this.world.hurry = false;
     this.active = true;
@@ -674,6 +694,7 @@ export class EarthSession {
         if(streetView){
           this.walk.astro.firstPerson=true;
           this.walk.astro.camPitch=.035;
+          this.pilot.setHeadVisible(false);
         }
       }
       if (this.startInTransport && tele.landed) {
@@ -866,7 +887,7 @@ export class EarthSession {
     this.engineSlot.visible=firstPerson;
     // On the bonnet or in the driver's seat the car goes there too, for the same reason.
     const near = wheel && car.close, garage = near ? this.deckScene : world.scene;
-    if (car.object.parent !== garage) garage.add(car.object);
+    if (car.ready && car.object.parent !== garage) garage.add(car.object);
     this.deckPass.enabled = firstPerson || near;
     this.shade();
     if (!world.inDubai) this.helicopter.parkedDetail(camera);

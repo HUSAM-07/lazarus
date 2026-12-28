@@ -73,6 +73,14 @@ export class EarthWorld {
   ready = false;
   /** Set while the player is waiting behind the plasma: build in long slices instead of polite ones. */
   hurry = false;
+  inMenu = false;
+
+  // No interactive simulation during menu previews. Yield to input and
+  // painting between batches without paying a whole refresh per batch.
+  private async startupYield() {
+    if (this.inMenu || this.hurry) await new Promise<void>(r=>setTimeout(r,0));
+    else await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+  }
   /** Build time per module (ms), and its longest unbroken slice: hitches show up here. */
   readonly timings: Record<string, { total: number; longest: number }> = {};
   private modules: EarthModule[] = [this.light, this.terrain, this.city, this.landmarks, this.airport, this.square, this.street, this.water, this.nature, this.clouds];
@@ -135,7 +143,7 @@ export class EarthWorld {
       height:this.terrain,solids:this.homeSolids,fastStart:()=>this.hurry,
       breathe:async()=>{
         if(performance.now()-started<(this.hurry?22:7))return;
-        await new Promise<void>(resolve=>this.hurry?setTimeout(resolve,0):requestAnimationFrame(()=>resolve()));
+        await this.startupYield();
         started=performance.now();
       },
     };
@@ -167,15 +175,18 @@ export class EarthWorld {
     const ctx=this.startupContext();
     // These passes are independent of the region's height or geometry.
     ctx.fastStart=()=>true;
+    ctx.surfaceStart=true;
     return Promise.all([this.light,this.clouds].filter(m=>!this.skip.has(m.name)).map(m=>this.initPart(m,ctx)));
   }
 
   /** Direct starts use the exact airfield. No terrain readback, road graph
    * or downtown geometry is needed to move around the hangar or fly. */
   prepareField(){
+    if (this.buildingHome && !this.fieldJob) return Promise.resolve();
     this.releaseHangar();
     return this.fieldJob ??= (async()=>{
       const ctx=this.startupContext();
+      ctx.fastStart=()=>this.hurry || this.inMenu;
       await Promise.all([this.prepareSky(),this.initPart(this.airport,ctx)]);
       this.apron=arrivalGround(this.terrain);
       this.airport.object!.add(this.apron.mesh);
@@ -189,7 +200,7 @@ export class EarthWorld {
   }
 
   /** Build everything, a few milliseconds at a time (`eager`: flat out, for a loading screen). */
-  async build(eager = false) {
+  async build(eager = false, streetsReady?: () => Promise<void>) {
     this.buildingHome=true;
     this.releaseHangar();
     if(this.fieldJob)await this.fieldJob;
@@ -236,6 +247,7 @@ export class EarthWorld {
     // their insertion order. Keep those deterministic.
     for(const m of parts) {
       if (!independent.includes(m)) await run(m);
+      if (m === this.street) await streetsReady?.();
     }
     const start=performance.now();
     await this.light.bakeShadows(ctx, this.casters());
@@ -307,11 +319,11 @@ export class EarthWorld {
     let waiting:Promise<void>|undefined;
     const ctx: EarthCtx = {
       renderer: this.renderer, scene: this.scene, camera: this.camera, quality: this.quality,
-      solids: this.gulfSolids, fastStart:()=>this.hurry, height,
+      solids: this.gulfSolids, fastStart:()=>this.hurry || this.inMenu, height,
       breathe: async () => {
         if(this.pausedGulf)await (waiting??=new Promise<void>(r=>{this.resumeGulf=r;}));
         if (performance.now() - started < (this.hurry ? 24 : 8)) return;
-        await new Promise<void>(resolve => this.hurry ? setTimeout(resolve, 0) : requestAnimationFrame(() => resolve()));
+        await this.startupYield();
         started = performance.now();
       },
     };
@@ -331,13 +343,12 @@ export class EarthWorld {
         performance.mark("earth:compile");
         await Promise.all(jobs);
       });
-      await Promise.all([bake,programs]);
+      // Draw the first navigation tile while the district shaders link.
       const chart = document.createElement("canvas");
       chart.width = chart.height = 2048;
       const pen = chart.getContext("2d")!;
       pen.setTransform(2048/32000, 0, 0, 2048/32000, 1024, 1024);
-      await paintDubai(pen,district.survey);
-      await ctx.breathe();
+      await Promise.all([geometry.then(()=>paintDubai(pen,district.survey)),bake,programs]);
       this.neighbours = district.neighbours;
       this.dubaiDistrict = district;
       this.dubaiRoads = new DubaiNavigation(district.survey);

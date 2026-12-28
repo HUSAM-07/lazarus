@@ -3,11 +3,12 @@ import {open,sleep} from "./chrome.mjs";
 import {mkdirSync,writeFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const [id="burj",dir]=process.argv.slice(2);
-const ny=id==='rooftop'||id==='intercity';
+const drive=id==='m11',ny=drive||id==='rooftop'||id==='intercity';
 if(dir)mkdirSync(dir,{recursive:true});
 const p=await open("about:blank",{width:1366,height:820,maxSeconds:230});
 const shot=async name=>{if(dir){const b=await p.shot(dir+"/"+name+".png");if(name==="street")assert.ok(b>4,name);}};
 try{
+  if(process.env.RETINA)await p.send("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:2,mobile:false});
   await p.send("Emulation.setFocusEmulationEnabled",{enabled:true});
   await p.send("Page.bringToFront");
   await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
@@ -69,6 +70,15 @@ try{
       },{once:true}));
     };
   `});
+  if(process.env.NO_LANDMARK_WORKER)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+    const WorkerBase=window.Worker;
+    window.Worker=class extends WorkerBase {
+      constructor(url,options){
+        if(String(url).includes("landmarks.worker"))throw Error("Landmark worker disabled for test");
+        super(url,options);
+      }
+    };
+  `});
   if(process.env.FALLBACK)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`
     const nativeFetch=window.fetch;
     window.fetch=(resource,options)=>String(resource).includes("dubai-survey-")
@@ -84,12 +94,27 @@ try{
   if(process.env.RETURNING)await p.send("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem("lazarus.last-region","${ny?"new-york":"dubai"}")`});
   await p.send("Page.navigate",{url:(process.env.GAME_URL??"http://127.0.0.1:4178")+"/play/"+(process.env.BENCH?"?bench":"")});
   await p.until('document.querySelector("#menu") && !document.querySelector("#menu").classList.contains("hidden")',70);
-  const menu=Math.round(await p.ev("performance.now()"));
-  const [x,y]=await p.ev(`(()=>{const b=document.querySelector('#menu [data-action="${id}"]');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  const menu=Math.round(await p.ev('performance.getEntriesByName("menu:interactive")[0]?.startTime??performance.now()'));
+  const center=selector=>p.ev(`(()=>{const b=document.querySelector('${selector}');b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  if(drive){
+    for(const target of ['#menu [data-action="missions"]','#mission-list [data-mission="m11"]']){
+      await p.until(`!!document.querySelector('${target}')?.getClientRects().length`,10);
+      const [x,y]=await center(target);
+      await sleep(130);
+      for(const type of ["mousePressed","mouseReleased"])await p.send("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
+    }
+    await p.until('document.querySelector("#b-code").textContent==="M-11"',10);
+  }
+  const selector=drive?'#briefing [data-action="launch"]':'#menu [data-action="'+id+'"]';
+  // The briefing sheet moves during its entrance. Click the actual Launch
+  // button even on a zero-dwell run, while the previous sheet is fading.
+  if(drive)await p.until(`(()=>{const b=document.querySelector('${selector}'),r=b.getBoundingClientRect();
+    return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()`,5);
+  const [x,y]=await center(selector);
   if(process.env.HOVER){
     await sleep(500); // allow menu animation to settle before moving the mouse
     await p.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
-    await p.until(`document.querySelector('#menu [data-action="${id}"]').matches(':hover')`,2);
+    await p.until(`document.querySelector('${selector}').matches(':hover')`,2);
   }
   await sleep(Number(process.env.DWELL??180));
   if(process.env.PROFILE){await p.send("Profiler.enable");await p.send("Profiler.start");}
@@ -98,7 +123,8 @@ try{
     requestAnimationFrame(function tick(){
       frames.push(performance.now()-start);
       if(!seen && (${ny} || document.querySelector(".gulf-credit")?.hidden===false) && !document.querySelector("#hud").classList.contains("hidden"))seen=performance.now()-start;
-      if(seen&&!drawn && (${ny} || document.querySelector(".player-map")?.hidden===false) &&
+      if(seen&&!drawn && performance.getEntriesByName("earth:first-render").length &&
+          !document.querySelector(".cut").getAnimations().length && (!${drive}||document.body.innerText.includes("step outside")) && (${ny} || document.querySelector(".player-map")?.hidden===false) &&
           (${id!=="rooftop"} || document.querySelector("#hud").classList.contains("away")) &&
           (!["burj","marina","waterfront"].includes(${JSON.stringify(id)}) || document.querySelector("#hud").classList.contains("away"))){
         drawn=performance.now()-start;
@@ -111,26 +137,36 @@ try{
   for(const type of ["mousePressed","mouseReleased"])await p.send("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
   console.log(id,"menu ms",menu,"click",click);
   await p.until("window.seen>0 || document.body.innerText.includes('Dubai unavailable')",125);
-  assert.ok(await p.ev("seen"),"Dubai startup failed");
+  assert.ok(await p.ev("seen"),id+" startup failed");
   await p.until("window.drawn>0",15);
   console.log("Click to city HUD and first scene update (ms)",await p.ev("[Math.round(seen),Math.round(drawn)]"));
   if(ny&&process.env.BENCH)console.log(await p.ev("window.__saad?.earthSide?.world.timings"));
-  await sleep(400);
-  await shot("arrival");
-  if(process.env.PROFILE && dir)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
-  await sleep(900);await shot("one-second");
+  if(drive){
+    for(const type of ["keyDown","keyUp"]){
+      await p.send("Input.dispatchKeyEvent",{type,code:"KeyG",key:"g",windowsVirtualKeyCode:71});
+      await sleep(90);
+    }
+  }
+  if(!process.env.IMMEDIATE_SHOT)await sleep(400);
+  if (!process.env.TIMING_ONLY) await shot("arrival");
+  if(process.env.PROFILE && dir && !process.env.FULL_PROFILE)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
+  await sleep(900);
+  if (!process.env.TIMING_ONLY) await shot("one-second");
   await sleep(5200);
   if(ny)await p.until('performance.getEntriesByName("earth:shadows").length>0',80);
   if(ny)await sleep(1200);
+  if(drive)await p.until('document.querySelector("#hud").classList.contains("away") && document.body.innerText.includes("hangar")',18);
   if(process.env.DELAY_MAP||process.env.STALL_MAP||process.env.CHECK_DETAIL)await p.until('performance.getEntriesByName("dubai:detail").length>0',95);
-  await shot("street");
   const report=await p.ev(`(()=>{
     const entries=performance.getEntriesByType('resource').map(e=>[e.name.split('/').at(-1),Math.round(e.startTime-start),Math.round(e.responseEnd-start),e.encodedBodySize,e.decodedBodySize]);
     // Include every frame interval after the first scene, even the
     // ones immediately following the transition from the menu.
     const times=frames.slice(window.drawnFrame).map((t,i)=>t-frames[window.drawnFrame+i-1]).sort((a,b)=>a-b);
-    return {entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
+    const canvas=document.getElementById("game");
+    return {menu:${menu},click:${click},size:[canvas.width,canvas.height],dpr:devicePixelRatio,entries,marks:performance.getEntriesByType("mark").map(e=>[e.name,Math.round(e.startTime-start)]),boot:longTasks.filter(x=>x[0]<start),heavy:longTasks.filter(x=>x[0]>start-200).map(x=>[Math.round(x[0]-start),x[1]]),seen,drawn,frames,
       stats:{fps:Math.round(times.length*1000/times.reduce((a,b)=>a+b,0)),p95:times[Math.floor(times.length*.95)],stalls:times.filter(v=>v>34).length,max:Math.max(...times)}}})()`);
+  if(process.env.PROFILE && dir && process.env.FULL_PROFILE)writeFileSync(dir+"/cpu.cpuprofile",JSON.stringify((await p.send("Profiler.stop")).result.profile));
+  await shot("street");
   if(dir)writeFileSync(dir+"/profile.json",JSON.stringify(report));
   console.log(report.marks.filter(([key])=>key.startsWith("dubai:")||key.startsWith("earth:")));
   if(process.env.STALL_MAP)assert.ok(await p.ev("window.retriedMap"),"Stalled survey was not cancelled");
@@ -177,6 +213,8 @@ try{
   assert.ok(await p.ev('document.querySelector("#pause").classList.contains("hidden")'),"Paused on arrival");
   if(process.env.HOVER||process.env.RETURNING)assert.ok(report.entries.some(e=>e[0].startsWith(ny?"session-":"dubai-")&&e[1]<0),"No city warmup");
   assert.deepEqual(p.errors,[]);
+  if(process.env.NO_LANDMARK_WORKER)assert.ok(!report.marks.some(([k])=>k==="dubai:landmarks-worker"));
+  if(process.env.SLA_MS)assert.ok(report.drawn<Number(process.env.SLA_MS),id+" arrival took "+Math.round(report.drawn)+" ms");
 } catch(e){
   if(dir)writeFileSync(dir+"/failed-resources.json",JSON.stringify(await p.ev('performance.getEntriesByType("resource").map(r=>[r.name.split("/").at(-1),r.startTime,r.responseEnd,r.encodedBodySize])')));
   await shot("error");console.log(await p.ev("document.body.innerText.slice(-530)"));throw e;}

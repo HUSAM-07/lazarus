@@ -1,4 +1,4 @@
-import { HalfFloatType, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer } from "three";
+import { HalfFloatType, Mesh, PlaneGeometry, Scene, type PerspectiveCamera, type WebGLRenderer } from "three";
 import {
   BloomEffect,
   BrightnessContrastEffect,
@@ -59,6 +59,23 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
   const pass = new EffectPass(camera, godRays, bloom, tone, saturation, contrast, vignette);
   composer.addPass(pass);
 
+  // The final grade renders to the display, unlike the HDR scene. Link
+  // both variants before the first frame without drawing a dummy frame.
+  function prepareFinishingPasses() {
+    const geometry = new PlaneGeometry(2,2);
+    const previous = renderer.getRenderTarget();
+    const screen = new Scene(), hdr = new Scene();
+    screen.add(new Mesh(geometry,pass.fullscreenMaterial));
+    hdr.add(new Mesh(geometry,bloom.luminancePass.fullscreenMaterial));
+    try {
+      renderer.setRenderTarget(null);
+      const grade = renderer.compileAsync(screen,camera);
+      renderer.setRenderTarget(composer.inputBuffer);
+      const luminance = renderer.compileAsync(hdr,camera);
+      return Promise.all([grade,luminance]).finally(()=>geometry.dispose());
+    } finally { renderer.setRenderTarget(previous); }
+  }
+
   // Quality knobs, set from the render resolution (see setQuality's caller).
   const setQuality = (q: Partial<PostQuality>) => {
     if (q.msaa !== undefined) {
@@ -102,7 +119,7 @@ export function createPostFX(renderer: WebGLRenderer, scene: Scene, camera: Pers
     renderPass.needsDepthBlit = false;
     composer.outputBuffer.resolveDepthBuffer = false;
   };
-  return Object.assign(composer, { fx: { pass, godRays, bloom, tone, vignette }, setQuality, setIndoors, setGrade, setWorld });
+  return Object.assign(composer, { prepareFinishingPasses, fx: { pass, godRays, bloom, tone, vignette }, setQuality, setIndoors, setGrade, setWorld });
 }
 
 export type Grade = "space" | "indoors" | "earth";

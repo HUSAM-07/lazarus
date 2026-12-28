@@ -14,6 +14,32 @@ export function districtCode(){
   });
 }
 
+type Landmarks = Awaited<ReturnType<typeof import("./landmarkBatches").landmarkBatches>>;
+let buildings: Promise<Landmarks|null> | undefined;
+
+// Generate the full-precision skyline in parallel with the Moon. Give a
+// slow or blocked worker a bounded head start, then use the same local code.
+export function startLandmarks() {
+  return buildings ??= new Promise<Landmarks|null>(resolve => {
+    try {
+      const worker = new Worker(new URL("./landmarks.worker.ts",import.meta.url),{type:"module"});
+      const finish = (city:Landmarks|null) => {
+        clearTimeout(timer);
+        worker.terminate();
+        resolve(city);
+      };
+      const timer = setTimeout(()=>finish(null),650);
+      worker.onmessage = event => finish(event.data);
+      worker.onerror = event => { event.preventDefault(); finish(null); };
+    } catch { resolve(null); }
+  });
+}
+export function preparedLandmarks() {
+  const task = buildings;
+  buildings = undefined;
+  return task;
+}
+
 type Grid=Awaited<ReturnType<typeof coastGrid>>;
 let grid:Promise<Grid|null>|undefined;
 export function startGrid(){
@@ -39,7 +65,7 @@ export async function loadGrid(){
 }
 
 /** Drop an unused speculative grid after a different game mode wins. */
-export function releaseGrid(){grid=undefined;}
+export function releaseGrid(){grid=undefined;buildings=undefined;}
 
 let greenery:Promise<ParkData|null>|undefined;
 export function loadParks():Promise<ParkData|null>{
